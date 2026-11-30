@@ -113,7 +113,7 @@ function buildSystemItems(systemSlots) {
   return items;
 }
 
-function buildCustomItems(definitions) {
+export function buildCustomItems(definitions) {
   const source = definitions && definitions.definitions &&
     typeof definitions.definitions === 'object' ? definitions.definitions : {};
   return Object.values(source)

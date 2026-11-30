@@ -48,11 +48,7 @@ export function createDialog(root) {
   }
 
   function cancel() {
-    if (mode === 'checks') {
-      finish(null);
-      return;
-    }
-    finish(mode === 'prompt' ? null : false);
+    finish(mode === 'confirm' ? false : null);
   }
 
   function accept() {
@@ -65,7 +61,7 @@ export function createDialog(root) {
       if (selected.length === 0) {
         return;
       }
-      finish(selected);
+      finish(fieldElement.hidden ? selected : { selected, value: inputElement.value });
       return;
     }
     finish(true);
@@ -103,38 +99,35 @@ export function createDialog(root) {
   }
 
   function focusableElements() {
-    if (mode === 'prompt') {
-      return [inputElement, cancelButton, confirmButton].filter(function (element) {
-        return !element.disabled && !element.hidden;
-      });
+    const elements = Array.from(optionsElement.querySelectorAll('input, button'));
+    if (!fieldElement.hidden) {
+      elements.push(inputElement);
     }
-    if (mode === 'checks') {
-      return optionInputs.filter(function (input) {
-        return !input.disabled;
-      }).concat([cancelButton, confirmButton]).filter(function (element) {
-        return !element.disabled && !element.hidden;
-      });
-    }
-    return [cancelButton, confirmButton].filter(function (element) {
-      return !element.disabled && !element.hidden;
+    return elements.concat([cancelButton, confirmButton]).filter(function (element) {
+      return !element.disabled && !element.closest('[hidden]');
     });
   }
 
   function open(options) {
     const opts = options || {};
     if (resolveCurrent) {
-      finish(mode === 'prompt' ? null : (mode === 'checks' ? null : false));
+      cancel();
     }
     mode = opts.mode === 'prompt' ? 'prompt' : (opts.mode === 'checks' ? 'checks' : 'confirm');
+    const field = mode === 'prompt' ? opts : opts.field;
     previousFocus = document.activeElement;
     titleElement.textContent = opts.title || '请确认';
     messageElement.textContent = opts.message || '';
     messageElement.hidden = !opts.message;
-    fieldElement.hidden = mode !== 'prompt';
+    fieldElement.hidden = !field;
     optionsElement.hidden = mode !== 'checks';
-    labelElement.textContent = opts.label || '';
-    inputElement.value = opts.value || '';
-    inputElement.maxLength = opts.maxLength || 60;
+    labelElement.textContent = field?.label || '';
+    inputElement.value = field?.value || '';
+    if (mode === 'prompt') {
+      inputElement.maxLength = opts.maxLength || 60;
+    } else {
+      inputElement.removeAttribute('maxlength');
+    }
     cancelButton.textContent = opts.cancelLabel || '取消';
     cancelButton.hidden = Boolean(opts.hideCancel);
     confirmButton.textContent = opts.confirmLabel || '确定';
@@ -142,6 +135,7 @@ export function createDialog(root) {
     confirmButton.classList.toggle('danger', Boolean(opts.danger));
     if (mode === 'checks') {
       buildOptions(opts.options);
+      opts.setupOptions?.(optionInputs, syncConfirmState);
       syncConfirmState();
     } else {
       optionsElement.textContent = '';
@@ -149,7 +143,7 @@ export function createDialog(root) {
       confirmButton.disabled = false;
     }
     root.hidden = false;
-    if (mode === 'prompt') {
+    if (field) {
       inputElement.focus();
       inputElement.select();
     } else if (mode === 'checks') {
@@ -181,7 +175,7 @@ export function createDialog(root) {
       cancel();
       return;
     }
-    if (event.key === 'Enter' && mode === 'prompt' && event.target === inputElement) {
+    if (event.key === 'Enter' && event.target === inputElement && !event.isComposing) {
       event.preventDefault();
       accept();
       return;

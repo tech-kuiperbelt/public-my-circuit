@@ -1961,11 +1961,11 @@ session = createSessionController({
       view: { scale: 2, pan: { x: 100, y: 100 } }
     };
   },
-  applyLibrary: function (library, { importedDefinitionIds } = {}) {
+  applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件' } = {}) {
     boxController.syncLayout();
     app.setLibrary(library);
     if (importedDefinitionIds?.length &&
-        boxController.limitImportedPins(importedDefinitionIds, componentBar.refreshCapacity())) return;
+        boxController.addImportedDefinitions(importedDefinitionIds, importTabLabel)) return;
     refreshComponentSurfaces();
   }
 });

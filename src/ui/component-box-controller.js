@@ -1,5 +1,7 @@
 // 元件箱布局的唯一可变状态；DOM、图纸和对话框由调用方协调。
-import { buildInventory, applyBoxMove, applyBoxMoveToPage, removeCustomPage, customItemKey } from './component-inventory.js';
+import {
+  BOX_PAGE_SIZE, buildCustomItems, buildInventory, applyBoxMove, applyBoxMoveToPage, removeCustomPage, customItemKey
+} from './component-inventory.js';
 
 function remainingCapacity(capacity, pinnedCount) {
   return Math.max(0, capacity - pinnedCount);
@@ -18,8 +20,8 @@ export function createComponentBoxController(options) {
   let layout = store.loadLayout();
   let unsavedLayout = false;
   const snapshot = () => JSON.parse(JSON.stringify(layout));
-  function getInventory() {
-    return buildInventory({ systemSlots, definitions: getDefinitions(),
+  function getInventory(definitions = getDefinitions()) {
+    return buildInventory({ systemSlots, definitions,
       hiddenTypes: getHiddenTypes ? getHiddenTypes() : [], hiddenKeys: layout.hidden,
       positions: layout.positions, tabLabels: layout.tabLabels, customPages: layout.customPages });
   }
@@ -51,15 +53,28 @@ export function createComponentBoxController(options) {
     getInventory,
     syncLayout,
     canPin: (key, capacity, inventory) => pinStatus(key, capacity, inventory) === 'available',
-    limitImportedPins: withLatestLayout((definitionIds, capacity) => {
-      const importedKeys = new Set(definitionIds.map(customItemKey));
-      const { toolbarItems } = getInventory();
-      const importedItems = toolbarItems.filter(item => importedKeys.has(item.key));
-      const existingCount = toolbarItems.length - importedItems.length;
-      const remaining = remainingCapacity(capacity, existingCount);
-      const overflow = importedItems.slice(remaining).map(item => item.key);
-      if (!overflow.length) return false;
-      return commit({ ...layout, hidden: [...layout.hidden, ...overflow] });
+    addImportedDefinitions: withLatestLayout((definitionIds, tabLabel) => {
+      if (!definitionIds.length) return false;
+      const importedIds = new Set(definitionIds);
+      const library = getDefinitions();
+      const importedKeys = buildCustomItems(library)
+        .filter(item => importedIds.has(item.definitionId)).map(item => item.key);
+      if (!importedKeys.length) return false;
+
+      const existingDefinitions = Object.fromEntries(Object.entries(library.definitions)
+        .filter(([id]) => !importedIds.has(id)));
+      const firstPage = getInventory({ definitions: existingDefinitions }).pages.length;
+      const importedPages = Math.ceil(importedKeys.length / BOX_PAGE_SIZE);
+      const positions = { ...layout.positions };
+      const tabLabels = { ...layout.tabLabels };
+      for (const [index, key] of importedKeys.entries()) {
+        positions[key] = { page: firstPage + Math.floor(index / BOX_PAGE_SIZE), cell: index % BOX_PAGE_SIZE };
+      }
+      for (let offset = 0; offset < importedPages; offset += 1) {
+        tabLabels[firstPage + offset] = offset === 0 ? tabLabel : `${tabLabel}（${offset + 1}）`;
+      }
+      return commit({ ...layout, positions, tabLabels, customPages: firstPage + importedPages - 1,
+        hidden: Array.from(new Set([...layout.hidden, ...importedKeys])), pendingNewItem: importedKeys[0] });
     }),
     pin: withLatestLayout((key, capacity) => {
       const status = pinStatus(key, capacity, getInventory());

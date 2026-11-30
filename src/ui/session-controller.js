@@ -1053,13 +1053,7 @@ export function createSessionController(options = {}) {
     return mutateLibraryOperation('delete', id);
   }
 
-  function previewImport(bundle, selection) {
-    if (disposed || blocked) {
-      return { ok: false, reason: 'BLOCKED' };
-    }
-    if (!ready) {
-      return { ok: false, reason: 'NOT_READY' };
-    }
+  function planCurrentImport(bundle, selection) {
     const workspace = getWorkspace();
     return planImport({
       bundle,
@@ -1072,7 +1066,17 @@ export function createSessionController(options = {}) {
     });
   }
 
-  async function importBundle(bundle, selection) {
+  function previewImport(bundle, selection) {
+    if (disposed || blocked) {
+      return { ok: false, reason: 'BLOCKED' };
+    }
+    if (!ready) {
+      return { ok: false, reason: 'NOT_READY' };
+    }
+    return planCurrentImport(bundle, selection);
+  }
+
+  async function importBundle(bundle, selection, { tabLabel } = {}) {
     if (disposed || blocked) {
       return { ok: false, reason: 'BLOCKED' };
     }
@@ -1091,16 +1095,7 @@ export function createSessionController(options = {}) {
       return { ok: false, reason: 'READ_ONLY' };
     }
 
-    const workspace = getWorkspace();
-    const planned = planImport({
-      bundle,
-      selection,
-      library,
-      state: workspace.state,
-      evaluation: workspace.evaluation,
-      view: workspace.view,
-      limits: libraryLimits
-    });
+    const planned = planCurrentImport(bundle, selection);
     if (!planned.ok) {
       return planned;
     }
@@ -1146,7 +1141,8 @@ export function createSessionController(options = {}) {
       }
       if (result.library) {
         applyLibraryState(result.library.definitions, result.library.revision, {
-          importedDefinitionIds: plan.addedDefinitionIds
+          importedDefinitionIds: plan.addedDefinitionIds,
+          importTabLabel: tabLabel
         });
       }
       if (result.session) {

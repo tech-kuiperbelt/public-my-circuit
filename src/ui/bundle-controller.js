@@ -3,11 +3,16 @@
 import {
   MAX_BUNDLE_BYTES,
   buildExportBundle,
+  collectImportDefinitionScope,
   countState,
   describeReferrer,
-  parseBundle
+  parseBundle,
+  previewExportDefinitionScope
 } from '../core/bundle.js';
+import { createBundleDefinitionSelection } from './bundle-definition-options.js';
 import { LIBRARY_SCHEMA_VERSION, SESSION_SCHEMA_VERSION } from './session-store.js';
+
+const EXPORT_SUFFIX = '.json';
 
 function readFileText(file) {
   if (file && typeof file.text === 'function') {
@@ -91,7 +96,7 @@ function timestampName() {
   const date = new Date();
   const pad = value => String(value).padStart(2, '0');
   return 'my-circuit-' + date.getFullYear() + pad(date.getMonth() + 1) + pad(date.getDate()) +
-    '-' + pad(date.getHours()) + pad(date.getMinutes()) + '.mycircuit.json';
+    '-' + pad(date.getHours()) + pad(date.getMinutes()) + EXPORT_SUFFIX;
 }
 
 export function createBundleController(options) {
@@ -122,13 +127,13 @@ export function createBundleController(options) {
     return true;
   }
 
-  function downloadJson(bundle) {
+  function downloadJson(bundle, filename) {
     const text = JSON.stringify(bundle);
     const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = timestampName();
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -156,7 +161,15 @@ export function createBundleController(options) {
       toast.show('没有可导出的内容');
       return;
     }
-    const selected = await dialog.checks({
+    const defaultFilename = timestampName();
+    const state = app.state;
+    const exportDefinitions = createBundleDefinitionSelection({
+      mode: 'export',
+      definitions,
+      resolveSelection: (drawing, definitionIds) =>
+        previewExportDefinitionScope(drawing ? state : null, library, definitionIds)
+    });
+    const selection = await dialog.checks({
       title: '导出',
       message: '选择要写入文件的内容。',
       options: [
@@ -174,19 +187,21 @@ export function createBundleController(options) {
           disabled: definitionCount === 0
         }
       ],
+      setupOptions: exportDefinitions.setupOptions,
+      field: { label: '文件名', value: defaultFilename },
       confirmLabel: '导出',
       cancelLabel: '取消'
     });
-    if (!selected || selected.length === 0) {
+    if (!selection) {
       return;
     }
+    const { selected, value } = selection;
     const includeDrawing = selected.indexOf('drawing') !== -1;
-    const includeDefinitions = selected.indexOf('definitions') !== -1;
     const built = buildExportBundle({
       library,
       state: app.state,
       includeDrawing,
-      includeDefinitions,
+      definitionIds: exportDefinitions.getSelectedIds(),
       now: function () { return new Date().toISOString(); },
       schema: { session: SESSION_SCHEMA_VERSION, library: LIBRARY_SCHEMA_VERSION }
     });
@@ -199,8 +214,9 @@ export function createBundleController(options) {
       });
       return;
     }
+    const filename = value.trim() || defaultFilename;
     try {
-      downloadJson(built.bundle);
+      downloadJson(built.bundle, /\.json$/i.test(filename) ? filename : filename + EXPORT_SUFFIX);
       toast.show('已导出文件');
     } catch (error) {
       await dialog.confirm({
@@ -273,6 +289,14 @@ export function createBundleController(options) {
     }
 
     let lastError = '';
+    let includeDrawing = availableDrawing;
+    const tabLabel = file.name.replace(/(?:\.mycircuit)?\.json$/i, '').trim() || '导入元件';
+    const importDefinitions = createBundleDefinitionSelection({
+      mode: 'import',
+      definitions: bundle.definitions,
+      resolveSelection: (drawing, definitionIds) => collectImportDefinitionScope(
+        bundle, session.getLibrary(), { drawing, definitionIds })
+    });
     for (;;) {
       const fileDescription = [
         file.name,
@@ -280,7 +304,7 @@ export function createBundleController(options) {
         '自定义元件：' + (availableDefinitions
           ? definitionCount + ' 个' +
             (bundle.includes && bundle.includes.definitions === 'used'
-              ? '（该文件仅包含主图纸使用的部分）'
+              ? '（按导出范围附带）'
               : '')
           : '无')
       ].join('\n');
@@ -294,7 +318,7 @@ export function createBundleController(options) {
             description: availableDrawing
               ? (drawingTotal > 0 ? '导入到当前图纸的空白区域，不覆盖现有内容' : '文件主图纸为空')
               : '文件不含主图纸',
-            checked: availableDrawing,
+            checked: includeDrawing,
             disabled: !availableDrawing
           },
           {
@@ -307,20 +331,19 @@ export function createBundleController(options) {
             disabled: !availableDefinitions
           }
         ],
+        setupOptions: importDefinitions.setupOptions,
         confirmLabel: '导入',
         cancelLabel: '取消'
       });
       if (!selected || selected.length === 0) {
         return;
       }
-      const selection = {
-        drawing: selected.indexOf('drawing') !== -1,
-        definitions: selected.indexOf('definitions') !== -1
-      };
+      includeDrawing = selected.includes('drawing');
+      const selection = { drawing: includeDrawing, definitionIds: importDefinitions.getSelectedIds() };
       busy = true;
       let result;
       try {
-        result = await session.importBundle(bundle, selection);
+        result = await session.importBundle(bundle, selection, { tabLabel });
       } catch (error) {
         result = {
           ok: false,

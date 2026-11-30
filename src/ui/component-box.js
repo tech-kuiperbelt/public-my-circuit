@@ -156,6 +156,11 @@ export function createComponentBox(options) {
     updateTabScrollState();
   }
 
+  function revealActiveTab() {
+    const tab = tabs.querySelector('.box-tab[aria-selected="true"]');
+    tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   function isActiveItem(item) {
     if (!activeType || !item || item.type !== activeType) {
       return false;
@@ -583,8 +588,9 @@ export function createComponentBox(options) {
         focused = focusPendingItem(inventory(), key);
       }
       render();
-      if (key && focused && canMarkSeen()) {
-        scheduleSeen(key);
+      if (focused) {
+        revealActiveTab();
+        if (canMarkSeen()) scheduleSeen(key);
       }
     } else {
       updateNotifyIndicator();
@@ -639,13 +645,16 @@ export function createComponentBox(options) {
         return;
       }
       const key = pendingKey();
+      let focused = false;
       if (key && (seenTimer === null || scheduledKey !== key)) {
         clearSeenTimer();
-        if (focusPendingItem(inventory(), key) && canMarkSeen()) {
+        focused = focusPendingItem(inventory(), key);
+        if (focused && canMarkSeen()) {
           scheduleSeen(key);
         }
       }
       render();
+      if (focused) revealActiveTab();
     },
     setOpen,
     setActive: function (type, definitionId) {

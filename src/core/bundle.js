@@ -121,14 +121,15 @@ export function countState(state) {
   };
 }
 
-export function collectDefinitionClosure(state, definitions) {
+function resolveExportDefinitionScope(state, definitions, definitionIds) {
   const source = definitions && definitions.definitions ? definitions.definitions : (definitions || {});
-  const used = new Set();
-  const stack = [];
+  const scope = new Set();
+  const required = new Set();
+  const stack = definitionIds.map(id => ({ id, referrer: null }));
 
   for (const component of Object.values(componentsOf(state))) {
     if (component && component.type === 'CUSTOM') {
-      stack.push({ id: component.definitionId, referrer: null });
+      stack.push({ id: component.definitionId, referrer: null, fromDrawing: true });
     }
   }
 
@@ -138,20 +139,42 @@ export function collectDefinitionClosure(state, definitions) {
     if (!isId(id)) {
       return fail('MISSING_DEFINITION', 'invalid-definition-id', { referrer: item && item.referrer });
     }
-    if (used.has(id)) {
+    if (item.fromDrawing || item.referrer) required.add(id);
+    if (scope.has(id)) {
       continue;
     }
-    const definition = source[id];
+    const definition = Object.hasOwn(source, id) ? source[id] : null;
     if (!definition) {
       return fail('MISSING_DEFINITION', id, { referrer: item.referrer });
     }
-    used.add(id);
+    scope.add(id);
     for (const dependency of definitionDependencies(definition)) {
       stack.push({ id: dependency, referrer: { kind: 'definition', id, name: definition.name || id } });
     }
   }
 
-  return { ok: true, ids: Array.from(used).sort() };
+  return { ok: true, scope, required };
+}
+
+export function collectDefinitionClosure(state, definitions, definitionIds = []) {
+  const resolved = resolveExportDefinitionScope(state, definitions, definitionIds);
+  return resolved.ok ? { ok: true, ids: Array.from(resolved.scope).sort() } : resolved;
+}
+
+export function previewExportDefinitionScope(state, library, definitionIds = []) {
+  const resolved = resolveExportDefinitionScope(state, library, definitionIds);
+  if (resolved.ok) return { scope: resolved.scope, required: resolved.required };
+
+  // Keep explicit selections editable when the closure cannot be exported.
+  const scope = new Set(definitionIds);
+  const drawing = state ? resolveExportDefinitionScope(state, library, []) : null;
+  const required = new Set(drawing?.ok ? drawing.scope : []);
+  for (const id of scope) {
+    for (const dependency of definitionDependencies(library?.definitions?.[id])) {
+      required.add(dependency);
+    }
+  }
+  return { scope, required };
 }
 
 export function buildExportBundle(options) {
@@ -161,8 +184,11 @@ export function buildExportBundle(options) {
     ? library.definitions
     : {};
   const includeDrawing = Boolean(opts.includeDrawing);
-  const includeDefinitions = Boolean(opts.includeDefinitions);
-  if (!includeDrawing && !includeDefinitions) {
+  const allIds = Object.keys(definitions);
+  const hasExplicitSelection = Array.isArray(opts.definitionIds);
+  const legacyExportAll = !hasExplicitSelection && Boolean(opts.includeDefinitions);
+  const requestedIds = hasExplicitSelection ? opts.definitionIds : (legacyExportAll ? allIds : []);
+  if (!includeDrawing && !legacyExportAll && requestedIds.length === 0) {
     return fail('NOTHING_SELECTED');
   }
   if (includeDrawing && (!isObject(opts.state) ||
@@ -170,26 +196,16 @@ export function buildExportBundle(options) {
     return fail('INVALID_DRAWING', 'state');
   }
 
-  let selectedIds = [];
-  if (includeDrawing) {
-    const closure = collectDefinitionClosure(opts.state, { definitions });
-    if (!closure.ok) {
-      return closure;
-    }
-    selectedIds = closure.ids;
-  }
-  if (includeDefinitions) {
-    selectedIds = Object.keys(definitions);
+  const closure = collectDefinitionClosure(includeDrawing ? opts.state : null, { definitions }, requestedIds);
+  if (!closure.ok) {
+    return closure;
   }
 
   const exportedDefinitions = {};
-  for (const id of selectedIds) {
-    const definition = definitions[id];
-    if (!definition) {
-      return fail('MISSING_DEFINITION', id);
-    }
-    exportedDefinitions[id] = cloneValue(definition);
+  for (const id of closure.ids) {
+    exportedDefinitions[id] = cloneValue(definitions[id]);
   }
+  const exportAll = legacyExportAll || (requestedIds.length > 0 && new Set(requestedIds).size === allIds.length);
 
   const now = typeof opts.now === 'function' ? opts.now() : (opts.now || new Date().toISOString());
   const bundle = {
@@ -198,7 +214,7 @@ export function buildExportBundle(options) {
     exportedAt: now,
     includes: {
       drawing: includeDrawing,
-      definitions: includeDefinitions ? 'all' : (includeDrawing ? 'used' : null)
+      definitions: exportAll ? 'all' : 'used'
     },
     drawing: includeDrawing ? { state: cloneValue(opts.state) } : null,
     definitions: exportedDefinitions
@@ -303,15 +319,12 @@ export function parseBundle(text) {
   return inspectBundle(parsed);
 }
 
-function emptySelection() {
-  return { drawing: false, definitions: false };
-}
-
 function normalizeSelection(selection) {
-  const input = selection || emptySelection();
+  const input = selection || {};
   return {
     drawing: input.drawing === true,
-    definitions: input.definitions === true
+    definitions: input.definitions === true,
+    definitionIds: Array.isArray(input.definitionIds) ? input.definitionIds : null
   };
 }
 
@@ -321,7 +334,7 @@ function targetDefinitions(library) {
 
 function statusFor(bundleDefinitions, targetDefs, nameToId, id) {
   const definition = bundleDefinitions[id];
-  const existing = targetDefs[id];
+  const existing = Object.hasOwn(targetDefs, id) ? targetDefs[id] : null;
   if (existing) {
     return {
       status: definitionSemanticEqual(existing, definition) ? 'identical' : 'conflict',
@@ -594,18 +607,23 @@ function validateDefinitionsInOrder(options) {
   return { ok: true, definitions: validated };
 }
 
-export function planImport(options) {
-  const opts = options || {};
-  const bundle = opts.bundle;
+function resolveImportDefinitions(bundle, library, rawSelection) {
+  const scope = new Set();
+  const required = new Set();
+  const reject = error => ({ ok: false, scope, required, error });
   if (!bundle || bundle.format !== BUNDLE_FORMAT || bundle.version !== BUNDLE_VERSION) {
-    return fail('INVALID_BUNDLE');
+    return reject(fail('INVALID_BUNDLE'));
   }
-  const selection = normalizeSelection(opts.selection);
-  if (!selection.drawing && !selection.definitions) {
-    return fail('NOTHING_SELECTED');
-  }
+  const selection = normalizeSelection(rawSelection);
   const bundleDefinitions = isObject(bundle.definitions) ? bundle.definitions : {};
-  const targetDefs = targetDefinitions(opts.library);
+  const roots = selection.definitionIds ?? (selection.definitions ? Object.keys(bundleDefinitions) : []);
+  const hasDefinitions = selection.definitionIds ? roots.length > 0 : selection.definitions;
+  if (!selection.drawing && !hasDefinitions) {
+    return reject(fail('NOTHING_SELECTED'));
+  }
+  for (const id of roots) scope.add(id);
+
+  const targetDefs = targetDefinitions(library);
   const nameToId = new Map();
   for (const [id, definition] of Object.entries(targetDefs)) {
     if (definition && typeof definition.name === 'string') {
@@ -613,110 +631,83 @@ export function planImport(options) {
     }
   }
 
-  const statusById = {};
-  for (const id of Object.keys(bundleDefinitions)) {
-    statusById[id] = statusFor(bundleDefinitions, targetDefs, nameToId, id);
+  const statusById = Object.create(null);
+  function getStatus(id) {
+    if (!Object.hasOwn(statusById, id) && Object.hasOwn(bundleDefinitions, id)) {
+      statusById[id] = statusFor(bundleDefinitions, targetDefs, nameToId, id);
+    }
+    return statusById[id];
   }
 
-  const scope = new Set();
   const toAdd = new Set();
-  const expanded = new Set();
+  const pending = roots.map(id => ({ id, referrer: null })).reverse();
+  if (selection.drawing) {
+    const drawingState = bundle.drawing && bundle.drawing.state;
+    const components = Object.values(componentsOf(drawingState)).reverse();
+    for (const component of components) {
+      if (component?.type === 'CUSTOM') {
+        pending.push({ id: component.definitionId, referrer: { kind: 'drawing' } });
+      }
+    }
+  }
+
+  function expandNew(id) {
+    if (toAdd.has(id)) return;
+    toAdd.add(id);
+    const definition = bundleDefinitions[id];
+    const referrer = { kind: 'definition', id, name: definition?.name || id };
+    for (const dependency of definitionDependencies(definition).reverse()) {
+      pending.push({ id: dependency, referrer });
+    }
+  }
 
   function requireDependency(id, referrer) {
     if (!isId(id)) {
       return missingError(String(id), referrer);
     }
     scope.add(id);
-    const status = statusById[id];
-    const target = targetDefs[id];
-    if (target) {
-      if (status && status.status === 'conflict') {
-        return conflictError(id, bundleDefinitions[id], referrer, status);
-      }
-      if (status && status.status === 'new') {
-        toAdd.add(id);
-        return expandNew(id);
-      }
+    required.add(id);
+    const status = getStatus(id);
+    if (status?.status === 'conflict') {
+      return conflictError(id, bundleDefinitions[id], referrer, status);
+    }
+    if (status?.status === 'new' && bundleDefinitions[id]) {
+      expandNew(id);
       return null;
     }
-    if (bundleDefinitions[id]) {
-      if (status && status.status === 'conflict') {
-        return conflictError(id, bundleDefinitions[id], referrer, status);
-      }
-      if (status && status.status === 'new') {
-        toAdd.add(id);
-        return expandNew(id);
-      }
-      return missingError(id, referrer);
-    }
+    if (Object.hasOwn(targetDefs, id) && targetDefs[id]) return null;
     return missingError(id, referrer);
   }
 
-  function expandNew(id) {
-    if (expanded.has(id)) {
-      return null;
-    }
-    expanded.add(id);
-    const definition = bundleDefinitions[id];
-    for (const dependency of definitionDependencies(definition)) {
-      const error = requireDependency(dependency, {
-        kind: 'definition',
-        id,
-        name: definition && definition.name || id
-      });
-      if (error) {
-        return error;
-      }
-    }
+  function visitRoot(id) {
+    const status = isId(id) ? getStatus(id) : null;
+    if (!status) return missingError(String(id), null);
+    if (status.status === 'new') expandNew(id);
     return null;
   }
 
-  if (selection.drawing) {
-    const drawingState = bundle.drawing && bundle.drawing.state;
-    for (const component of Object.values(componentsOf(drawingState))) {
-      if (!component || component.type !== 'CUSTOM') {
-        continue;
-      }
-      const id = component.definitionId;
-      scope.add(id);
-      const target = targetDefs[id];
-      const status = statusById[id];
-      if (target) {
-        if (status && status.status === 'conflict') {
-          return conflictError(id, bundleDefinitions[id], { kind: 'drawing' }, status);
-        }
-        if (status && status.status === 'new') {
-          toAdd.add(id);
-          const error = expandNew(id);
-          if (error) return error;
-        }
-      } else if (bundleDefinitions[id]) {
-        if (status && status.status === 'conflict') {
-          return conflictError(id, bundleDefinitions[id], { kind: 'drawing' }, status);
-        }
-        if (status && status.status === 'new') {
-          toAdd.add(id);
-          const error = expandNew(id);
-          if (error) return error;
-        } else {
-          return missingError(id, { kind: 'drawing' });
-        }
-      } else {
-        return missingError(id, { kind: 'drawing' });
-      }
-    }
+  let firstError = null;
+  while (pending.length) {
+    const { id, referrer } = pending.pop();
+    const error = referrer ? requireDependency(id, referrer) : visitRoot(id);
+    firstError ??= error;
   }
+  if (firstError) return reject(firstError);
 
-  if (selection.definitions) {
-    for (const id of Object.keys(bundleDefinitions)) {
-      scope.add(id);
-      if (statusById[id] && statusById[id].status === 'new') {
-        toAdd.add(id);
-        const error = expandNew(id);
-        if (error) return error;
-      }
-    }
-  }
+  return { ok: true, scope, required, bundleDefinitions, targetDefs, toAdd, statusById, drawing: selection.drawing };
+}
+
+export function collectImportDefinitionScope(bundle, library, selection) {
+  const { ok, scope, required, error } = resolveImportDefinitions(bundle, library, selection);
+  return ok ? { ok, scope, required } : { ok, scope, required, error };
+}
+
+export function planImport(options) {
+  const opts = options || {};
+  const bundle = opts.bundle;
+  const resolved = resolveImportDefinitions(bundle, opts.library, opts.selection);
+  if (!resolved.ok) return resolved.error;
+  const { bundleDefinitions, targetDefs, toAdd, statusById, scope, drawing } = resolved;
 
   const validated = validateDefinitionsInOrder({
     bundleDefinitions,
@@ -733,7 +724,7 @@ export function planImport(options) {
   let drawingPlan = null;
   let drawingEmpty = false;
   let focusBounds = null;
-  if (selection.drawing) {
+  if (drawing) {
     const rawState = bundle.drawing && bundle.drawing.state;
     if (!rawState) {
       drawingEmpty = true;
