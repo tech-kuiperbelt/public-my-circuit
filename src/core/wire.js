@@ -22,6 +22,10 @@ export function pointOnPolylineInterior(points, p) {
       return { on: true, index: i };
     }
   }
+  // 折线内部也包含折点；折线首尾仍不能作为 junction 宿主。
+  for (let i = 1; i < points.length - 1; i += 1) {
+    if (samePoint(points[i], p)) return { on: true, index: i };
+  }
   return { on: false };
 }
 

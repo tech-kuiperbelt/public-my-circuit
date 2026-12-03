@@ -380,7 +380,7 @@ function nearestWireEnd(state, world, kind, tolerance, excludeWireId) {
   return best;
 }
 
-// 最近的线身投影 4 单位网格点；只接受严格段内部、距两端至少一个网格步长的点。
+// 最近的线身投影 4 单位网格点；接受内部折点，排除整根线的首尾。
 export function nearestWirePoint(state, view, world) {
   const tolerance = hitTolerance(view);
   let best = null;
@@ -389,6 +389,13 @@ export function nearestWirePoint(state, view, world) {
     const points = wire && wire.points;
     if (!points || points.length < 2) {
       continue;
+    }
+
+    for (const point of points.slice(1, -1)) {
+      const dist = distance(world, point);
+      if (dist <= tolerance && (!best || dist < best.dist)) {
+        best = { anchor: { kind: 'junction', wireId, point: { ...point } }, dist };
+      }
     }
 
     for (let i = 0; i < points.length - 1; i += 1) {

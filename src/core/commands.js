@@ -1133,7 +1133,7 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
         if (!hit.on) {
           return reject(REASONS.ILLEGAL_GEOMETRY);
         }
-        if (!isPerpendicularToHost(routed.points, false, { points: host.points, index: hit.index })) {
+        if (!isValidJunctionDirection(routed.points, false, { points: host.points, index: hit.index })) {
           return reject(REASONS.ILLEGAL_GEOMETRY);
         }
       }
@@ -1388,7 +1388,7 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
         if (!hit.on) {
           return reject(REASONS.ILLEGAL_GEOMETRY);
         }
-        if (!isPerpendicularToHost(routed.points, false, { points: host.points, index: hit.index })) {
+        if (!isValidJunctionDirection(routed.points, false, { points: host.points, index: hit.index })) {
           return reject(REASONS.ILLEGAL_GEOMETRY);
         }
       }
@@ -1820,13 +1820,24 @@ function junctionAdjacentDirection(points, atStart) {
   return segmentDirection(points[points.length - 2], points[points.length - 1]);
 }
 
-function isPerpendicularToHost(points, atStart, host) {
+function isValidJunctionDirection(points, atStart, host) {
   const adjacent = junctionAdjacentDirection(points, atStart);
-  if (!adjacent) {
-    return false;
+  if (!adjacent) return false;
+  const point = endpointPoint(points, atStart);
+  // 从接点向支线看：直段两侧或折点两个方向已被宿主占用，不能沿它们重叠。
+  const outgoing = atStart ? adjacent : { x: -adjacent.x, y: -adjacent.y };
+  const occupied = [];
+  for (let i = 0; i < host.points.length - 1; i += 1) {
+    const a = host.points[i], b = host.points[i + 1];
+    if (pointOnSegmentInterior(point, a, b)) {
+      occupied.push(segmentDirection(point, a), segmentDirection(point, b));
+    } else if (samePoint(point, a)) {
+      occupied.push(segmentDirection(point, b));
+    } else if (samePoint(point, b)) {
+      occupied.push(segmentDirection(point, a));
+    }
   }
-  const hostDirection = segmentDirection(host.points[host.index], host.points[host.index + 1]);
-  return adjacent.x * hostDirection.x + adjacent.y * hostDirection.y === 0;
+  return occupied.length === 2 && !occupied.some(dir => dir.x === outgoing.x && dir.y === outgoing.y);
 }
 
 export function previewConnect(state, endA, endB, definitionOptions = {}) {
@@ -1874,10 +1885,10 @@ export function previewConnect(state, endA, endB, definitionOptions = {}) {
     return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
   }
 
-  if (hostA.host && !isPerpendicularToHost(routed.points, true, hostA.host)) {
+  if (hostA.host && !isValidJunctionDirection(routed.points, true, hostA.host)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-  if (hostB.host && !isPerpendicularToHost(routed.points, false, hostB.host)) {
+  if (hostB.host && !isValidJunctionDirection(routed.points, false, hostB.host)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
 
@@ -1972,9 +1983,9 @@ function endpointPoint(points, atStart) {
 
 // 端点规则：
 // - pin 端点必须仍在引脚世界坐标上（不能移动）；
-// - junction 端点必须仍在宿主线段内部，且支线与宿主垂直；
+// - junction 端点必须仍在宿主折线内部，且支线不占用宿主方向；
 // - free 端点没有额外锚定。
-// 同时检查其它线锚在本线内部的 T 点仍落在新折线内部且垂直。
+// 同时检查其它线锚在本线内部的 T 点仍落在新折线内部且接入方向有效。
 function endpointsPreserved(state, wireId, points, definitionOptions = {}) {
   const wire = state.wires[wireId];
   for (const otherId of Object.keys(state.wires)) {
@@ -1995,7 +2006,7 @@ function endpointsPreserved(state, wireId, points, definitionOptions = {}) {
       if (!hit.on) {
         return false;
       }
-      if (!isPerpendicularToHost(other.points, item.atStart, { points, index: hit.index })) {
+      if (!isValidJunctionDirection(other.points, item.atStart, { points, index: hit.index })) {
         return false;
       }
     }
@@ -2034,7 +2045,7 @@ function endpointsPreserved(state, wireId, points, definitionOptions = {}) {
       if (!hit.on) {
         return false;
       }
-      if (!isPerpendicularToHost(points, item.atStart, { points: host.points, index: hit.index })) {
+      if (!isValidJunctionDirection(points, item.atStart, { points: host.points, index: hit.index })) {
         return false;
       }
     }
@@ -2997,8 +3008,8 @@ function planAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
     if (!hit.on || typeof hit.index !== 'number') {
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
-    // 新线从宿主内部引出时必须垂直于宿主，否则会与宿主共线重叠。
-    if (!isPerpendicularToHost(routed.points, true, { points: host.points, index: hit.index })) {
+    // 新线从宿主内部引出时只能使用空闲方向，避免与直段或折点的任一臂重叠。
+    if (!isValidJunctionDirection(routed.points, true, { points: host.points, index: hit.index })) {
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
   }
