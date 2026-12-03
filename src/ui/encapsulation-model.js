@@ -6,6 +6,14 @@ import { bindingNetId, bindingValue } from "../core/ports.js";
 
 const draftRuntimes = new WeakMap();
 
+export function canEditDraftMetadata(draft) {
+  return Boolean(draft && !draft.readOnly && !draft.inspection);
+}
+
+export function canEditDraftStructure(draft) {
+  return canEditDraftMetadata(draft) && !draft.metadataOnly;
+}
+
 export function invalidateDraftRuntime(state) {
   draftRuntimes.delete(state);
 }
@@ -344,7 +352,7 @@ export function freeSlotFor(draft, direction, excluded) {
 }
 
 function planDraftPortMove(draft, portId, side, slot) {
-  if (!draft || draft.readOnly) return { status: 'invalid' };
+  if (!canEditDraftStructure(draft)) return { status: 'invalid' };
   const port = draft.ports.find(item => item.id === portId);
   if (!port || !slotOffset(draft.rows, draft.cols, side, slot)) return { status: 'invalid' };
   if (draft.ports.some(item => item !== port && item.side === side && item.slot === slot)) {
@@ -410,6 +418,7 @@ export function captureDraftBaseline(draft) {
   return {
     name: draft.name,
     icon: draft.icon || null,
+    iconBadge: draft.iconBadge || null,
     rows: draft.rows,
     cols: draft.cols,
     state: cloneValue(draft.state),
@@ -428,10 +437,11 @@ export function restoreEditorWorkspace(app, workspace) {
   for (const key of WORKSPACE_FIELDS) app[key] = workspace[key];
 }
 export function draftHasChanges(draft, currentName = draft && draft.name) {
-  if (!draft || draft.readOnly || !draft.baseline) return false;
+  if (!canEditDraftMetadata(draft) || !draft.baseline) return false;
   const baseline = draft.baseline;
   return currentName !== baseline.name ||
     (draft.icon || null) !== (baseline.icon || null) ||
+    (draft.iconBadge || null) !== (baseline.iconBadge || null) ||
     draft.rows !== baseline.rows || draft.cols !== baseline.cols ||
     JSON.stringify(draft.state) !== JSON.stringify(baseline.state) ||
     JSON.stringify(draft.ports) !== JSON.stringify(baseline.ports);
@@ -443,6 +453,7 @@ export function createDraftDefinitionCandidate(draft, id, name, initialEvaluatio
     id,
     name,
     icon: draft.icon || null,
+    iconBadge: draft.icon ? (draft.iconBadge || null) : null,
     circuit: cloneValue(draft.state),
     ports: cloneValue(draft.ports),
     size: { rows: draft.rows, cols: draft.cols },

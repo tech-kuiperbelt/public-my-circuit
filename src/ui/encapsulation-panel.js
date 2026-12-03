@@ -1,5 +1,5 @@
 // 封装面板：DOM 展示与控件同步。
-import { rootDraftOf, draftChainOf, draftDisplayName, draftTestValues, PORT_NAME_MAX_LENGTH } from "./encapsulation-model.js";
+import { canEditDraftMetadata, canEditDraftStructure, rootDraftOf, draftChainOf, draftDisplayName, draftTestValues, PORT_NAME_MAX_LENGTH } from "./encapsulation-model.js";
 import { slotCount, slotOffset } from '../core/geometry.js';
 import { definitionReferenceTree } from './library.js';
 
@@ -91,6 +91,7 @@ export function createPanel(context) {
     const draft = context.app.draft;
     context.encapPorts.textContent = '';
     if (!draft) return;
+    const locked = !canEditDraftStructure(draft);
     if (draft.ports.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'encap-hint';
@@ -115,8 +116,9 @@ export function createPanel(context) {
       name.type = 'text';
       name.value = port.name;
       name.maxLength = PORT_NAME_MAX_LENGTH;
-      name.disabled = Boolean(draft.readOnly);
+      name.disabled = locked;
       name.addEventListener('change', function () {
+        if (!canEditDraftStructure(draft)) return;
         const value = name.value.trim();
         if (!value) {
           name.value = port.name;
@@ -137,7 +139,7 @@ export function createPanel(context) {
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '移除';
-      remove.hidden = Boolean(draft.readOnly);
+      remove.hidden = locked;
       remove.addEventListener('click', function () {
         context.removeDraftPort(port.id);
       });
@@ -156,7 +158,7 @@ export function createPanel(context) {
         side.appendChild(option);
       }
       side.value = port.side || 'top';
-      side.disabled = Boolean(draft.readOnly);
+      side.disabled = locked;
       side.addEventListener('change', function () { context.changePortSide(port, side.value); });
       const slot = document.createElement('select');
       const count = slotCount(draft.rows, draft.cols, side.value);
@@ -167,7 +169,7 @@ export function createPanel(context) {
         slot.appendChild(option);
       }
       slot.value = String(Number.isInteger(port.slot) ? port.slot : 0);
-      slot.disabled = Boolean(draft.readOnly);
+      slot.disabled = locked;
       slot.addEventListener('change', function () { context.changePortSlot(port, Number(slot.value)); });
       slotRow.appendChild(side);
       slotRow.appendChild(slot);
@@ -378,7 +380,13 @@ export function createPanel(context) {
     context.encapWorkbenchTitle.title = displayName;
     if (context.encapKind) {
       context.encapKind.hidden = Boolean(draft.readOnly) && !draft.inspection;
-      context.encapKind.textContent = draft.inspection ? '冻结现场' : draft.readOnly ? '' : (draft.definitionId ? '编辑中' : '新建');
+      context.encapKind.textContent = draft.inspection
+        ? '冻结现场'
+        : draft.readOnly
+          ? ''
+          : draft.metadataOnly
+            ? '受限编辑'
+            : (draft.definitionId ? '编辑中' : '新建');
     }
   }
 
@@ -390,9 +398,10 @@ export function createPanel(context) {
     const hasSelectedPort = Boolean(draft &&
       context.app.selection.kind === 'port' &&
       (draft.ports || []).some(function (port) { return port.id === context.app.selection.id; }));
-    const eraseMode = Boolean(draft && !draft.readOnly && context.app.mode === 'erase-port');
-    context.encapRemovePort.hidden = !draft || Boolean(draft.readOnly);
-    context.encapRemovePort.disabled = !draft || Boolean(draft.readOnly);
+    const structureLocked = !canEditDraftStructure(draft);
+    const eraseMode = Boolean(draft && !structureLocked && context.app.mode === 'erase-port');
+    context.encapRemovePort.hidden = !draft || structureLocked;
+    context.encapRemovePort.disabled = !draft || structureLocked;
     context.encapRemovePort.classList.toggle('active', eraseMode);
     context.encapRemovePort.title = eraseMode
       ? '退出移除管脚模式'
@@ -450,25 +459,40 @@ export function createPanel(context) {
       return;
     }
     const readOnly = Boolean(draft.readOnly);
+    const metadataEditable = canEditDraftMetadata(draft);
+    const structureLocked = !canEditDraftStructure(draft);
     syncWorkbenchHeading(draft);
     syncWorkbenchCrumb(draft);
     if (context.encapMainNoteText) {
       context.encapMainNoteText.textContent = readOnly
         ? draft.inspection ? '振荡现场中 · 原图纸暂不可操作' : '封装详情中 · 暂不可操作'
-        : '封装编辑中 · 暂不可操作';
+        : draft.metadataOnly
+          ? '受限编辑中 · 内部电路暂不可操作'
+          : '封装编辑中 · 暂不可操作';
     }
     if (document.activeElement !== context.encapName) context.encapName.value = draft.name;
     if (document.activeElement !== context.encapRows) context.encapRows.value = String(draft.rows);
     if (document.activeElement !== context.encapCols) context.encapCols.value = String(draft.cols);
-    context.encapName.disabled = readOnly;
-    context.encapRows.disabled = readOnly;
-    context.encapCols.disabled = readOnly;
-    if (context.encapIconTrigger) context.encapIconTrigger.disabled = readOnly;
-    if (context.iconPicker) context.iconPicker.setValue(draft.icon || null);
+    if (context.encapIconBadge && document.activeElement !== context.encapIconBadge) {
+      context.encapIconBadge.value = draft.iconBadge || '';
+    }
+    context.encapName.disabled = !metadataEditable;
+    context.encapRows.disabled = structureLocked;
+    context.encapCols.disabled = structureLocked;
+    if (context.encapIconTrigger) context.encapIconTrigger.disabled = !metadataEditable;
+    if (context.encapIconBadge) {
+      context.encapIconBadge.disabled = !metadataEditable || !draft.icon;
+      context.encapIconBadge.title = draft.icon
+        ? '显示在图标右上角的角标，最多 2 个字符'
+        : '请先选择图标';
+    }
+    if (context.iconPicker) {
+      context.iconPicker.setValue(draft.icon || null, draft.iconBadge || null);
+    }
     context.encapReadonly.hidden = !readOnly;
-    context.encapAnnotate.hidden = readOnly;
-    context.encapAnnotate.classList.toggle('active', !readOnly && context.app.mode === 'annotate');
-    context.encapSave.hidden = readOnly;
+    context.encapAnnotate.hidden = structureLocked;
+    context.encapAnnotate.classList.toggle('active', !structureLocked && context.app.mode === 'annotate');
+    context.encapSave.hidden = !metadataEditable;
     if (context.encapClose) {
       if (draft.parent) {
         context.encapClose.title = '返回上一层封装';
@@ -482,7 +506,9 @@ export function createPanel(context) {
     context.encapEdit.disabled = Boolean(draft.inspection) || (readOnly && !draft.canEditDefinition);
     context.encapEdit.title = readOnly && !draft.canEditDefinition
       ? (draft.editBlockedReason || '当前不能编辑该定义')
-      : '进入编辑模式';
+      : draft.metadataOnly
+        ? '受限编辑：只能修改名称、图标和角标'
+        : '进入编辑模式';
     if (draft.inspection) {
       const sceneHint = draft.inspection.kind === 'outer-feedback'
         ? '内部当前稳定，振荡反馈在上一层；OUT 为内部已提交状态。'
@@ -491,9 +517,13 @@ export function createPanel(context) {
         '实例路径：' + draft.inspection.path.join(' / ') + '。';
     } else if (readOnly) {
       context.encapHint.textContent = draft.canEditDefinition
-        ? '只读查看；可在“测试”区临时切换 IN 观察 OUT，不会保存；点击“编辑”可修改定义。'
+        ? draft.metadataOnly
+          ? '只读查看；该定义正被引用，点击“编辑”只能修改名称、图标和角标；内部电路与管脚保持锁定。'
+          : '只读查看；可在“测试”区临时切换 IN 观察 OUT，不会保存；点击“编辑”可修改定义。'
         : '只读查看；可在“测试”区临时切换 IN 观察 OUT，不会保存；' +
           (draft.editBlockedReason || '当前不能编辑该定义') + '。';
+    } else if (draft.metadataOnly) {
+      context.encapHint.textContent = '该定义正在使用中，只能修改名称、图标和角标；内部电路、管脚、尺寸与初态已锁定。';
     } else {
       context.encapHint.textContent = '画内部电路；切到“测试”可切换 IN 并查看 OUT。保存时会把所有 IN 归零并重新求值，保留内部非零记忆。';
     }

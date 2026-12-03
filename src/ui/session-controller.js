@@ -996,7 +996,9 @@ export function createSessionController(options = {}) {
     let candidate = null;
     let precheck;
     try {
-      if (kind === 'create' || kind === 'update') candidate = cloneValue(payload);
+      if (kind === 'create' || kind === 'update' || kind === 'update-metadata') {
+        candidate = cloneValue(payload);
+      }
       precheck = precheckLibraryMutation(kind, kind === 'delete' ? payload : candidate,
         library, function () { return getWorkspace().state; }, libraryLimits);
     } catch (error) {
@@ -1028,11 +1030,15 @@ export function createSessionController(options = {}) {
           error: result.error
         };
       }
-      applyLibraryState(result.library.definitions, result.revision);
+      applyLibraryState(result.library.definitions, result.revision, { mutationKind: kind });
       return {
         ok: true,
         revision: result.revision,
-        definition: kind === 'delete' ? null : candidate,
+        definition: kind === 'delete'
+          ? null
+          : kind === 'update-metadata'
+            ? library.definitions[candidate.id] || null
+            : candidate,
         library
       };
     } finally {
@@ -1047,6 +1053,17 @@ export function createSessionController(options = {}) {
 
   function updateDefinition(candidate) {
     return mutateLibraryOperation('update', candidate);
+  }
+
+  function updateDefinitionMetadata(definitionId, metadata) {
+    const current = library.definitions[definitionId];
+    if (!current) return { ok: false, reason: 'NOT_FOUND' };
+    return mutateLibraryOperation('update-metadata', {
+      id: definitionId,
+      name: metadata && metadata.name,
+      icon: metadata && metadata.icon !== undefined ? metadata.icon : null,
+      iconBadge: metadata && metadata.iconBadge !== undefined ? metadata.iconBadge : null
+    });
   }
 
   function deleteDefinition(id) {
@@ -1264,6 +1281,7 @@ export function createSessionController(options = {}) {
     requestNew,
     createDefinition,
     updateDefinition,
+    updateDefinitionMetadata,
     deleteDefinition,
     previewImport,
     importBundle,

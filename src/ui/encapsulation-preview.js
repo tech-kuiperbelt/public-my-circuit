@@ -1,5 +1,5 @@
 // 封装预览：独立画布命中、缩放、管脚布局与测试。
-import { checkDraftPortPlacement, draftDisplayName, draftTestValues } from "./encapsulation-model.js";
+import { canEditDraftStructure, checkDraftPortPlacement, draftDisplayName, draftTestValues } from "./encapsulation-model.js";
 import { drawDefinitionPreview, previewPortSlots, previewZoomBounds } from './view.js';
 
 const PREVIEW_PORT_REVEAL_DELAY_MS = 500;
@@ -51,13 +51,14 @@ export function createPreview(context) {
       id: '__draft_preview__',
       name: draftDisplayName(draft),
       icon: draft.icon || null,
+      iconBadge: draft.icon ? (draft.iconBadge || null) : null,
       size: { rows: draft.rows, cols: draft.cols },
       ports: draft.ports
     };
   }
 
   function hitPreviewPortSlot(draft, clientX, clientY) {
-    if (!draft || draft.readOnly || !context.encapPreview || getMode() !== 'layout') {
+    if (!canEditDraftStructure(draft) || !context.encapPreview || getMode() !== 'layout') {
       return null;
     }
     const rect = context.encapPreview.getBoundingClientRect();
@@ -141,7 +142,7 @@ export function createPreview(context) {
       return;
     }
     if (currentMode !== 'layout') return;
-    if (context.app.getMode() === 'erase-port') {
+    if (canEditDraftStructure(draft) && context.app.getMode() === 'erase-port') {
       const erasePin = previewPinAt(event.clientX, event.clientY);
       if (erasePin) {
         context.app.removePort(erasePin.portId);
@@ -194,7 +195,7 @@ export function createPreview(context) {
     if (movedFromStart(event, previewPortDrag)) {
       previewPortDrag.moved = true;
     }
-    if (!previewPortDrag.moved || context.app.isReadOnlyDraft()) {
+    if (!previewPortDrag.moved || !canEditDraftStructure(context.app.draft)) {
       return;
     }
     const target = context.app.previewPortTarget(event.clientX, event.clientY, previewPortDrag.portId);
@@ -239,7 +240,7 @@ export function createPreview(context) {
     }
     const drag = previewPortDrag;
     previewPortDrag = null;
-    if (drag.moved && !context.app.isReadOnlyDraft()) {
+    if (drag.moved && canEditDraftStructure(context.app.draft)) {
       context.app.dropPortAt(event.clientX, event.clientY, drag.portId);
     } else {
       context.app.setPortDrag(null);
@@ -285,7 +286,7 @@ export function createPreview(context) {
 
   function handlePreviewDoubleClick(event) {
     const draft = context.app.draft;
-    if (event.button !== 0 || !draft || draft.readOnly || getMode() !== 'layout' || context.app.getMode() === 'erase-port') {
+    if (event.button !== 0 || !canEditDraftStructure(draft) || getMode() !== 'layout' || context.app.getMode() === 'erase-port') {
       return;
     }
     cancelPortReveal();
@@ -346,7 +347,7 @@ export function createPreview(context) {
       draftPreviewDefinition(draft),
       layout && context.app.selection.kind === 'port' ? context.app.selection.id : null,
       layout ? context.app.overlay.portDrag : null,
-      layout && !draft.readOnly,
+      layout && canEditDraftStructure(draft),
       draft.previewZoom,
       previewHoverPortId,
       pinValues

@@ -1,7 +1,7 @@
 import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
 import { createPanel } from "./ui/encapsulation-panel.js";
-import { cloneValue, rootDraftOf, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, remapDraftPortBindings, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges } from "./ui/encapsulation-model.js";
+import { cloneValue, rootDraftOf, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, remapDraftPortBindings, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import { createState } from './core/state.js';
@@ -35,7 +35,7 @@ import { createSessionStore } from './ui/session-store.js';
 import { createSessionController } from './ui/session-controller.js';
 import { createSessionUi } from './ui/session-ui.js';
 import { createBundleController } from './ui/bundle-controller.js';
-import { hasComponentIcon, RESERVED_COMPONENT_ICON_IDS, usedComponentIconIds } from './ui/component-icons.js';
+import { hasComponentIcon, normalizeIconBadge } from './ui/component-icons.js';
 import { createIconPicker } from './ui/icon-picker.js';
 
 const canvas = document.getElementById('board');
@@ -78,6 +78,7 @@ const encapCloseSave = document.getElementById('encap-close-save');
 const encapKind = document.getElementById('encap-kind');
 const encapName = document.getElementById('encap-name');
 const encapIconTrigger = document.getElementById('encap-icon-trigger');
+const encapIconBadge = document.getElementById('encap-icon-badge');
 const encapIconCurrent = document.getElementById('encap-icon-current');
 const encapIconCurrentLabel = document.getElementById('encap-icon-current-label');
 const encapIconMenu = document.getElementById('encap-icon-menu');
@@ -208,9 +209,10 @@ const app = {
   saveEncapsulationEditor() {
     return saveEncapsulationEditor();
   },
-  setLibrary(library) {
+  setLibrary(library, change = {}) {
     const next = library && library.definitions ? library : { definitions: {} };
-    if (JSON.stringify(this.library) !== JSON.stringify(next)) mainHistory.clear();
+    if (change.mutationKind !== 'update-metadata' &&
+        JSON.stringify(this.library) !== JSON.stringify(next)) mainHistory.clear();
     this.library = next;
     syncHistoryTools();
   },
@@ -218,7 +220,7 @@ const app = {
     return this.draft ? this.draft.history : mainHistory;
   },
   canMoveHistory() {
-    return Boolean(session && session.canEdit() && !this.isReadOnlyDraft() &&
+    return Boolean(session && session.canEdit() && (!this.draft || canEditDraftMetadata(this.draft)) &&
       !(encapCloseDialog && !encapCloseDialog.hidden) && !(encapSave && encapSave.disabled));
   },
   // 草稿属性与端口操作也属于编辑，但不经过电路 command 提交。
@@ -263,6 +265,7 @@ const app = {
         hidePinTooltip();
         // 工具栏 pointerdown 不会自然提交/失焦文本框，强制同步恢复值。
         encapName.value = draft.name;
+        encapIconBadge.value = draft.iconBadge || '';
         encapRows.value = String(draft.rows);
         encapCols.value = String(draft.cols);
         syncDraftPanel();
@@ -409,7 +412,7 @@ const app = {
   },
   removePort(portId) {
     const draft = this.draft;
-    if (!draft || draft.readOnly) {
+    if (!canEditDraftStructure(draft)) {
       return false;
     }
     if (!(draft.ports || []).some(function (port) { return port.id === portId; })) {
@@ -504,7 +507,7 @@ const app = {
     return this.mode;
   },
   setMode(mode) {
-    if (this.isReadOnlyDraft() && mode !== 'select') {
+    if (this.isDraftStructureLocked() && mode !== 'select') {
       mode = 'select';
     }
     const redrawCopy = input?.cancelCopyForModeChange(mode);
@@ -535,8 +538,11 @@ const app = {
   isReadOnlyDraft() {
     return Boolean(this.draft && this.draft.readOnly);
   },
+  isDraftStructureLocked() {
+    return Boolean(this.draft && !canEditDraftStructure(this.draft));
+  },
   canEdit() {
-    return this.draft ? !this.draft.readOnly : (session ? session.canEdit() : false);
+    return this.draft ? canEditDraftMetadata(this.draft) : (session ? session.canEdit() : false);
   },
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
@@ -592,7 +598,11 @@ const app = {
   // 事务式提交：先在运行策略层校验候选 state，成功后才替换 state/evaluation。
   // 失败时已提交电路与运行状态保持不变。
   commit(result, options) {
-    if (this.draft && this.draft.readOnly) {
+    if (this.draft && this.draft.metadataOnly) {
+      toast.show('该定义正在使用中，只能修改名称、图标和角标');
+      return false;
+    }
+    if (this.draft && !canEditDraftStructure(this.draft)) {
       return false;
     }
     if (!this.draft && session && !session.canEdit()) {
@@ -662,6 +672,7 @@ const panel = createPanel({
   encapCols,
   encapEdit,
   encapHint,
+  encapIconBadge,
   encapIconTrigger,
   encapInputs,
   encapKind,
@@ -737,6 +748,7 @@ const controller = createController({
   encapCloseDialog,
   encapCloseDiscard,
   encapCloseSave,
+  encapIconBadge,
   encapName,
   encapSave,
   formatLibraryError,
@@ -760,29 +772,19 @@ iconPicker = createIconPicker({
   menu: encapIconMenu,
   iconElement: encapIconCurrent,
   labelElement: encapIconCurrentLabel,
-  // 已被其他定义占用的图标仍然显示，但禁止重复选择。
-  // draft.library 已排除当前正在编辑的定义，因此它自己的图标保持可选。
-  getDisabledIcons: function () {
-    const draft = app.draft;
-    if (!draft || !draft.library) {
-      return RESERVED_COMPONENT_ICON_IDS;
-    }
-    const used = usedComponentIconIds(draft.library.definitions, draft.definitionId);
-    // 内建 meta 元件已占用 NOT/AND/OR 图标。
-    for (const id of RESERVED_COMPONENT_ICON_IDS) {
-      used.add(id);
-    }
-    return used;
-  },
   onSelect: function (iconId) {
     const draft = app.draft;
-    if (!draft || draft.readOnly) {
+    if (!canEditDraftMetadata(draft)) {
       return;
     }
-    app.editDraftHistory(() => { draft.icon = iconId; });
+    app.editDraftHistory(() => {
+      draft.icon = iconId;
+      if (!iconId) draft.iconBadge = null;
+    });
     if (iconPicker) {
-      iconPicker.setValue(iconId);
+      iconPicker.setValue(iconId, draft.iconBadge);
     }
+    syncDraftPanel();
     renderDraftPreview();
   }
 });
@@ -879,7 +881,7 @@ function updatePlacementHint() {
 function formatLibraryError(result) {
   if (!result) return '未知错误';
   if (result.reason === 'REFERENCED') {
-    return '定义正被实例引用，不能编辑或删除';
+    return '定义正被实例引用，不能删除或修改内部结构';
   }
   if (result.reason === 'DUPLICATE_NAME') return '定义名称已存在';
   if (result.reason === 'DUPLICATE_ID') return '定义 ID 已存在';
@@ -898,8 +900,7 @@ function formatLibraryError(result) {
 
 function changeDraftSize(rows, cols) {
   const draft = app.draft;
-  if (!draft) return;
-  if (draft.readOnly) return;
+  if (!canEditDraftStructure(draft)) return;
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 32 || cols > 32) {
     toast.show('行数和列数必须是 1..32 的整数');
     syncDraftPanel();
@@ -924,7 +925,7 @@ function changeDraftSize(rows, cols) {
 
 async function addPortFromPick(binding) {
   const draft = app.draft;
-  if (!draft || draft.readOnly) return;
+  if (!canEditDraftStructure(draft)) return;
   const { direction, reason } = checkPortPick(draft, binding);
   if (reason) {
     toast.show(reason);
@@ -940,7 +941,7 @@ async function addPortFromPick(binding) {
     cancelLabel: '取消'
   });
   if (name === null) return;
-  if (app.draft !== draft || draft.readOnly) return;
+  if (app.draft !== draft || !canEditDraftStructure(draft)) return;
   const current = checkPortPick(draft, binding);
   if (current.direction !== direction) {
     toast.show(current.reason || '连接点的管脚方向已变化，请重新标注');
@@ -966,7 +967,7 @@ async function addPortFromPick(binding) {
 
 function removeDraftPort(portId) {
   const draft = app.draft;
-  if (!draft || draft.readOnly) return false;
+  if (!canEditDraftStructure(draft)) return false;
   const removed = app.editDraftHistory(() => {
     const ports = draft.ports.filter(port => port.id !== portId);
     const inputs = { ...draft.inputs };
@@ -990,8 +991,7 @@ function removeDraftPort(portId) {
 
 function changePortSide(port, side) {
   const draft = app.draft;
-  if (!draft) return;
-  if (draft.readOnly) return;
+  if (!canEditDraftStructure(draft)) return;
   const target = firstFreeSlotOnSide(draft, side, port);
   if (target === null) {
     toast.show('该边没有空余槽位');
@@ -1003,8 +1003,7 @@ function changePortSide(port, side) {
 
 function changePortSlot(port, slot) {
   const draft = app.draft;
-  if (!draft) return;
-  if (draft.readOnly) return;
+  if (!canEditDraftStructure(draft)) return;
   if (!moveDraftPortToSlot(port.id, port.side, slot)) {
     syncDraftPanel();
   }
@@ -1250,8 +1249,8 @@ async function editDraftPortLabel(portId) {
   if (!port) {
     return false;
   }
-  if (draft.readOnly) {
-    toast.show('只读详情不能修改管脚名称');
+  if (!canEditDraftStructure(draft)) {
+    toast.show('当前不能修改管脚名称');
     return false;
   }
   const value = await dialog.prompt({
@@ -1266,7 +1265,7 @@ async function editDraftPortLabel(portId) {
   if (value === null) {
     return false;
   }
-  if (app.draft !== draft || draft.readOnly) {
+  if (app.draft !== draft || !canEditDraftStructure(draft)) {
     return false;
   }
   const current = (draft.ports || []).find(function (item) { return item.id === portId; });
@@ -1343,18 +1342,18 @@ function closeEncapsulationEditor(...args) { return controller.closeEncapsulatio
 function saveEncapsulationEditor(...args) { return controller.saveEncapsulationEditor(...args); }
 
 app.onAnnotatePick = function (pick) {
-  if (!app.draft || app.draft.readOnly) return undefined;
+  if (!canEditDraftStructure(app.draft)) return undefined;
   return addPortFromPick(pick.binding);
 };
 
 encapAnnotate.addEventListener('click', function () {
-  if (!app.draft || app.draft.readOnly) return;
+  if (!app.draft || app.isDraftStructureLocked()) return;
   app.setMode(app.mode === 'annotate' ? 'select' : 'annotate');
   syncDraftPanel();
 });
 encapRemovePort.addEventListener('click', function () {
   const draft = app.draft;
-  if (!draft || draft.readOnly) return;
+  if (!draft || app.isDraftStructureLocked()) return;
   if (app.selection.kind === 'port' &&
       (draft.ports || []).some(function (port) { return port.id === app.selection.id; })) {
     app.removePort(app.selection.id);
@@ -1369,7 +1368,7 @@ encapEdit.addEventListener('click', function () {
 });
 encapSave.addEventListener('click', function () { void saveEncapsulationEditor(); });
 encapName.addEventListener('change', function () {
-  if (!app.draft || app.draft.readOnly) return;
+  if (!canEditDraftMetadata(app.draft)) return;
   const value = encapName.value.trim();
   if (!value) {
     encapName.value = app.draft.name;
@@ -1382,12 +1381,39 @@ encapName.addEventListener('change', function () {
   renderDraftPreview();
 });
 encapRows.addEventListener('change', function () {
-  if (!app.draft || app.draft.readOnly) return;
+  if (!canEditDraftStructure(app.draft)) return;
   changeDraftSize(Number(encapRows.value), app.draft.cols);
 });
 encapCols.addEventListener('change', function () {
-  if (!app.draft || app.draft.readOnly) return;
+  if (!canEditDraftStructure(app.draft)) return;
   changeDraftSize(app.draft.rows, Number(encapCols.value));
+});
+let composingIconBadge = false;
+function normalizeIconBadgeInput() {
+  const draft = app.draft;
+  if (!canEditDraftMetadata(draft)) return;
+  encapIconBadge.value = draft.icon ? (normalizeIconBadge(encapIconBadge.value) || '') : '';
+}
+encapIconBadge.addEventListener('compositionstart', function () {
+  composingIconBadge = true;
+});
+encapIconBadge.addEventListener('compositionend', function () {
+  composingIconBadge = false;
+  normalizeIconBadgeInput();
+});
+encapIconBadge.addEventListener('input', function (event) {
+  if (!composingIconBadge && !event.isComposing) normalizeIconBadgeInput();
+});
+encapIconBadge.addEventListener('change', function () {
+  const draft = app.draft;
+  if (composingIconBadge || !canEditDraftMetadata(draft)) return;
+  const value = draft.icon ? normalizeIconBadge(encapIconBadge.value) : null;
+  encapIconBadge.value = value || '';
+  app.editDraftHistory(() => { draft.iconBadge = value; });
+  if (iconPicker) {
+    iconPicker.setValue(draft.icon, value);
+  }
+  renderDraftPreview();
 });
 
 function resize() {
@@ -1404,8 +1430,10 @@ let input = null;
 
 // 点击元件图标或工具按钮后的统一状态切换。
 function activateItem(type, definitionId) {
-  if (app.isReadOnlyDraft()) {
-    toast.show('只读详情不能编辑；请先点击“编辑”');
+  if (app.isDraftStructureLocked()) {
+    toast.show(app.draft && app.draft.metadataOnly
+      ? '该定义正在使用中，只能修改名称、图标和角标'
+      : '只读详情不能编辑；请先点击“编辑”');
     return;
   }
   const switchingCustom = type === 'CUSTOM' && app.mode === 'place' &&
@@ -1582,8 +1610,10 @@ function placeFromComponentBar(type, clientX, clientY, keepActive, definitionId)
 }
 
 function startComponentDragFromBar(type, event, definitionId) {
-  if (app.isReadOnlyDraft()) {
-    toast.show('只读详情不能编辑；请先点击“编辑”');
+  if (app.isDraftStructureLocked()) {
+    toast.show(app.draft && app.draft.metadataOnly
+      ? '该定义正在使用中，只能修改名称、图标和角标'
+      : '只读详情不能编辑；请先点击“编辑”');
     return;
   }
   const pointerId = event && event.pointerId;
@@ -1791,8 +1821,10 @@ componentBox = createComponentBox({
     activateItem(item.type, item.definitionId);
   },
   onPlace: function (item, clientX, clientY, keepActive) {
-    if (app.isReadOnlyDraft()) {
-      toast.show('只读详情不能编辑；请先点击“编辑”');
+    if (app.isDraftStructureLocked()) {
+      toast.show(app.draft && app.draft.metadataOnly
+        ? '该定义正在使用中，只能修改名称、图标和角标'
+        : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
     placeFromComponentBar(item.type, clientX, clientY, keepActive, item.definitionId);
@@ -1865,8 +1897,10 @@ toolBar = createToolBar(toolsElement, {
     resetClockSimulation();
   },
   onCopyTool: function () {
-    if (app.isReadOnlyDraft()) {
-      toast.show('只读详情不能编辑；请先点击“编辑”');
+    if (app.isDraftStructureLocked()) {
+      toast.show(app.draft && app.draft.metadataOnly
+        ? '该定义正在使用中，只能修改名称、图标和角标'
+        : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
     if (input && input.toggleCopyTool) {
@@ -1874,8 +1908,10 @@ toolBar = createToolBar(toolsElement, {
     }
   },
   onDeleteTool: function () {
-    if (app.isReadOnlyDraft()) {
-      toast.show('只读详情不能编辑；请先点击“编辑”');
+    if (app.isDraftStructureLocked()) {
+      toast.show(app.draft && app.draft.metadataOnly
+        ? '该定义正在使用中，只能修改名称、图标和角标'
+        : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
     const selection = app.getSelection();
@@ -1961,9 +1997,9 @@ session = createSessionController({
       view: { scale: 2, pan: { x: 100, y: 100 } }
     };
   },
-  applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件' } = {}) {
+  applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件', mutationKind } = {}) {
     boxController.syncLayout();
-    app.setLibrary(library);
+    app.setLibrary(library, { mutationKind });
     if (importedDefinitionIds?.length &&
         boxController.addImportedDefinitions(importedDefinitionIds, importTabLabel)) return;
     refreshComponentSurfaces();

@@ -514,6 +514,9 @@ export function createComponentBox(options) {
       if (pending && item.key === pending) {
         cell.classList.add('box-cell-new');
       }
+      if (item.badge) {
+        cell.classList.add('box-cell-badged');
+      }
       if (item.icon) {
         cell.innerHTML = item.icon;
         cell.classList.add('box-cell-icon');

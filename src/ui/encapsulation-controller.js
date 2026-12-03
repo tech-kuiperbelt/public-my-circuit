@@ -1,5 +1,6 @@
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
-import { cloneValue, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
+import { cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
+import { normalizeIconBadge } from "./component-icons.js";
 import { createState } from '../core/state.js';
 import { evaluateDynamic } from '../core/dynamic.js';
 import { createEditHistory } from './edit-history.js';
@@ -65,10 +66,12 @@ export function createController(context) {
     let cols = 1;
     let name = '新元件';
     let icon = null;
+    let iconBadge = null;
     let inputs = {};
     let editingId = null;
     let readOnly = false;
     let canEditDefinition = true;
+    let metadataOnly = false;
     let editBlockedReason = null;
     if (definitionId) {
       const definition = library.definitions[definitionId];
@@ -84,8 +87,9 @@ export function createController(context) {
         context.session.canEdit()
       );
       canEditDefinition = eligibility.allowed;
+      metadataOnly = eligibility.metadataOnly;
       editBlockedReason = eligibility.reason;
-      if (parentDraft && canEditDefinition) {
+      if (parentDraft && canEditDefinition && !metadataOnly) {
         canEditDefinition = false;
         editBlockedReason = '请返回主图纸后再编辑该定义';
       }
@@ -101,6 +105,7 @@ export function createController(context) {
       cols = definition.size && definition.size.cols ? definition.size.cols : 1;
       name = definition.name || '';
       icon = definition.icon || null;
+      iconBadge = definition.icon ? (definition.iconBadge || null) : null;
       for (const port of ports) {
         if (port.direction === 'in') inputs[port.id] = 0;
       }
@@ -125,6 +130,7 @@ export function createController(context) {
       definitionId: editingId,
       name,
       icon,
+      iconBadge,
       rows,
       cols,
       ports,
@@ -134,6 +140,7 @@ export function createController(context) {
       library: draftLibrary,
       readOnly,
       canEditDefinition,
+      metadataOnly,
       editBlockedReason,
       inspection,
       nextPortNumber: 1,
@@ -219,9 +226,15 @@ export function createController(context) {
       context.session.canEdit()
     );
     draft.canEditDefinition = eligibility.allowed;
+    draft.metadataOnly = eligibility.metadataOnly;
     draft.editBlockedReason = eligibility.reason;
     if (!eligibility.allowed) {
       context.toast.show(eligibility.reason || '当前不能编辑该定义');
+      context.syncDraftPanel();
+      return;
+    }
+    if (draft.parent && !eligibility.metadataOnly) {
+      context.toast.show('请返回主图纸后再编辑该定义');
       context.syncDraftPanel();
       return;
     }
@@ -235,6 +248,7 @@ export function createController(context) {
     draft.cols = definition.size && definition.size.cols ? definition.size.cols : 1;
     draft.name = definition.name || '';
     draft.icon = definition.icon || null;
+    draft.iconBadge = definition.icon ? (definition.iconBadge || null) : null;
     draft.inputs = {};
     for (const port of draft.ports) {
       if (port.direction === 'in') draft.inputs[port.id] = 0;
@@ -329,7 +343,7 @@ export function createController(context) {
     if (!draft) {
       return;
     }
-    if (!draft.readOnly && draftHasChanges(draft, context.encapName ? context.encapName.value.trim() : draft.name)) {
+    if (draftHasChanges(draft, context.encapName ? context.encapName.value.trim() : draft.name)) {
       showEncapCloseDialog();
       return;
     }
@@ -393,6 +407,16 @@ export function createController(context) {
     return id;
   }
 
+  function syncAncestorDefinitions(draft, definition) {
+    if (!definition || !definition.id) return;
+    for (let ancestor = draft.parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.library && ancestor.library.definitions &&
+          ancestor.library.definitions[definition.id]) {
+        ancestor.library.definitions[definition.id] = definition;
+      }
+    }
+  }
+
   async function saveEncapsulationEditor() {
     const draft = context.app.draft;
     if (!draft) return;
@@ -400,7 +424,7 @@ export function createController(context) {
       context.toast.show('振荡现场已冻结，不能保存');
       return;
     }
-    if (draft.readOnly) {
+    if (!canEditDraftMetadata(draft)) {
       context.toast.show('只读详情不能保存；请先点击“编辑”');
       return;
     }
@@ -410,6 +434,40 @@ export function createController(context) {
       return;
     }
     draft.name = name;
+    if (context.encapIconBadge) {
+      draft.iconBadge = draft.icon ? normalizeIconBadge(context.encapIconBadge.value) : null;
+      context.encapIconBadge.value = draft.iconBadge || '';
+    }
+    if (draft.metadataOnly) {
+      if (!draft.definitionId) {
+        context.toast.show('受限编辑缺少定义 ID');
+        return;
+      }
+      context.encapSave.disabled = true;
+      const previousText = context.encapSave.textContent;
+      context.encapSave.textContent = '保存中…';
+      try {
+        const result = await context.session.updateDefinitionMetadata(draft.definitionId, {
+          name,
+          icon: draft.icon || null,
+          iconBadge: draft.icon ? (draft.iconBadge || null) : null
+        });
+        if (!result.ok) {
+          context.toast.show(context.formatLibraryError(result));
+          return;
+        }
+        syncAncestorDefinitions(draft, result.definition);
+        context.toast.show('定义名称/图标/角标已更新');
+        if (context.onDefinitionSaved) {
+          context.onDefinitionSaved(result.definition, false);
+        }
+        closeEncapsulationEditor();
+      } finally {
+        context.encapSave.disabled = false;
+        context.encapSave.textContent = previousText;
+      }
+      return;
+    }
     const hasClock = Object.values(draft.state.components || {}).some(function (component) {
       return component && component.type === 'CLOCK';
     });

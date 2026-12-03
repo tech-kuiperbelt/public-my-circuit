@@ -10,7 +10,7 @@ import {
   slotOffset
 } from '../core/geometry.js';
 import { findCrossings } from '../core/wire.js';
-import { getComponentIcon } from './component-icons.js';
+import { getComponentIcon, normalizeIconBadge } from './component-icons.js';
 import {
   FRAME_LABEL_FONT,
   frameColor,
@@ -41,6 +41,12 @@ const PIN_VALUE_INWARD = {
   bottom: { x: 0, y: -1 },
   left: { x: 1, y: 0 }
 };
+const ICON_BADGE_FILL = '#7fd1ff';
+const ICON_BADGE_BORDER = '#d9f4ff';
+const ICON_BADGE_TEXT = '#0b1c24';
+const ICON_BADGE_MIN_SIZE = 12;
+const ICON_BADGE_MAX_SIZE = 18;
+const ICON_BADGE_MIN_COMPONENT = 18;
 // 最密集的管脚相隔一个布线网格；包含描边的标记直径达到间距时才显示。
 const PIN_MIN_SCALE = (PIN_RADIUS * 2 + PIN_STROKE_WIDTH) / WIRE_GRID;
 // 顺时针旋转后各边的顺序：上 -> 右 -> 下 -> 左。
@@ -465,8 +471,40 @@ function componentIconPaths(iconId) {
   return paths;
 }
 
+// 在图标右上角绘制短角标；不随元件旋转，低于可读尺寸时隐藏。
+function drawIconBadge(ctx, badge, rect) {
+  const text = normalizeIconBadge(badge);
+  if (!text || Math.min(rect.width, rect.height) < ICON_BADGE_MIN_COMPONENT) {
+    return false;
+  }
+  const size = Math.max(ICON_BADGE_MIN_SIZE,
+    Math.min(ICON_BADGE_MAX_SIZE, Math.min(rect.width, rect.height) * 0.28));
+  ctx.save();
+  ctx.font = '800 ' + Math.max(8, Math.round(size * 0.62)) + 'px system-ui, sans-serif';
+  const textWidth = ctx.measureText(text).width;
+  const width = Math.max(size, textWidth + 6);
+  const height = size;
+  const x = rect.x + rect.width - width - 2;
+  const y = rect.y + 2;
+  roundedRectPath(ctx, x, y, width, height, 3);
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = ICON_BADGE_FILL;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = ICON_BADGE_BORDER;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = ICON_BADGE_TEXT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + width / 2, y + height / 2 + 0.5);
+  ctx.restore();
+  return true;
+}
+
 // 在元件矩形内居中绘制图标，保持 24×24 宽高比并随元件尺寸缩放。
-function drawComponentIcon(ctx, iconId, rect, rotation) {
+function drawComponentIcon(ctx, iconId, rect, rotation, badge) {
   const icon = getComponentIcon(iconId);
   const paths = componentIconPaths(iconId);
   if (!icon || !paths || paths.length === 0) {
@@ -500,6 +538,7 @@ function drawComponentIcon(ctx, iconId, rect, rotation) {
     }
   }
   ctx.restore();
+  drawIconBadge(ctx, badge, rect);
   return true;
 }
 
@@ -554,7 +593,7 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
   if (component.type === 'CUSTOM') {
     const definition = componentDefinition(component, definitionOptions.definitions);
     if (definition && definition.icon &&
-        drawComponentIcon(ctx, definition.icon, rect, component.rotation || 0)) {
+        drawComponentIcon(ctx, definition.icon, rect, component.rotation || 0, definition.iconBadge)) {
       return;
     }
     const label = definition ? definition.name : component.definitionId || 'CUSTOM';
@@ -1395,7 +1434,7 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
   }
 
   const label = definition.name || definition.id || 'CUSTOM';
-  if (!definition.icon || !drawComponentIcon(ctx, definition.icon, rect, 0)) {
+  if (!definition.icon || !drawComponentIcon(ctx, definition.icon, rect, 0, definition.iconBadge)) {
     drawComponentName(ctx, label, rect);
   }
 

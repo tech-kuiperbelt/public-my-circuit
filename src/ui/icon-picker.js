@@ -2,10 +2,12 @@
 import {
   COMPONENT_ICONS,
   COMPONENT_ICON_CATEGORIES,
+  componentIconMarkup,
   componentIconSvg,
   componentIconTooltip,
   getComponentIcon,
-  hasComponentIcon
+  hasComponentIcon,
+  normalizeIconBadge
 } from './component-icons.js';
 
 export function createIconPicker(options) {
@@ -17,6 +19,7 @@ export function createIconPicker(options) {
   const getDisabledIcons = options.getDisabledIcons;
   let isOpen = false;
   let value = null;
+  let badge = null;
   let disabledIcons = new Set();
 
   if (!trigger || !menu) {
@@ -44,15 +47,16 @@ export function createIconPicker(options) {
   function updateTrigger() {
     const valid = hasComponentIcon(value);
     if (iconElement) {
-      iconElement.innerHTML = valid ? componentIconSvg(value) : '';
+      iconElement.innerHTML = valid ? componentIconMarkup(value, badge) : '';
     }
     if (labelElement) {
       labelElement.textContent = valid ? labelOf(value) : '无图标';
     }
   }
 
-  function setValue(next) {
+  function setValue(next, nextBadge) {
     value = hasComponentIcon(next) ? next : null;
+    badge = value ? normalizeIconBadge(nextBadge) : null;
     updateTrigger();
     highlight();
   }

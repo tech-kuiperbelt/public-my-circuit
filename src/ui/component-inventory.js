@@ -1,7 +1,7 @@
 // 职责：元件箱的纯数据模型。
 // 系统元件固定在“系统”页；用户自定义元件从第 2 页开始按名称顺序填充。
 // 左侧元件栏是箱子中元件的“固定/取消固定”视图，箱子始终保留完整元件集合。
-import { componentIconSvg } from './component-icons.js';
+import { componentIconMarkup, normalizeIconBadge } from './component-icons.js';
 
 export const BOX_COLS = 16;
 export const BOX_ROWS = 10;
@@ -121,14 +121,17 @@ export function buildCustomItems(definitions) {
       return Boolean(definition && definition.id);
     })
     .map(function (definition) {
+      const name = definition.name || definition.id;
+      const badge = normalizeIconBadge(definition.iconBadge);
       return {
         key: customItemKey(definition.id),
         kind: 'custom',
         type: 'CUSTOM',
         definitionId: definition.id,
-        label: definition.name || definition.id,
-        title: definition.name || definition.id,
-        icon: definition.icon ? componentIconSvg(definition.icon) : null,
+        label: name,
+        title: name + (badge ? '（角标 ' + badge + '）' : ''),
+        badge,
+        icon: definition.icon ? componentIconMarkup(definition.icon, badge) : null,
         deletable: true
       };
     })

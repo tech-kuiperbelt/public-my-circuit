@@ -2,7 +2,8 @@
 // 持久化原子性由 session-store 的 IndexedDB 事务保证；本模块只做纯计算。
 import {
   validateDefinitionLibrary,
-  validateDefinitionSave
+  validateDefinitionSave,
+  validateDefinitionStructure
 } from '../core/definition.js';
 
 export function emptyLibrary() {
@@ -124,9 +125,12 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
   const definitions = definitionsOf(library);
   const definition = definitions[definitionId];
   if (!definition) {
-    return { allowed: false, reason: '定义不存在', references: [] };
+    return { allowed: false, metadataOnly: false, reason: '定义不存在', references: [] };
   }
   const references = definitionReferences(library, sessionState, definitionId);
+  if (!canEdit) {
+    return { allowed: false, metadataOnly: false, reason: '当前页面没有编辑权', references };
+  }
   if (references.length > 0) {
     const sources = references.map(function (reference) {
       if (reference.kind === 'session') {
@@ -137,15 +141,21 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
       return sourceName;
     });
     return {
-      allowed: false,
+      allowed: true,
+      metadataOnly: true,
       reason: '正被引用：' + Array.from(new Set(sources)).join('、'),
       references
     };
   }
-  if (!canEdit) {
-    return { allowed: false, reason: '当前页面没有编辑权', references: [] };
-  }
-  return { allowed: true, reason: null, references: [] };
+  return { allowed: true, metadataOnly: false, reason: null, references: [] };
+}
+
+function metadataCandidate(current, payload) {
+  return Object.assign({}, current, {
+    name: payload && payload.name,
+    icon: payload && payload.icon !== undefined ? payload.icon : null,
+    iconBadge: payload && payload.iconBadge !== undefined ? payload.iconBadge : null
+  });
 }
 
 export function validateLibraryRecord(record, limits) {
@@ -179,15 +189,22 @@ export function precheckLibraryMutation(kind, payload, library, sessionState, li
   let checked;
   if (kind === 'create') {
     checked = validateNewDefinition(payload, library, limits);
-  } else if (kind === 'update' || kind === 'delete') {
-    const id = kind === 'update' ? payload && payload.id : payload;
-    if ((kind === 'update' && !id) || !definitionsOf(library)[id]) return { ok: false, reason: 'NOT_FOUND' };
-    const state = typeof sessionState === 'function' ? sessionState() : sessionState;
-    const references = definitionReferences(library, state, id);
-    if (references.length) return { ok: false, reason: 'REFERENCED', references };
-    checked = kind === 'update'
-      ? validateUpdatedDefinition(payload, library, limits)
-      : { ok: true };
+  } else if (kind === 'update' || kind === 'delete' || kind === 'update-metadata') {
+    const id = kind === 'delete' ? payload : payload && payload.id;
+    if (!id || !definitionsOf(library)[id]) return { ok: false, reason: 'NOT_FOUND' };
+    if (kind === 'update-metadata') {
+      checked = validateDefinitionStructure(
+        metadataCandidate(definitionsOf(library)[id], payload),
+        library
+      );
+    } else {
+      const state = typeof sessionState === 'function' ? sessionState() : sessionState;
+      const references = definitionReferences(library, state, id);
+      if (references.length) return { ok: false, reason: 'REFERENCED', references };
+      checked = kind === 'update'
+        ? validateUpdatedDefinition(payload, library, limits)
+        : { ok: true };
+    }
   } else {
     return { ok: false, reason: 'INVALID_OPERATION' };
   }
@@ -201,21 +218,29 @@ export function precheckLibraryMutation(kind, payload, library, sessionState, li
 // 必须在 IndexedDB 事务内执行：不读取 UI 状态、不进行异步校验。
 export function applyLibraryMutation(kind, payload, library, sessionState) {
   const current = definitionsOf(library);
-  if (!['create', 'update', 'delete'].includes(kind)) return { ok: false, reason: 'INVALID_OPERATION' };
-  const id = kind === 'delete' ? payload : payload.id;
+  if (!['create', 'update', 'delete', 'update-metadata'].includes(kind)) {
+    return { ok: false, reason: 'INVALID_OPERATION' };
+  }
+  const id = kind === 'delete' ? payload : payload && payload.id;
+  if (!id) return { ok: false, reason: 'NOT_FOUND' };
   if (kind === 'create') {
     if (current[id]) return { ok: false, reason: 'DUPLICATE_ID' };
   } else {
     if (!current[id]) return { ok: false, reason: 'NOT_FOUND' };
-    const references = definitionReferences(library, sessionState, id);
-    if (references.length) return { ok: false, reason: 'REFERENCED', references };
+    if (kind !== 'update-metadata') {
+      const references = definitionReferences(library, sessionState, id);
+      if (references.length) return { ok: false, reason: 'REFERENCED', references };
+    }
   }
   if (kind !== 'delete') {
+    const nextDefinition = kind === 'update-metadata'
+      ? metadataCandidate(current[id], payload)
+      : payload;
     const nameTaken = Object.values(current).some(function (definition) {
-      return (kind === 'create' || definition.id !== id) && definition.name === payload.name;
+      return (kind === 'create' || definition.id !== id) && definition.name === nextDefinition.name;
     });
     if (nameTaken) return { ok: false, reason: 'DUPLICATE_NAME' };
-    return { ok: true, definitions: Object.assign({}, current, { [id]: payload }) };
+    return { ok: true, definitions: Object.assign({}, current, { [id]: nextDefinition }) };
   }
   const next = Object.assign({}, current);
   delete next[id];

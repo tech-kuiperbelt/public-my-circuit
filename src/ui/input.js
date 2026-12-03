@@ -585,7 +585,7 @@ export function attachInput(options) {
   }
 
   function startGroupDrag(selection, screen) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     groupDrag = {
       selection: {
         components: (selection.components || []).slice(),
@@ -755,7 +755,7 @@ export function attachInput(options) {
   }
 
   function captureCopySnapshot(selection) {
-    if (app.isReadOnlyDraft()) {
+    if (app.isDraftStructureLocked()) {
       return null;
     }
     const snapshot = buildCopySnapshot(selection);
@@ -787,7 +787,7 @@ export function attachInput(options) {
   }
 
   function startCopyWithSnapshot(snapshot) {
-    if (app.isReadOnlyDraft() || !snapshotHasObjects(snapshot)) {
+    if (app.isDraftStructureLocked() || !snapshotHasObjects(snapshot)) {
       return false;
     }
     cancelInputGestures();
@@ -796,7 +796,7 @@ export function attachInput(options) {
   }
 
   function startCopy(selection, dragPointerId) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     cancelInputGestures();
     const snapshot = buildCopySnapshot(selection);
     if (snapshotHasObjects(snapshot)) {
@@ -806,7 +806,7 @@ export function attachInput(options) {
 
   // Ctrl/Cmd+拖动：达到阈值后复用复制预览，由发起拖动的指针在松手时放置。
   function canStartCtrlCopy(state, selection, target) {
-    return !app.isReadOnlyDraft() &&
+    return !app.isDraftStructureLocked() &&
       selection &&
       selectionContains(selection, target) &&
       canCopySelection(state, selection);
@@ -856,7 +856,7 @@ export function attachInput(options) {
         return;
       }
     }
-    if (app.getMode() !== 'copy' || app.isReadOnlyDraft()) {
+    if (app.getMode() !== 'copy' || app.isDraftStructureLocked()) {
       cancelCopy();
       return;
     }
@@ -953,7 +953,7 @@ export function attachInput(options) {
   }
 
   function toggleCopyTool() {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     if (app.getMode() === 'copy') {
       cancelCopy();
       return;
@@ -1032,7 +1032,7 @@ export function attachInput(options) {
   }
 
   function startFrameDraw(screen) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     const point = snapFramePoint(screen);
     frameDraw = {
       start: point,
@@ -1090,7 +1090,7 @@ export function attachInput(options) {
   }
 
   function startFrameDrag(frameId, screen) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     const frame = app.getState().frames[frameId];
     if (!frame) {
       return;
@@ -1172,7 +1172,7 @@ export function attachInput(options) {
   }
 
   function startMarquee(screen, mode, additive) {
-    if (app.isReadOnlyDraft() && mode !== 'select') return;
+    if (app.isDraftStructureLocked() && mode !== 'select') return;
     const nextMode = mode || 'select';
     const add = Boolean(additive) && nextMode === 'select';
     marquee = {
@@ -1443,7 +1443,7 @@ export function attachInput(options) {
   }
 
   function startWireDrag(hit, screen) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     wireDrag = {
       wireId: hit.id,
       index: hit.index,
@@ -1511,7 +1511,7 @@ export function attachInput(options) {
   }
 
   function startComponentDrag(componentId, screen) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     const state = app.getState();
     const component = state.components[componentId];
     if (!component) {
@@ -1578,7 +1578,7 @@ export function attachInput(options) {
   }
 
   function deleteSelection() {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     const selection = app.getSelection();
     if (!selection || !selection.kind) {
       return;
@@ -1639,11 +1639,11 @@ export function attachInput(options) {
     }
 
     const screen = eventScreenPoint(event, canvas);
-    if (app.isReadOnlyDraft() && app.getMode() !== 'select') {
+    if (app.isDraftStructureLocked() && app.getMode() !== 'select') {
       app.setMode('select');
     }
 
-    if (!app.isReadOnlyDraft() && app.getMode() === 'erase-port') {
+    if (!app.isDraftStructureLocked() && app.getMode() === 'erase-port') {
       const portHit = app.hitPort ? app.hitPort(screen, true) : null;
       if (portHit && app.removePort) {
         app.removePort(portHit.id);
@@ -1654,7 +1654,7 @@ export function attachInput(options) {
       return;
     }
 
-    if (!app.isReadOnlyDraft() && app.getMode() === 'annotate') {
+    if (!app.isDraftStructureLocked() && app.getMode() === 'annotate') {
       const world = screenToWorld(screen, app.getView());
       const pick = nearestAnnotatable(app.getState(), app.getView(), world, { definitions: app.getDefinitions() });
       if (pick && app.onAnnotatePick) {
@@ -1811,7 +1811,7 @@ export function attachInput(options) {
     const portHit = app.hitPort ? app.hitPort(screen) : null;
     if (portHit) {
       app.setSelection({ kind: 'port', id: portHit.id });
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         portDrag = {
           portId: portHit.id,
           start: { x: screen.x, y: screen.y },
@@ -1833,7 +1833,7 @@ export function attachInput(options) {
     const switchId = hitComponent(state, world, { definitions: app.getDefinitions() });
     const switchComponent = state.components[switchId];
     if (
-      !app.isReadOnlyDraft() &&
+      !app.isDraftStructureLocked() &&
       hitToggleSwitch(switchComponent, world, { definitions: app.getDefinitions() })
     ) {
       if (app.commit(toggleComponent(state, switchId))) {
@@ -1842,7 +1842,7 @@ export function attachInput(options) {
       }
     }
     if (
-      !app.isReadOnlyDraft() &&
+      !app.isDraftStructureLocked() &&
       hitButtonSwitch(switchComponent, world, { definitions: app.getDefinitions() })
     ) {
       if (app.commit(setButtonPressed(state, switchId, true), { history: false })) {
@@ -1863,7 +1863,7 @@ export function attachInput(options) {
     const end = junctionEnd && (!freeEnd || junctionEnd.dist <= freeEnd.dist) ? junctionEnd : freeEnd;
     if (end) {
       commitSelection('wire', end.wireId);
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         startEndpointDrag(end, screen, end === junctionEnd ? 'junction' : 'free');
         try {
           canvas.setPointerCapture(event.pointerId);
@@ -1883,7 +1883,7 @@ export function attachInput(options) {
         if (!wireBody || pinHit.dist <= wireBody.dist) {
           const pinEnd = pinWireEnd(state, pinHit.anchor.componentId, pinHit.anchor.pinId);
           commitSelection('component', pinHit.anchor.componentId);
-          if (pinEnd && !app.isReadOnlyDraft()) {
+          if (pinEnd && !app.isDraftStructureLocked()) {
             startEndpointDrag(pinEnd, screen, 'pin');
             try {
               canvas.setPointerCapture(event.pointerId);
@@ -1914,7 +1914,7 @@ export function attachInput(options) {
     if (componentId) {
       const selection = app.getSelection();
       if (
-        !app.isReadOnlyDraft() &&
+        !app.isDraftStructureLocked() &&
         selection &&
         selection.kind === 'multi' &&
         Array.isArray(selection.components) &&
@@ -1929,7 +1929,7 @@ export function attachInput(options) {
         return;
       }
       commitSelection('component', componentId);
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         startComponentDrag(componentId, screen);
       }
       try {
@@ -1944,7 +1944,7 @@ export function attachInput(options) {
     if (wireHit) {
       const selection = app.getSelection();
       if (
-        !app.isReadOnlyDraft() &&
+        !app.isDraftStructureLocked() &&
         selection &&
         selection.kind === 'multi' &&
         Array.isArray(selection.wires) &&
@@ -1959,7 +1959,7 @@ export function attachInput(options) {
         return;
       }
       commitSelection('wire', wireHit.id);
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         startWireDrag(wireHit, screen);
       }
       try {
@@ -1974,7 +1974,7 @@ export function attachInput(options) {
     if (frameId) {
       const selection = app.getSelection();
       if (
-        !app.isReadOnlyDraft() &&
+        !app.isDraftStructureLocked() &&
         selection &&
         selection.kind === 'multi' &&
         Array.isArray(selection.frames) &&
@@ -1989,7 +1989,7 @@ export function attachInput(options) {
         return;
       }
       app.setSelection({ kind: 'frame', id: frameId });
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         startFrameDrag(frameId, screen);
       }
       try {
@@ -2308,7 +2308,7 @@ export function attachInput(options) {
       void app.openEncapsulationEditor(component.definitionId);
       return;
     }
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     if (component.type === 'CLOCK') {
       event.preventDefault();
       if (app.editClockPeriod) {
@@ -2319,7 +2319,7 @@ export function attachInput(options) {
   }
 
   function rotateSelection(selection, steps) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     if (!selection) {
       return;
     }
@@ -2332,7 +2332,7 @@ export function attachInput(options) {
   }
 
   function autoRouteSelection(selection) {
-    if (app.isReadOnlyDraft()) return;
+    if (app.isDraftStructureLocked()) return;
     const wires = selectionObjects(selection).wires;
     if (wires.length === 0) return;
     app.commit(autoRouteWires(app.getState(), wires, { definitions: app.getDefinitions() }));
@@ -2425,7 +2425,7 @@ export function attachInput(options) {
         }
       });
     }
-    if (app.isReadOnlyDraft()) {
+    if (app.isDraftStructureLocked()) {
       if (items.length > 0) {
         menu.openAt(event.clientX, event.clientY, items);
       } else {
@@ -2526,7 +2526,7 @@ export function attachInput(options) {
 
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
         event.key?.toLowerCase() === 'c') {
-      if (event.defaultPrevented || app.isReadOnlyDraft() || window.getSelection()?.toString()) {
+      if (event.defaultPrevented || app.isDraftStructureLocked() || window.getSelection()?.toString()) {
         return;
       }
       event.preventDefault();
@@ -2545,7 +2545,7 @@ export function attachInput(options) {
 
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      if (!app.isReadOnlyDraft()) {
+      if (!app.isDraftStructureLocked()) {
         deleteSelection();
       }
     }

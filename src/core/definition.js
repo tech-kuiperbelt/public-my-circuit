@@ -16,6 +16,9 @@ import {
 } from './ports.js';
 import { evaluateDynamic } from './dynamic.js';
 import { validateSnapshot } from './snapshot.js';
+import { isValidIconBadge } from './definition-metadata.js';
+
+export { ICON_BADGE_MAX_LENGTH } from './definition-metadata.js';
 
 export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
   gateEvalBudget: 8000000,
@@ -174,6 +177,9 @@ export function validateDefinitionStructure(candidate, library) {
       (typeof candidate.icon !== 'string' || candidate.icon.length === 0 ||
        candidate.icon.length > 32)) {
     return { ok: false, reason: 'INVALID_DEFINITION', detail: 'icon' };
+  }
+  if (!isValidIconBadge(candidate.iconBadge, candidate.icon)) {
+    return { ok: false, reason: 'INVALID_DEFINITION', detail: 'iconBadge' };
   }
   for (const definition of definitionsList(library)) {
     if (definition.id !== candidate.id && definition.name === candidate.name) {

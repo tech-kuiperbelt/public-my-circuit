@@ -1,5 +1,8 @@
 // 用户自定义元件的内置图标库：稳定的 icon id + 24×24 SVG 路径/文字。
-// 图标只影响呈现；definition.icon 由 core 做类型校验，未知 id 由 UI 回退为无图标。
+// 图标只影响呈现；definition.icon / iconBadge 由 core 做类型校验，未知 id 由 UI 回退为无图标。
+import { normalizeIconBadge } from '../core/definition-metadata.js';
+
+export { normalizeIconBadge } from '../core/definition-metadata.js';
 
 export const COMPONENT_ICON_CATEGORIES = Object.freeze([
   Object.freeze({ id: 'basic', label: '基础逻辑' }),
@@ -343,9 +346,6 @@ const ICONS = [
 
 export const COMPONENT_ICONS = Object.freeze(ICONS);
 
-// 这些图标已被内建 meta 元件（NOT/AND/OR）使用，自定义元件不得重复选择。
-export const RESERVED_COMPONENT_ICON_IDS = Object.freeze(['NOT', 'AND', 'OR']);
-
 const ICON_BY_ID = new Map(COMPONENT_ICONS.map(function (icon) {
   return [icon.id, icon];
 }));
@@ -396,25 +396,17 @@ export function componentIconTooltip(id) {
   return icon.label + '：' + icon.summary + (icon.io ? '\n' + icon.io : '');
 }
 
-// 收集已被其他自定义元件定义占用的图标 id，用于下拉中禁用重复选择。
-export function usedComponentIconIds(definitions, excludeDefinitionId) {
-  const used = new Set();
-  if (!definitions) {
-    return used;
+// HTML 表面的图标 + 角标包装；角标文本必须转义后再放入 innerHTML。
+export function componentIconMarkup(id, badge) {
+  const svg = componentIconSvg(id);
+  if (!svg) {
+    return null;
   }
-  const entries = definitions instanceof Map
-    ? Array.from(definitions.entries())
-    : Object.entries(definitions);
-  for (const entry of entries) {
-    const definitionId = entry[0];
-    const definition = entry[1];
-    if (excludeDefinitionId && definitionId === excludeDefinitionId) {
-      continue;
-    }
-    const icon = definition && definition.icon;
-    if (typeof icon === 'string' && icon.length > 0) {
-      used.add(icon);
-    }
+  const text = normalizeIconBadge(badge);
+  if (!text) {
+    return svg;
   }
-  return used;
+  return '<span class="component-icon-mark">' + svg +
+    '<span class="component-icon-badge" aria-hidden="true">' +
+    escapeXml(text) + '</span></span>';
 }

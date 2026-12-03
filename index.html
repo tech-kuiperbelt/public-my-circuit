@@ -304,6 +304,10 @@ layout: null
       border-radius: 50%;
       background: #ffd166;
     }
+    .box-cell.box-cell-badged.box-cell-pinned::after {
+      top: auto;
+      bottom: 2px;
+    }
     .box-cell.box-cell-system {
       cursor: grab;
     }
@@ -395,6 +399,35 @@ layout: null
     #tools .bar-item svg {
       width: 20px;
       height: 20px;
+    }
+    .component-icon-mark {
+      position: relative;
+      display: inline-flex;
+      width: 100%;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+    }
+    .component-icon-badge {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 1;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      box-sizing: border-box;
+      border: 1px solid #d9f4ff;
+      border-radius: 3px;
+      background: #7fd1ff;
+      color: #0b1c24;
+      font-size: 9px;
+      font-weight: 800;
+      line-height: 12px;
+      text-align: center;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
     }
     .bar-item.active {
       border-color: #ffd166;
@@ -994,7 +1027,8 @@ layout: null
       font-size: 13px;
       pointer-events: auto;
     }
-    #encap-panel > .encap-field:first-child {
+    #encap-panel > .encap-field:first-child,
+    #encap-panel > .encap-row:first-child {
       margin-top: 12px;
     }
     #encap-panel[hidden] {
@@ -1440,6 +1474,16 @@ layout: null
     .encap-row .encap-field {
       flex: 1;
     }
+    .encap-row .encap-badge-field {
+      flex: 0 0 auto;
+    }
+    .encap-row .encap-badge-field input[type="text"] {
+      flex: 0 0 38px;
+      width: 38px;
+      padding-left: 3px;
+      padding-right: 3px;
+      text-align: center;
+    }
     #encap-preview-header {
       position: sticky;
       top: 0;
@@ -1871,7 +1915,13 @@ layout: null
         <span class="encap-canvas-label">内部电路</span>
       </div>
       <div id="encap-panel" hidden>
-        <label class="encap-field">名称 <input id="encap-name" type="text" maxlength="60" autocomplete="off"></label>
+        <div class="encap-row encap-identity-row">
+          <label class="encap-field encap-name-field">名称 <input id="encap-name" type="text" maxlength="60" autocomplete="off"></label>
+          <label class="encap-field encap-badge-field" title="显示在图标右上角的角标，最多 2 个字符">角标
+            <input id="encap-icon-badge" type="text"
+                   placeholder="2" autocomplete="off">
+          </label>
+        </div>
         <div class="encap-field">
           <span>图标</span>
           <button id="encap-icon-trigger" class="encap-icon-trigger" type="button"
