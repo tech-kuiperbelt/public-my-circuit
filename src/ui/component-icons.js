@@ -134,11 +134,11 @@ const ICONS = [
 
   // 组合逻辑：无记忆，输出只由当前输入决定。
   moduleIcon('HA', '半加器', 'combinational',
-    '两个 1 位二进制数相加。',
+    '两个二进制位相加。',
     '输入 A、B；输出和 S、进位 C。',
     'HA', 6.5, ['M1 8h3M1 16h3M20 8h3M20 16h3']),
   moduleIcon('FA', '全加器', 'combinational',
-    '两个 1 位数再加一个进位。',
+    '两个二进制位再加一个进位。',
     '输入 A、B、进位 Cin；输出和 S、进位 Cout。',
     'FA', 6.5, MODULE_PINS_3_IN),
   moduleIcon('MUX', '数据选择器', 'combinational',
@@ -164,7 +164,7 @@ const ICONS = [
 
   // 时序逻辑：带状态，输出还取决于历史。
   moduleIcon('SRLATCH', 'SR 锁存器', 'sequential',
-    '用置位和复位输入记住 1 位状态。',
+    '用置位和复位输入记住状态。',
     '输入 S、R；输出 Q 及其反相。',
     'SR', 7, MODULE_PINS_2_IN_2_OUT),
   moduleIcon('DLATCH', 'D 锁存器', 'sequential',
@@ -189,10 +189,10 @@ const ICONS = [
     'CNT', 6, MODULE_PINS),
 
   // 算术逻辑：对多位二进制数做运算。
-  moduleIcon('ADD8', '8 位加法器', 'arithmetic',
-    '把两个 8 位数相加并产生进位。',
-    '输入 A[7:0]、B[7:0]、Cin；输出 S[7:0]、Cout。',
-    'ADD8', 5.4, MODULE_PINS),
+  moduleIcon('ADD8', '加法器', 'arithmetic',
+    '把两个二进制数相加并产生进位。',
+    '输入 A、B、Cin；输出和 S、进位 Cout。',
+    'ADD', 6.3, MODULE_PINS),
   moduleIcon('INC', '加一器', 'arithmetic',
     '把输入值加一。',
     '输入 A；输出 A + 1。',
@@ -201,20 +201,28 @@ const ICONS = [
     '计算两个数之差。',
     '输入 A、B；输出 A - B 及借位。',
     'SUB', 6.3, MODULE_PINS),
+  moduleIcon('ADD_SUB', '加减器', 'arithmetic',
+    '按控制信号对两个二进制数执行加法或减法。',
+    '输入 A、B、加减选择信号；输出 A + B 或 A - B。',
+    'ADD/SUB', 3.5, MODULE_PINS),
   moduleIcon('ALU', '算术逻辑单元', 'arithmetic',
     '按操作码执行加法、减法或逻辑运算。',
     '输入 A、B、操作码；输出运算结果和标志位。',
     'ALU', 6.3, MODULE_PINS),
+  moduleIcon('SHIFT', '移位器', 'arithmetic',
+    '把二进制数的各位向左或向右移动。',
+    '输入数据 A、移位量与方向；输出移位结果 Y。',
+    'SHIFT', 4.7, MODULE_PINS),
 
   // 寄存器：保存一组二进制位。
   moduleIcon('REG', '寄存器', 'register',
     '在时钟边沿保存输入值。',
     '输入 D、时钟 CLK；输出 Q。',
     'REG', 6, MODULE_PINS),
-  moduleIcon('REG8', '8 位寄存器', 'register',
-    '同时保存 8 位二进制数。',
-    '输入 D[7:0]、时钟 CLK；输出 Q[7:0]。',
-    'REG8', 5.2, MODULE_PINS),
+  moduleIcon('REG8', '寄存器', 'register',
+    '在时钟边沿保存输入值。',
+    '输入 D、时钟 CLK；输出 Q。',
+    'REG', 6, MODULE_PINS),
   moduleIcon('ACC', '累加器', 'register',
     '保存算术运算的中间结果。',
     '输入数据与时钟；输出当前累加值。',
@@ -257,7 +265,7 @@ const ICONS = [
     label: '拨动开关',
     category: 'io',
     summary: '手动切换并保持 0 或 1。',
-    io: '输出 1 位电平，点击后保持新状态。',
+    io: '输出电平，点击后保持新状态。',
     paths: [
       'M7 8h10a4 4 0 0 1 0 8H7a4 4 0 0 1 0-8z',
       'M13.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0'
@@ -269,7 +277,7 @@ const ICONS = [
     label: '按钮',
     category: 'io',
     summary: '按住时为 1，松开后回到 0。',
-    io: '输出 1 位电平，适合手动测试。',
+    io: '输出电平，适合手动测试。',
     paths: [
       'M6 10a6 6 0 1 0 12 0a6 6 0 1 0-12 0',
       'M9.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0',
@@ -282,7 +290,7 @@ const ICONS = [
     label: '指示灯',
     category: 'io',
     summary: '显示输入电平是 0 还是 1。',
-    io: '输入 1 位电平；点亮表示 1。',
+    io: '输入电平；点亮表示 1。',
     paths: [
       'M9 18h6M10 21h4',
       'M8.5 14a5.5 5.5 0 1 1 7 0c-.8.9-1.2 2-1.2 3H9.7c0-1-.4-2.1-1.2-3z'

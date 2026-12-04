@@ -483,7 +483,7 @@ export function createPanel(context) {
     if (context.encapIconBadge) {
       context.encapIconBadge.disabled = !metadataEditable || !draft.icon;
       context.encapIconBadge.title = draft.icon
-        ? '显示在图标右上角的角标，最多 2 个字符'
+        ? '显示在图标右上角的角标，最多 3 个字符'
         : '请先选择图标';
     }
     if (context.iconPicker) {
