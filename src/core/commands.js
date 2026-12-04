@@ -3065,6 +3065,55 @@ function freeSideInfo(state, wireId, side) {
   };
 }
 
+// 只在原 free 端拼入新增段；禁止折返/自交后用 simplify 擦掉原路径。
+function joinFreeExtension(target, side, extension, entriesAt) {
+  const expanded = polylinePoints(extension);
+  if (expanded.slice(0, -1).some(vertex => entriesAt(vertex)?.some(entry => entry.wireId === target.wire.id))) return null;
+  const original = target.wire.points;
+  return simplify(side === 'A'
+    ? extension.concat(original.slice(1))
+    : original.concat(extension.slice(0, -1).reverse()));
+}
+
+// 起笔接已有 free 端：保持原线，只规划 anchor→旧 free 点。
+function planConnectFreeEnd(state, wireId, side, anchor, definitionOptions) {
+  const target = freeSideInfo(state, wireId, side);
+  if (!target || !anchor || !['pin', 'junction'].includes(anchor.kind)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  const host = junctionHost(state, anchor);
+  if (!host.ok) return reject(REASONS.ILLEGAL_GEOMETRY);
+  const resolved = anchor.kind === 'pin' ? pinEndFromAnchor(state, anchor, definitionOptions) : { point: anchor.point, end: { kind: 'junction', wireId: anchor.wireId, point: anchor.point } };
+  if (!resolved || !isWireGridPoint(resolved.point) || samePoint(resolved.point, target.point)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  if (anchor.kind === 'pin' && isPinConnected(state, anchor.componentId, anchor.pinId)) return reject(REASONS.PIN_ALREADY_CONNECTED);
+  const current = buildNets(state, definitionOptions);
+  if (anchor.kind === 'junction' && current.netIdOfWire[wireId] === current.netIdOfWire[anchor.wireId]) return reject(REASONS.PURE_WIRE_LOOP);
+  if (touchesForeignWire(state, resolved.point, anchor.kind === 'junction' ? anchor.wireId : null) ||
+      touchesForeignWire({ ...state, wires: Object.fromEntries(Object.entries(state.wires).filter(([id]) => id !== wireId)) }, target.point)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  const draft = clone(state);
+  draft.wires[wireId][side === 'A' ? 'endA' : 'endB'] = clone(resolved.end);
+  const validation = { ...wireValidation(draft, definitionOptions), requireDeclaredContacts: true };
+  const net = validation.built.nets.find(net => net.wireIds.includes(wireId));
+  if (net?.driverPins.length >= 2) return reject(REASONS.SECOND_DRIVER);
+  const entriesAt = vertex => validation.meta.get(pointKeyOf(vertex));
+  return routeAndCheckWire(state, resolved.point, target.point,
+    { ...definitionOptions, ignoreNetOf: net?.wireIds || [] }, extension => {
+      const fullPoints = joinFreeExtension(target, side, extension, entriesAt);
+      if (!fullPoints) return reject(REASONS.ILLEGAL_GEOMETRY);
+      const checked = validateWirePath(draft, wireId, fullPoints, definitionOptions, validation);
+      return checked.ok ? { ok: true, points: extension, fullPoints, end: resolved.end } : checked;
+    });
+}
+
+export function previewConnectFreeEnd(state, wireId, side, anchor, definitionOptions = {}) {
+  const plan = planConnectFreeEnd(state, wireId, side, anchor, definitionOptions);
+  return plan.ok ? { ok: true, points: plan.points } : plan;
+}
+
+export function connectFreeEnd(state, wireId, side, anchor, definitionOptions = {}) {
+  const plan = planConnectFreeEnd(state, wireId, side, anchor, definitionOptions);
+  if (!plan.ok) return plan;
+  return { ok: true, state: applyWireEndPlan(state, wireId, plan.fullPoints, side, plan.end), id: wireId, points: plan.points };
+}
+
 // 空白处画线接到 free 端时，只追加新路径。原导线及其 T 接点不重布。
 function planExtendFreeWire(state, wireId, side, point, definitionOptions) {
   const target = freeSideInfo(state, wireId, side);
@@ -3084,16 +3133,8 @@ function planExtendFreeWire(state, wireId, side, point, definitionOptions) {
   const net = validation.built.nets.find(candidate => candidate.id === netId);
   const routeOptions = { definitions: definitionOptions.definitions, ignoreNetOf: net?.wireIds || [] };
   return routeAndCheckWire(state, point, target.point, routeOptions, function (extension) {
-    // 先排除折返和自交，避免 simplify 抹掉原导线的一部分。
-    const expanded = polylinePoints(extension);
-    if (expanded.slice(0, -1).some(vertex => entriesAt(vertex)?.some(entry => entry.wireId === wireId))) {
-      return reject(REASONS.ILLEGAL_GEOMETRY);
-    }
-    const original = target.wire.points;
-    const joined = side === 'A'
-      ? extension.concat(original.slice(1))
-      : original.concat(extension.slice(0, -1).reverse());
-    const fullPoints = simplify(joined);
+    const fullPoints = joinFreeExtension(target, side, extension, entriesAt);
+    if (!fullPoints) return reject(REASONS.ILLEGAL_GEOMETRY);
     const checked = checkMovedWire(state, wireId, fullPoints, definitionOptions, validation);
     return checked.ok ? { ok: true, points: extension, fullPoints } : checked;
   });

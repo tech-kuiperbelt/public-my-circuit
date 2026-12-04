@@ -47,6 +47,8 @@ import {
   createFreeWire,
   previewCreateAnchoredFreeWire,
   createAnchoredFreeWire,
+  previewConnectFreeEnd,
+  connectFreeEnd,
   previewExtendFreeWire,
   extendFreeWire,
   previewMergeFreeEnds,
@@ -289,6 +291,30 @@ export function attachInput(options) {
     }
   }
 
+  // 起笔接线的目标与端点拖动对称：free 端须在邻近线身之前参与比较。
+  function armedTarget(state, view, world) {
+    const definitions = app.getDefinitions();
+    const pin = nearestPin(state, view, world, { definitions });
+    if (pin) return pin.anchor;
+    const end = nearestFreeEnd(state, view, world);
+    const body = nearestWirePoint(state, view, world);
+    if (end && (!body || end.dist <= body.dist)) {
+      return { kind: 'free', wireId: end.wireId, side: end.side, point: end.point };
+    }
+    return body ? body.anchor : null;
+  }
+
+  function armedConnect(state, start, target, preview) {
+    const definitions = app.getDefinitions();
+    if (target.kind === 'free') {
+      const command = preview ? previewConnectFreeEnd : connectFreeEnd;
+      const result = command(state, target.wireId, target.side, start, { definitions });
+      return { ...result, id: target.wireId };
+    }
+    const command = preview ? previewConnect : connect;
+    return command(state, start, target, { definitions });
+  }
+
   function updateRubber(screen) {
     if (!armed) {
       return;
@@ -296,10 +322,10 @@ export function attachInput(options) {
     const state = app.getState();
     const view = app.getView();
     const cursor = screenToWorld(screen, view);
-    const target = resolveAnchor(state, view, cursor, { definitions: app.getDefinitions() });
+    const target = armedTarget(state, view, cursor);
     let rubber;
     if (target) {
-      const preview = previewConnect(state, armed.start, target, { definitions: app.getDefinitions() });
+      const preview = armedConnect(state, armed.start, target, true);
       if (preview.ok) {
         rubber = { points: preview.points, status: 'valid' };
       } else {
@@ -364,7 +390,7 @@ export function attachInput(options) {
   }
 
   function commitConnect(start, end, keepActive) {
-    const result = connect(app.getState(), start, end, { definitions: app.getDefinitions() });
+    const result = armedConnect(app.getState(), start, end, false);
     // 结构合法不等于运行策略接受（反馈环 A 校验在 commit 内），
     // 只有真正提交成功后才更新选择/模式，避免指向不存在的线。
     if (app.commit(result)) {
@@ -401,7 +427,7 @@ export function attachInput(options) {
     const world = screenToWorld(screen, view);
 
     if (armed) {
-      const anchor = resolveAnchor(state, view, world, { definitions: app.getDefinitions() });
+      const anchor = armedTarget(state, view, world);
       const start = armed.start;
       const keepActive = isKeepActive(event);
       disarm();
@@ -469,7 +495,7 @@ export function attachInput(options) {
 
     const state = app.getState();
     const view = app.getView();
-    const end = resolveAnchor(state, view, screenToWorld(screen, view), { definitions: app.getDefinitions() });
+    const end = armedTarget(state, view, screenToWorld(screen, view));
     const start = armed.start;
     const keepActive = isKeepActive(event);
     disarm();

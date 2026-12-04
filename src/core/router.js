@@ -234,6 +234,10 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
 // 严格校验：路径与其它导线的每一个接触点都必须是“直穿 + 垂直 + 非顶点/端点 + 单线”。
 function validateCrossings(state, points) {
   const { meta } = buildWireMeta(state);
+  return validateCrossingsWithMeta(meta, points);
+}
+
+function validateCrossingsWithMeta(meta, points) {
   const expanded = polylinePoints(points);
   if (expanded.length < 3) {
     return true;
@@ -275,8 +279,10 @@ function validateCrossings(state, points) {
 
 export function route(state, start, goal, opts) {
   const options = opts || {};
-  const margin = options.margin === undefined ? 40 : options.margin;
+  const margins = options.margin === undefined ? [40, 80, 160, 320] : [options.margin];
   const maxNodes = options.maxNodes === undefined ? 200000 : options.maxNodes;
+  const totalMaxNodes = 2 * maxNodes;
+  let totalExpanded = 0;
   const allowTouching = options.allowTouching || [];
   const ignoreNetOf = options.ignoreNetOf || [];
   const allowCrossing = options.allowCrossing !== false;
@@ -287,7 +293,7 @@ export function route(state, start, goal, opts) {
 
   const obstacles = buildObstacles(state, ignoreNetOf, { definitions: (opts || {}).definitions });
   const { componentList, pinSet, pinClearance, exactWire, clearance, edgePenalty } = obstacles;
-  const { gateDirs } = buildWireMeta(state);
+  const { meta, gateDirs } = buildWireMeta(state);
 
   if (isInsideComponent(start, componentList, { definitions: (opts || {}).definitions }) || isInsideComponent(goal, componentList, { definitions: (opts || {}).definitions })) {
     return { ok: false, reason: REASONS.BLOCKED_BY_COMPONENT };
@@ -358,7 +364,7 @@ export function route(state, start, goal, opts) {
     return exactWire.has(key) && isGate(x, y, dir) ? CROSS_COST : 0;
   }
 
-  function search(useCrossing, definitionOptions = {}) {
+  function search(margin, useCrossing, definitionOptions = {}) {
     if (startX === goalX && startY === goalY) {
       return { ok: true, points: [{ x: startX, y: startY }] };
     }
@@ -408,11 +414,14 @@ export function route(state, start, goal, opts) {
       if (visited.has(key)) {
         continue;
       }
-      visited.add(key);
-      expanded += 1;
-      if (expanded > maxNodes) {
+      // Only valid states that are actually processed consume either budget.
+      // The route-wide budget spans all margins and both crossing modes.
+      if (expanded + 1 > maxNodes || totalExpanded + 1 > totalMaxNodes) {
         return { ok: false, reason: REASONS.NO_ROUTE };
       }
+      visited.add(key);
+      expanded += 1;
+      totalExpanded += 1;
 
       if (node.x === goalX && node.y === goalY) {
         goalState = { key };
@@ -456,14 +465,26 @@ export function route(state, start, goal, opts) {
     return { ok: true, points };
   }
 
-  if (allowCrossing) {
-    const relaxed = search(true, { definitions: (opts || {}).definitions });
-    if (relaxed.ok && validateCrossings(state, relaxed.points)) {
-      return relaxed;
+  for (const margin of margins) {
+    if (allowCrossing) {
+      const relaxed = search(margin, true, { definitions: options.definitions });
+      if (relaxed.ok && validateCrossingsWithMeta(meta, relaxed.points)) {
+        return relaxed;
+      }
+      if (totalExpanded >= totalMaxNodes) {
+        return { ok: false, reason: REASONS.NO_ROUTE };
+      }
+    }
+    const strict = search(margin, false, { definitions: options.definitions });
+    if (strict.ok) {
+      return strict;
+    }
+    if (totalExpanded >= totalMaxNodes) {
+      return strict;
     }
   }
 
-  return search(false, { definitions: (opts || {}).definitions });
+  return { ok: false, reason: REASONS.NO_ROUTE };
 }
 
 export { validateCrossings, buildWireMeta };
