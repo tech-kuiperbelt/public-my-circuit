@@ -1,3 +1,4 @@
+import { iconMarkupWithBadge } from './component-icons.js';
 // 职责：顶部工具栏（工具）与左侧元件栏（元件定义图标）。
 // 顶部 = 工具：点击产生动作或切换模式（删除等）。
 // 左侧 = meta 元件/工具：系统内建定义的图标；线也是元件（特殊：点击进入画线/接线模式）。
@@ -150,6 +151,9 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'REDO', label: '前进', title: '前进', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' })
 ]);
 
+const TOGGLE4_ICON = iconMarkupWithBadge(TOGGLE_ICON, '4');
+const LAMP4_ICON = iconMarkupWithBadge(LAMP_ICON, '4');
+
 export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'CONST1', label: '1', title: '常量 1', icon: CONST1_ICON }),
   Object.freeze({ type: 'TOGGLE', label: 'T', title: 'toggle', icon: TOGGLE_ICON }),
@@ -161,7 +165,9 @@ export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'WIRE', label: '线', title: '电线', icon: WIRE_ICON }),
   Object.freeze({ type: 'LAMP', label: '灯', title: '灯泡', icon: LAMP_ICON }),
   Object.freeze({ type: 'FRAME', label: '框', title: '分组框', icon: FRAME_ICON }),
-  Object.freeze({ type: 'DELAY', label: 'DELAY', title: 'delay 门', icon: DELAY_ICON })
+  Object.freeze({ type: 'DELAY', label: 'DELAY', title: 'delay 门', icon: DELAY_ICON }),
+  Object.freeze({ type: 'TOGGLE4', label: 'T4', title: '4-bit 输入（从上到下 bit 0～3）', icon: TOGGLE4_ICON, badge: '4', defaultPinned: false }),
+  Object.freeze({ type: 'LAMP4', label: '灯4', title: '4-bit 灯泡（从上到下 bit 0～3）', icon: LAMP4_ICON, badge: '4', defaultPinned: false })
 ]);
 
 export const COMPONENT_TYPES = Object.freeze(

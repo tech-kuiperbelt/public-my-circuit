@@ -1,3 +1,4 @@
+import { hitToggle4Switch } from './toggle4-layout.js';
 // 职责：鼠标/键盘输入 -> 编辑意图；所有修改都通过 app.commit(命令结果) 提交。
 import {
   CELL,
@@ -34,6 +35,7 @@ import {
   moveSelectionCommand,
   deleteWire,
   toggleComponent,
+  toggleComponentBit,
   setButtonPressed,
   rotateComponent,
   previewDragWireSegment,
@@ -1858,6 +1860,11 @@ export function attachInput(options) {
     // BUTTON 同样是操作区：按住为 1，松开由 pointerup/cancel/blur 释放。
     const switchId = hitComponent(state, world, { definitions: app.getDefinitions() });
     const switchComponent = state.components[switchId];
+    const switchBit = hitToggle4Switch(switchComponent, world);
+    if (!app.isDraftStructureLocked() && switchBit !== null) {
+      if (app.commit(toggleComponentBit(state, switchId, switchBit))) app.render();
+      return;
+    }
     if (
       !app.isDraftStructureLocked() &&
       hitToggleSwitch(switchComponent, world, { definitions: app.getDefinitions() })

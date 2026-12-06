@@ -51,7 +51,7 @@ export function canAutoRouteSelection(state, selection) {
   });
 }
 
-const ROTATABLE_TYPES = new Set(['CONST1', 'TOGGLE', 'BUTTON', 'CLOCK', 'NOT', 'DELAY', 'AND', 'OR', 'LAMP', 'CUSTOM']);
+const ROTATABLE_TYPES = new Set(['CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'CLOCK', 'NOT', 'DELAY', 'AND', 'OR', 'LAMP', 'LAMP4', 'CUSTOM']);
 
 // 线不是元件实例；除线外所有元件都支持旋转（含已接线，旋转时导线端点先脱开再按重合自动接管）。
 // 整体旋转仍要求选择里不含导线/分组框。

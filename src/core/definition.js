@@ -28,7 +28,7 @@ export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
 });
 
 const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
-const ALL_TYPES = new Set(['CONST1', 'TOGGLE', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'LAMP', 'CUSTOM']);
+const ALL_TYPES = new Set(['CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'LAMP', 'LAMP4', 'CUSTOM']);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 function isObject(value) {
@@ -110,6 +110,10 @@ function validateCircuitShape(circuit, library) {
     if ((component.type === 'TOGGLE' || component.type === 'BUTTON') &&
         typeof component.on !== 'boolean') {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.on' };
+    }
+    if (component.type === 'TOGGLE4' && (!Array.isArray(component.bits) ||
+        component.bits.length !== 4 || [0, 1, 2, 3].some(index => typeof component.bits[index] !== 'boolean'))) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.bits' };
     }
     if (component.type === 'CUSTOM') {
       if (!isId(component.definitionId) || !getDefinition(library, component.definitionId)) {
@@ -431,6 +435,10 @@ function buildGraph(definition, library, built) {
     const source = definition.circuit.components[driver.componentId];
     if (source && source.type === 'CONST1') return { kind: 'const', value: 1 };
     if (source && source.type === 'TOGGLE') return { kind: 'const', value: source.on ? 1 : 0 };
+    if (source && source.type === 'TOGGLE4') {
+      const index = Number(driver.pinId.slice(3));
+      return { kind: 'const', value: source.bits[index] ? 1 : 0 };
+    }
     if (source && source.type === 'BUTTON') return { kind: 'const', value: source.on ? 1 : 0 };
     return { kind: 'const', value: 0 };
   }

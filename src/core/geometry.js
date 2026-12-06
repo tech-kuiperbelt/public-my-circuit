@@ -119,6 +119,12 @@ export const COMPONENT_PINS = Object.freeze({
   TOGGLE: Object.freeze([
     Object.freeze({ id: 'out', label: 'OUT', dir: 'out', offset: Object.freeze({ x: 20, y: 12 }) })
   ]),
+  TOGGLE4: Object.freeze([0, 1, 2, 3].map(index => Object.freeze({
+    id: 'out' + index,
+    label: 'BIT ' + index,
+    dir: 'out',
+    offset: Object.freeze({ x: 20, y: (index + 1) * 4 })
+  }))),
   BUTTON: Object.freeze([
     Object.freeze({ id: 'out', label: 'OUT', dir: 'out', offset: Object.freeze({ x: 20, y: 12 }) })
   ]),
@@ -145,7 +151,13 @@ export const COMPONENT_PINS = Object.freeze({
   ]),
   LAMP: Object.freeze([
     Object.freeze({ id: 'in', label: 'IN', dir: 'in', offset: Object.freeze({ x: 0, y: 12 }) })
-  ])
+  ]),
+  LAMP4: Object.freeze([0, 1, 2, 3].map(index => Object.freeze({
+    id: 'in' + index,
+    label: 'BIT ' + index,
+    dir: 'in',
+    offset: Object.freeze({ x: 0, y: (index + 1) * 4 })
+  })))
 });
 
 // 格坐标 -> 该格左上角的世界坐标。

@@ -11,7 +11,8 @@ export const REASONS = Object.freeze({
   NO_ROUTE: 'NO_ROUTE',
   ILLEGAL_GEOMETRY: 'ILLEGAL_GEOMETRY',
   WIRED_OBJECT_LOCKED: 'WIRED_OBJECT_LOCKED',
-  COPY_BLOCKED: 'COPY_BLOCKED'
+  COPY_BLOCKED: 'COPY_BLOCKED',
+  UNSUPPORTED_COMPONENT: 'UNSUPPORTED_COMPONENT'
 });
 
 export const REASON_TEXT = Object.freeze({
@@ -26,7 +27,8 @@ export const REASON_TEXT = Object.freeze({
   NO_ROUTE: '当前版本未找到可用路线',
   ILLEGAL_GEOMETRY: '线路不合法（穿线、重叠或脱离网格）',
   WIRED_OBJECT_LOCKED: '请先断开电线',
-  COPY_BLOCKED: '目标区域放不下（有元件或导线）'
+  COPY_BLOCKED: '目标区域放不下（有元件或导线）',
+  UNSUPPORTED_COMPONENT: '历史静态诊断不支持该元件'
 });
 
 export function reasonText(reason) {

@@ -29,6 +29,9 @@ export function commitResult(result, currentEvaluation, limits) {
   if (!result.state) {
     return { ok: false, reason: REASONS.ILLEGAL_GEOMETRY };
   }
+  if (Object.values(result.state.components).some(component => component.type === 'TOGGLE4')) {
+    return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT };
+  }
 
   const previous = currentEvaluation && currentEvaluation.ok
     ? currentEvaluation

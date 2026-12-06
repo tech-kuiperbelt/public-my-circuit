@@ -66,7 +66,7 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
-  if (type === 'TOGGLE') {
+  if (type === 'TOGGLE' || type === 'TOGGLE4') {
     withGlyph(ctx, function (g) {
       roundedRect(g, 3, 8, 18, 8, 4);
       g.stroke();
@@ -204,7 +204,7 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
-  if (type === 'LAMP') {
+  if (type === 'LAMP' || type === 'LAMP4') {
     withGlyph(ctx, function (g) {
       g.beginPath();
       g.arc(12, 9.5, 5.5, 0, Math.PI * 2);
@@ -370,6 +370,26 @@ export function itemCursor(type) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, size / 2, size / 2 + 1);
+  }
+
+  if (type === 'TOGGLE4' || type === 'LAMP4') {
+    // 与自定义元件角标一致：右上角浅蓝底、描边和深色文字。
+    ctx.save();
+    roundedRect(ctx, 16, 2, 14, 14, 3);
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = '#7fd1ff';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#d9f4ff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#0b1c24';
+    ctx.font = '800 9px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('4', 23, 9.5);
+    ctx.restore();
   }
 
   const cursor = 'url(' + canvas.toDataURL('image/png') + ') 16 16, auto';

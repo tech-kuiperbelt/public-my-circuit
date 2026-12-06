@@ -17,7 +17,17 @@ function pinStatus(key, capacity, inventory) {
 
 export function createComponentBoxController(options) {
   const { store, systemSlots, getDefinitions, getHiddenTypes, onChange } = options;
-  let layout = store.loadLayout();
+  // 新增的默认不固定项，用已有 hidden/positions 表达偏好，兼容 v1/v2 存储。
+  // 显式固定时记录位置，从而区分首次出现与用户已选择固定。
+  function applyDefaults(record) {
+    const hidden = new Set(record.hidden);
+    for (const slot of systemSlots) {
+      const key = 'system:' + slot.type;
+      if (slot.defaultPinned === false && !record.positions[key]) hidden.add(key);
+    }
+    return { ...record, hidden: Array.from(hidden) };
+  }
+  let layout = applyDefaults(store.loadLayout());
   let unsavedLayout = false;
   const snapshot = () => JSON.parse(JSON.stringify(layout));
   function getInventory(definitions = getDefinitions()) {
@@ -27,7 +37,8 @@ export function createComponentBoxController(options) {
   }
   function syncLayout() {
     if (unsavedLayout) return false;
-    const latest = store.readLatestLayout();
+    const record = store.readLatestLayout();
+    const latest = record && applyDefaults(record);
     if (!latest || JSON.stringify(latest) === JSON.stringify(layout)) return false;
     layout = latest;
     return true;
@@ -79,7 +90,8 @@ export function createComponentBoxController(options) {
     pin: withLatestLayout((key, capacity) => {
       const status = pinStatus(key, capacity, getInventory());
       if (status !== 'available') return status;
-      commit({ ...layout, hidden: layout.hidden.filter(hiddenKey => hiddenKey !== key) });
+      commit({ ...layout, positions: { ...layout.positions, [key]: getInventory().positions[key] },
+        hidden: layout.hidden.filter(hiddenKey => hiddenKey !== key) });
       return 'pinned';
     }),
     unpin: withLatestLayout(key => {

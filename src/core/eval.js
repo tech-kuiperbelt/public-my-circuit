@@ -31,7 +31,7 @@ export function analyzeState(state) {
   const built = buildNets(state);
   const analysis = analyzeFeedback(state, built);
   if (!analysis.ok) {
-    return { ok: false, reason: REASONS.SECOND_DRIVER };
+    return { ok: false, reason: analysis.reason || REASONS.SECOND_DRIVER };
   }
   return { ok: true, analysis };
 }
@@ -212,6 +212,9 @@ function propagate(state, built, fixedOutputs, order) {
 // 复用已完成的反馈分析，避免 commit 阶段重复 buildNets/Tarjan。
 // options.preferredWitness: verifyAllInputs 为当前 X 返回的见证（可空）。
 export function evaluateWithAnalysis(analysis, state, runtimeState, limits, options) {
+  if (Object.values(state.components).some(component => component.type === 'TOGGLE4')) {
+    return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT };
+  }
   const resolved = resolveLimits(limits);
   const opts = options || {};
   const built = analysis.built;

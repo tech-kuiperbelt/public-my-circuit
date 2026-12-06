@@ -154,6 +154,10 @@ function validateState(state, options) {
         typeof component.on !== 'boolean') {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.on');
     }
+    if (component.type === 'TOGGLE4' && (!Array.isArray(component.bits) ||
+        component.bits.length !== 4 || [0, 1, 2, 3].some(index => typeof component.bits[index] !== 'boolean'))) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.bits');
+    }
     if (component.type === 'CLOCK') {
       if (typeof component.on !== 'boolean') {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.on');
@@ -401,6 +405,14 @@ function validateEvaluation(evaluation, state, built, options) {
     }
     if (component.type === 'CONST1' && evaluation.componentOutput[id] !== 1) {
       return fail(SNAPSHOT_REASONS.INCONSISTENT, 'componentOutput.' + id);
+    }
+    if (component.type === 'TOGGLE4') {
+      for (let index = 0; index < 4; index += 1) {
+        const key = id + ':out' + index;
+        if (evaluation.pinValue[key] !== (component.bits[index] ? 1 : 0)) {
+          return fail(SNAPSHOT_REASONS.INCONSISTENT, 'pinValue.' + key);
+        }
+      }
     }
     if ((component.type === 'TOGGLE' || component.type === 'BUTTON' ||
          component.type === 'CLOCK') &&

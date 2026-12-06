@@ -2,12 +2,14 @@
 export const ENTITY_TYPES = Object.freeze([
   'CONST1',
   'TOGGLE',
+  'TOGGLE4',
   'BUTTON',
   'CLOCK',
   'NOT',
   'AND',
   'OR',
-  'LAMP'
+  'LAMP',
+  'LAMP4'
 ]);
 
 export const FOOTPRINT = Object.freeze({ width: 1, height: 1 });

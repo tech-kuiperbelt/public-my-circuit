@@ -107,6 +107,7 @@ function buildSystemItems(systemSlots) {
       label: slot.label,
       title: slot.title || slot.label,
       icon: slot.icon || null,
+      badge: normalizeIconBadge(slot.badge),
       deletable: false
     });
   }

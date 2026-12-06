@@ -410,6 +410,11 @@ export function componentIconMarkup(id, badge) {
   if (!svg) {
     return null;
   }
+  return iconMarkupWithBadge(svg, badge);
+}
+
+// 系统元件和自定义元件共用角标容器及 CSS 样式。
+export function iconMarkupWithBadge(svg, badge) {
   const text = normalizeIconBadge(badge);
   if (!text) {
     return svg;

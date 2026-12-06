@@ -266,6 +266,7 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       cy: item.cy + dy,
       rotation: item.rotation || 0,
       on: item.on,
+      bits: item.bits && item.bits.slice(),
       period: item.period
     };
   });
@@ -327,6 +328,7 @@ function addCopiedComponents(draft, targets) {
     const id = addComponent(draft, target.type, target.cx, target.cy, {
       rotation: target.rotation,
       on: target.on,
+      bits: target.bits,
       period: target.period
     });
     if (target.type === 'CUSTOM') {
@@ -647,6 +649,19 @@ export function toggleComponent(state, id) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   component.on = !component.on;
+  return { ok: true, state: draft, inputOnly: true };
+}
+
+export function toggleComponentBit(state, id, index) {
+  const component = state.components[id];
+  if (!component || component.type !== 'TOGGLE4' ||
+      !Number.isInteger(index) || index < 0 || index >= 4 ||
+      !Array.isArray(component.bits) || component.bits.length !== 4 ||
+      [0, 1, 2, 3].some(bitIndex => typeof component.bits[bitIndex] !== 'boolean')) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const draft = clone(state);
+  draft.components[id].bits[index] = !draft.components[id].bits[index];
   return { ok: true, state: draft, inputOnly: true };
 }
 

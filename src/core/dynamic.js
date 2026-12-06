@@ -93,6 +93,9 @@ function semanticSignature(evaluation, state, definitions, stack) {
       return 'C' + outputVectorSignature(entry.evaluation, definition, definitions) +
         '/' + semanticSignature(entry.evaluation, definition.circuit, definitions, nextSeen);
     }
+    if (component.type === 'TOGGLE4') {
+      return componentPins(component).map(pin => evaluation.pinValue[id + ':' + pin.id]).join('');
+    }
     return own(evaluation.componentOutput, id) ? evaluation.componentOutput[id] : '-';
   }).join('');
   signature += '|' + ids.map(function (id) {
@@ -249,6 +252,13 @@ export function evaluateDynamic(state, previous, limits, options) {
       }
       if (!inherited) {
         pending.add(id);
+      }
+      continue;
+    }
+
+    if (component.type === 'TOGGLE4') {
+      for (let index = 0; index < 4; index += 1) {
+        pinValue[id + ':out' + index] = component.bits[index] ? 1 : 0;
       }
       continue;
     }
@@ -419,7 +429,9 @@ export function evaluateDynamic(state, previous, limits, options) {
     // historyBytes counts UTF-16 signature payload, excluding JS Map overhead.
     let signature = null;
     if (hasFeedback) {
-      signature = ids.map(id => own(componentOutput, id) ? componentOutput[id] : '-').join('') +
+      signature = ids.map(id => state.components[id].type === 'TOGGLE4'
+        ? componentPins(state.components[id]).map(pin => pinValue[id + ':' + pin.id]).join('')
+        : own(componentOutput, id) ? componentOutput[id] : '-').join('') +
         '|' + ids.map(id => pending.has(id) ? '1' : '0').join('');
       if (hasCustom) {
         signature += '|' + ids.filter(id => isCustom(state.components[id])).map(function (id) {

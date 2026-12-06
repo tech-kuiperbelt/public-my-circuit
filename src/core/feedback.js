@@ -1,6 +1,7 @@
 // 历史规则 A / 固定点诊断；动态模式不调用本模块作运行准入。
 import { COMPONENT_PINS } from './geometry.js';
 import { buildNets } from './nets.js';
+import { REASONS } from './reasons.js';
 
 export const DEFAULT_FEEDBACK_LIMITS = Object.freeze({
   gateEvalBudget: 8000000,
@@ -287,6 +288,9 @@ function buildGroupPlan(built, componentIds, indexOf, types, radj, adj, feedback
 }
 
 export function analyzeFeedback(state, built) {
+  if (Object.values(state.components).some(component => component.type === 'TOGGLE4')) {
+    return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT, detail: 'TOGGLE4' };
+  }
   const prepared = prepareBuilt(built, state);
   for (const net of prepared.nets) {
     if (net.driverPins.length > 1) {

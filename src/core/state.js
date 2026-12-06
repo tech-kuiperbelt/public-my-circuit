@@ -42,6 +42,9 @@ export function addComponent(state, type, cx, cy, opts) {
   if (type === 'TOGGLE' || type === 'BUTTON') {
     component.on = Boolean(options.on);
   }
+  if (type === 'TOGGLE4') {
+    component.bits = Array.from({ length: 4 }, (_, index) => Boolean(options.bits && options.bits[index]));
+  }
   if (type === 'CLOCK') {
     component.on = Boolean(options.on);
     component.period = normalizeClockPeriod(options.period);

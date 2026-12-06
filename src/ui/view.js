@@ -1,3 +1,5 @@
+import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
+import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
 // 职责：世界/屏幕坐标换算（纯函数）+ Canvas 渲染。
 import {
   CELL,
@@ -579,7 +581,7 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     tint = component.on ? '#2f4636' : '#26332a';
   } else if (component.type === 'CLOCK') {
     tint = '#2b3345';
-  } else if (component.type === 'LAMP') {
+  } else if (component.type === 'LAMP' || component.type === 'LAMP4') {
     tint = '#322e24';
   } else if (component.type === 'CUSTOM') {
     tint = '#252c33';
@@ -607,6 +609,28 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('1', centerX, centerY);
+  } else if (component.type === 'TOGGLE4') {
+    const scale = view.scale;
+    for (const item of TOGGLE4_SWITCHES) {
+      const center = worldToScreen(toggle4SwitchWorld(component, item), view);
+      const on = Boolean(component.bits && component.bits[item.index]);
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.rotate((component.rotation || 0) * Math.PI / 2);
+      ctx.fillStyle = on ? '#ffd54f' : '#3b3b3b';
+      ctx.strokeStyle = '#9a9a9a';
+      ctx.lineWidth = Math.max(0.5, scale * 0.15);
+      ctx.fillRect(-item.halfWidth * scale, -item.halfHeight * scale,
+        item.halfWidth * 2 * scale, item.halfHeight * 2 * scale);
+      ctx.strokeRect(-item.halfWidth * scale, -item.halfHeight * scale,
+        item.halfWidth * 2 * scale, item.halfHeight * 2 * scale);
+      ctx.fillStyle = on ? '#1b1b1b' : '#dddddd';
+      ctx.font = 'bold ' + (2.7 * scale) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(on ? '1' : '0', 0, 0);
+      ctx.restore();
+    }
   } else if (component.type === 'TOGGLE') {
     const radius = size * TOGGLE_SWITCH_RADIUS_RATIO;
     ctx.beginPath();
@@ -673,6 +697,20 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.textBaseline = 'middle';
     ctx.fillText('CLK', centerX, centerY + size * 0.32);
     ctx.restore();
+  } else if (component.type === 'LAMP4') {
+    for (const item of LAMP4_LIGHTS) {
+      const center = worldToScreen(lamp4LightWorld(component, item), view);
+      const on = evaluation?.pinValue?.[component.id + ':in' + item.index] === 1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, item.radius * view.scale, 0, Math.PI * 2);
+      ctx.fillStyle = on ? '#ffe066' : '#2b2b2b';
+      ctx.fill();
+      ctx.strokeStyle = on ? '#fff3b0' : '#777';
+      ctx.lineWidth = Math.max(0.5, view.scale * 0.15);
+      ctx.stroke();
+      ctx.restore();
+    }
   } else if (component.type === 'LAMP') {
     const on = Boolean(evaluation && evaluation.lampOn && evaluation.lampOn[component.id]);
     ctx.save();
