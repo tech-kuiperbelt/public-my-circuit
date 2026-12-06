@@ -423,7 +423,7 @@ export function createPanel(context) {
   function syncDraftPanel() {
     const draft = context.app.draft;
     const open = Boolean(draft);
-    context.encapPanel.hidden = !open;
+    context.encapPanel.hidden = !open || Boolean(context.app.isWorkbenchExpanded?.());
     if (context.encapWorkbench) {
       context.encapWorkbench.classList.toggle('open', open);
       context.encapWorkbench.setAttribute('aria-hidden', open ? 'false' : 'true');

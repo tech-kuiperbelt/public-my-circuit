@@ -62,6 +62,9 @@ const encapPanel = document.getElementById('encap-panel');
 const encapBackdrop = document.getElementById('encap-backdrop');
 const encapMainBlocker = document.getElementById('encap-main-blocker');
 const encapMainNoteText = document.getElementById('encap-main-note-text');
+const encapExpand = document.getElementById('encap-expand');
+let expandedDraft = null;
+let compactWorkbenchView = null;
 const encapWorkbench = document.getElementById('encap-workbench');
 const encapTab = document.getElementById('encap-tab');
 const sideTabs = document.getElementById('side-tabs');
@@ -284,6 +287,7 @@ const app = {
     syncHistoryTools();
     return moved;
   },
+  isWorkbenchExpanded() { return Boolean(this.draft && expandedDraft === this.draft); },
   getView() {
     return this.view;
   },
@@ -1320,7 +1324,43 @@ function syncDraftPortButtons(...args) { return panel.syncDraftPortButtons(...ar
 // 侧签顶部与工作台图纸上边沿对齐（扣除工作台边框和标题栏）。
 function syncSideTabsTop(...args) { return panel.syncSideTabsTop(...args); }
 
-function syncDraftPanel(...args) { return panel.syncDraftPanel(...args); }
+function syncDraftPanel(...args) {
+  if (expandedDraft !== app.draft) {
+    expandedDraft = null;
+    compactWorkbenchView = null;
+  }
+  const expanded = app.isWorkbenchExpanded();
+  document.documentElement.classList.toggle('workbench-expanded', expanded);
+  encapExpand.title = expanded ? '恢复工作台图纸' : '展开工作台图纸';
+  encapExpand.setAttribute('aria-label', encapExpand.title);
+  encapExpand.setAttribute('aria-pressed', String(expanded));
+  return panel.syncDraftPanel(...args);
+}
+
+encapExpand.addEventListener('click', function () {
+  if (!app.draft) return;
+  clearWorkbenchPreview();
+  if (app.isWorkbenchExpanded()) {
+    const savedView = compactWorkbenchView;
+    expandedDraft = null;
+    compactWorkbenchView = null;
+    syncDraftPanel();
+    app.setView(savedView);
+  } else {
+    const before = encapCanvasWindow.getBoundingClientRect();
+    compactWorkbenchView = { scale: app.view.scale, pan: { ...app.view.pan } };
+    expandedDraft = app.draft;
+    iconPicker?.close();
+    syncDraftPanel();
+    const after = encapCanvasWindow.getBoundingClientRect();
+    app.setView({ scale: app.view.scale, pan: {
+      x: app.view.pan.x + after.x + after.width / 2 - before.x - before.width / 2,
+      y: app.view.pan.y + after.y + after.height / 2 - before.y - before.height / 2
+    } });
+  }
+  revealWorkbenchCanvas();
+  app.render();
+});
 
 function openEncapsulationEditor(...args) {
   setBoxOnTop(false);

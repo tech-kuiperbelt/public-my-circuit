@@ -2332,6 +2332,7 @@ export function attachInput(options) {
       return;
     }
     if (component.type === 'CUSTOM') {
+      if (app.isWorkbenchExpanded?.()) return;
       if (!component.definitionId) {
         toast.show('定义数据不完整，无法打开');
         return;

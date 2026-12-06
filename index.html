@@ -18,6 +18,19 @@ layout: null
       --encap-workbench-header-height: 58px;
       --encap-slide-duration: 360ms;
     }
+    :root.workbench-expanded {
+      --encap-drawer-width: calc(100vw - 64px);
+      --encap-left: 64px;
+      --encap-workbench-top: 52px;
+      --encap-workbench-bottom: 0px;
+    }
+    .workbench-expanded #encap-workbench { border-radius: 0; }
+    .workbench-expanded #encap-canvas-window {
+      flex: 1 1 auto;
+      width: 0;
+      aspect-ratio: auto;
+    }
+    .workbench-expanded #encap-tab { display: none; }
     html, body {
       margin: 0;
       height: 100%;
@@ -992,6 +1005,29 @@ layout: null
       z-index: 1;
       pointer-events: none;
     }
+    #encap-expand {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 4;
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border: 1px solid #4a5a64;
+      border-radius: 5px;
+      background: rgba(24, 32, 38, 0.88);
+      color: #dce8ef;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    #encap-expand:hover, #encap-expand:focus-visible {
+      background: #30404a;
+      border-color: #9fb3bf;
+    }
+    #encap-expand svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    #encap-expand[aria-pressed="true"] svg { transform: rotate(45deg); }
     .encap-canvas-label {
       position: absolute;
       left: 12px;
@@ -1911,7 +1947,10 @@ layout: null
       </div>
     </header>
     <div class="encap-workbench-body">
-      <div id="encap-canvas-window" class="encap-canvas-window" aria-hidden="true">
+      <div id="encap-canvas-window" class="encap-canvas-window">
+        <button id="encap-expand" type="button" aria-label="展开工作台图纸" title="展开工作台图纸" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
+        </button>
         <span class="encap-canvas-label">内部电路</span>
       </div>
       <div id="encap-panel" hidden>
