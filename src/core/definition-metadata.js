@@ -1,5 +1,5 @@
 // 角标长度按 Unicode code point 计算；UI 规范化与持久化严格校验共用规则。
-export const ICON_BADGE_MAX_LENGTH = 3;
+export const ICON_BADGE_MAX_LENGTH = 4;
 
 export function normalizeIconBadge(value) {
   if (typeof value !== 'string') return null;
