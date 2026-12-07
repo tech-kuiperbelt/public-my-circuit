@@ -2332,7 +2332,6 @@ export function attachInput(options) {
       return;
     }
     if (component.type === 'CUSTOM') {
-      if (app.isWorkbenchExpanded?.()) return;
       if (!component.definitionId) {
         toast.show('定义数据不完整，无法打开');
         return;
@@ -2556,6 +2555,23 @@ export function attachInput(options) {
       spaceHeld = true;
       event.preventDefault();
       return;
+    }
+
+    // Ctrl/Cmd+Z 撤销；Ctrl/Cmd+Shift+Z 与 Ctrl/Cmd+Y 重做。
+    // 输入框由前面的 isEditable 分支保留原生文本撤销。
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.defaultPrevented &&
+        typeof app.moveHistory === 'function') {
+      const key = event.key?.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        app.moveHistory(event.shiftKey ? 'redo' : 'undo');
+        return;
+      }
+      if (key === 'y') {
+        event.preventDefault();
+        app.moveHistory('redo');
+        return;
+      }
     }
 
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&

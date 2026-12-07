@@ -14,6 +14,12 @@ export const ENTITY_TYPES = Object.freeze([
 
 export const FOOTPRINT = Object.freeze({ width: 1, height: 1 });
 
+// 持久化与命令入口严格检查；显式逐项读取以拒绝稀疏数组，不做创建时的布尔规范化。
+export function isValidToggle4Bits(bits) {
+  return Array.isArray(bits) && bits.length === 4 &&
+    [0, 1, 2, 3].every(index => typeof bits[index] === 'boolean');
+}
+
 // CLOCK 的 period 是一个完整周期（0→1→0）的仿真时间单位数。
 // 周期至少为 2，保证两个半周期都至少占 1 个仿真单位。
 export const CLOCK_DEFAULT_PERIOD = 20;

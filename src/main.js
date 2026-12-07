@@ -1,7 +1,8 @@
 import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
+import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
 import { createPanel } from "./ui/encapsulation-panel.js";
-import { cloneValue, rootDraftOf, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, remapDraftPortBindings, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
+import { cloneValue, rootDraftOf, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import { createState } from './core/state.js';
@@ -18,7 +19,7 @@ import {
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
 import { placeComponent, resetClocksCommand, setClockPeriodCommand } from './core/commands.js';
-import { clampScale, hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
+import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
 import { COMPONENT_SLOTS, createComponentBar, createToolBar, nextMode } from './ui/toolbar.js';
 import { resolveComponentDropTarget } from './ui/component-drop-target.js';
@@ -63,8 +64,6 @@ const encapBackdrop = document.getElementById('encap-backdrop');
 const encapMainBlocker = document.getElementById('encap-main-blocker');
 const encapMainNoteText = document.getElementById('encap-main-note-text');
 const encapExpand = document.getElementById('encap-expand');
-let expandedDraft = null;
-let compactWorkbenchView = null;
 const encapWorkbench = document.getElementById('encap-workbench');
 const encapTab = document.getElementById('encap-tab');
 const sideTabs = document.getElementById('side-tabs');
@@ -287,7 +286,7 @@ const app = {
     syncHistoryTools();
     return moved;
   },
-  isWorkbenchExpanded() { return Boolean(this.draft && expandedDraft === this.draft); },
+  isWorkbenchExpanded() { return workbenchPresentation.isExpanded(); },
   getView() {
     return this.view;
   },
@@ -613,16 +612,15 @@ const app = {
       return false;
     }
     let evaluationOptions = { definitions: this.getDefinitions() };
-    let updatedPorts;
-    if (this.draft && result?.wireEndpointRemaps?.length) {
-      updatedPorts = remapDraftPortBindings(this.draft.ports, result.id, result.wireEndpointRemaps);
-    }
+    const preparedDraft = this.draft && result?.ok && result.state
+      ? prepareDraftCommit(this.draft, result, this.getDefinitions()) : null;
+    const removedPortIds = preparedDraft?.removedPortIds || [];
     if (this.draft && result?.ok && result.state && !(result.geometryOnly && this.evaluation?.status)) {
       if (result.state === this.draft.state) invalidateDraftRuntime(result.state);
       evaluationOptions = draftRuntimeOptions({
         ...this.draft,
         state: result.state,
-        ports: updatedPorts || this.draft.ports
+        ports: preparedDraft.ports
       });
     }
     const committed = commitResult(result, this.evaluation, undefined, evaluationOptions);
@@ -633,7 +631,8 @@ const app = {
       return false;
     }
     if (!(options && options.history === false) &&
-        JSON.stringify(this.state) !== JSON.stringify(committed.state)) {
+        (removedPortIds.length > 0 ||
+          JSON.stringify(this.state) !== JSON.stringify(committed.state))) {
       const history = this.getHistory();
       if (history) history.record(this.draft
         ? captureDraftHistory(this.draft)
@@ -642,11 +641,21 @@ const app = {
     this.state = committed.state;
     this.evaluation = committed.evaluation;
     if (this.draft) {
-      if (updatedPorts) this.draft.ports = updatedPorts;
+      if (preparedDraft) {
+        this.draft.ports = preparedDraft.ports;
+        this.draft.inputs = preparedDraft.inputs;
+      }
       this.draft.state = committed.state;
       this.draft.evaluation = committed.evaluation;
-      renderDraftTestPins();
-      if (preview.getMode() === 'test') renderDraftPreview();
+      if (removedPortIds.length > 0) {
+        if (this.selection.kind === 'port' && removedPortIds.includes(this.selection.id)) {
+          this.selection = { kind: null, id: null };
+        }
+        syncDraftPanel();
+      } else {
+        renderDraftTestPins();
+        if (preview.getMode() === 'test') renderDraftPreview();
+      }
     }
     if (this.overlay.hoverPin) {
       this.setHoverPin(this.overlay.hoverPin, null);
@@ -664,6 +673,13 @@ const app = {
     renderFrame();
   }
 };
+
+const workbenchPresentation = createWorkbenchPresentation({
+  app, canvas, encapBackdrop, encapWorkbench, encapWorkbenchHeader,
+  encapWorkbenchFooter, encapPanel, encapCanvasWindow, encapExpand,
+  syncDraftPanel,
+  closeIconPicker: () => iconPicker?.close()
+});
 
 const panel = createPanel({
   app,
@@ -730,8 +746,11 @@ const preview = createPreview({
 const controller = createController({
   resetPreviewInteraction: () => preview.resetInteraction(),
   app,
-  captureWorkbenchSnapshot,
-  clearWorkbenchPreview,
+  captureWorkbenchSnapshot: workbenchPresentation.captureWorkbenchSnapshot,
+  captureDraftView: workbenchPresentation.captureDraftView,
+  initializeDraftView: workbenchPresentation.initializeDraftView,
+  restoreDraftView: workbenchPresentation.restoreDraftView,
+  clearWorkbenchPreview: workbenchPresentation.clearWorkbenchPreview,
   get componentBar() {
     return {
       setActive: function (type, definitionId) {
@@ -745,7 +764,7 @@ const controller = createController({
     };
   },
   dialog,
-  draftInitialView,
+  draftInitialView: workbenchPresentation.draftInitialView,
   refreshComponentSurfaces,
   encapClose,
   encapCloseCancel,
@@ -760,9 +779,9 @@ const controller = createController({
   onDefinitionSaved: markNewDefinition,
   get iconPicker() { return iconPicker; },
   get input() { return input; },
-  revealWorkbenchCanvas,
+  revealWorkbenchCanvas: workbenchPresentation.revealWorkbenchCanvas,
   get session() { return session; },
-  startWorkbenchPreview,
+  startWorkbenchPreview: workbenchPresentation.startWorkbenchPreview,
   syncDraftPanel,
   toast,
   get toolBar() { return toolBar; },
@@ -1081,169 +1100,6 @@ function syncDraftPortSelectionHighlight(...args) { return panel.syncDraftPortSe
 
 function renderDraftTestPins(...args) { return panel.renderDraftTestPins(...args); }
 
-function captureWorkbenchSnapshot() {
-  if (!encapBackdrop) {
-    return;
-  }
-  try {
-    encapBackdrop.style.backgroundImage = 'url("' + canvas.toDataURL('image/png') + '")';
-  } catch (error) {
-    encapBackdrop.style.backgroundImage = 'none';
-  }
-}
-
-const WORKBENCH_PREVIEW_DELAY_MS = 380;
-let workbenchPreviewTimer = null;
-let workbenchPreview = null;
-
-function clearWorkbenchPreview() {
-  if (workbenchPreviewTimer !== null) {
-    clearTimeout(workbenchPreviewTimer);
-    workbenchPreviewTimer = null;
-  }
-  if (workbenchPreview && workbenchPreview.parentNode) {
-    workbenchPreview.parentNode.removeChild(workbenchPreview);
-  }
-  workbenchPreview = null;
-}
-
-function revealWorkbenchCanvas() {
-  canvas.classList.add('encap-board-revealed');
-}
-
-function workbenchMetrics() {
-  const drawerWidth = encapWorkbench && encapWorkbench.offsetWidth
-    ? encapWorkbench.offsetWidth
-    : window.innerWidth * 0.66666;
-  const contentLeft = Math.max(0, window.innerWidth - drawerWidth) +
-    (encapWorkbench ? encapWorkbench.clientLeft : 0);
-  const headerHeight = encapWorkbenchHeader && encapWorkbenchHeader.offsetHeight
-    ? encapWorkbenchHeader.offsetHeight
-    : 58;
-  const workbenchTop = encapWorkbench
-    ? encapWorkbench.getBoundingClientRect().top + encapWorkbench.clientTop
-    : 52;
-  return { contentLeft, contentTop: workbenchTop + headerHeight, headerHeight };
-}
-
-function startWorkbenchPreview() {
-  clearWorkbenchPreview();
-  canvas.classList.remove('encap-board-revealed');
-  if (!encapCanvasWindow || !canvas.width || !canvas.height) {
-    revealWorkbenchCanvas();
-    return;
-  }
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    revealWorkbenchCanvas();
-    return;
-  }
-  try {
-    const preview = document.createElement('canvas');
-    preview.className = 'encap-canvas-preview';
-    preview.width = canvas.width;
-    preview.height = canvas.height;
-    const previewContext = preview.getContext('2d');
-    previewContext.drawImage(canvas, 0, 0);
-    const metrics = workbenchMetrics();
-    preview.style.left = (-metrics.contentLeft) + 'px';
-    preview.style.top = (-metrics.contentTop) + 'px';
-    preview.style.width = window.innerWidth + 'px';
-    preview.style.height = window.innerHeight + 'px';
-    encapCanvasWindow.appendChild(preview);
-    workbenchPreview = preview;
-    workbenchPreviewTimer = window.setTimeout(function () {
-      workbenchPreviewTimer = null;
-      clearWorkbenchPreview();
-      revealWorkbenchCanvas();
-    }, WORKBENCH_PREVIEW_DELAY_MS);
-  } catch (error) {
-    revealWorkbenchCanvas();
-  }
-}
-
-function draftContentBounds(draft) {
-  if (!draft) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let found = false;
-  function include(x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-    found = true;
-  }
-  for (const component of Object.values(draft.state.components || {})) {
-    const bounds = componentBounds(component, draft.library);
-    if (!bounds) continue;
-    include(bounds.x, bounds.y);
-    include(bounds.x + bounds.w, bounds.y + bounds.h);
-  }
-  for (const wire of Object.values(draft.state.wires || {})) {
-    for (const point of wire.points || []) {
-      include(point.x, point.y);
-    }
-  }
-  for (const frame of Object.values(draft.state.frames || {})) {
-    include(frame.x, frame.y);
-    include(frame.x + frame.w, frame.y + frame.h);
-  }
-  if (!found) return null;
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-}
-
-function draftInitialView(draft) {
-  const metrics = workbenchMetrics();
-  const drawerWidth = encapWorkbench && encapWorkbench.offsetWidth
-    ? encapWorkbench.offsetWidth
-    : window.innerWidth * 0.66666;
-  const panelWidth = encapPanel && !encapPanel.hidden ? encapPanel.offsetWidth : 0;
-  const footerHeight = encapWorkbenchFooter && !encapWorkbenchFooter.hidden
-    ? encapWorkbenchFooter.offsetHeight
-    : 0;
-  const workbenchHeight = encapWorkbench && encapWorkbench.offsetHeight
-    ? encapWorkbench.offsetHeight
-    : window.innerHeight - metrics.contentTop - 40;
-  const content = {
-    x: metrics.contentLeft,
-    y: metrics.contentTop,
-    w: encapCanvasWindow && encapCanvasWindow.clientWidth
-      ? encapCanvasWindow.clientWidth
-      : Math.max(1, drawerWidth - panelWidth),
-    h: encapCanvasWindow && encapCanvasWindow.clientHeight
-      ? encapCanvasWindow.clientHeight
-      : Math.max(1, workbenchHeight - metrics.headerHeight - footerHeight)
-  };
-  const bounds = draftContentBounds(draft);
-  if (!bounds || bounds.w <= 0 || bounds.h <= 0) {
-    return {
-      scale: 2,
-      pan: { x: content.x + 120, y: content.y + 120 }
-    };
-  }
-  const padding = Math.min(80, Math.max(24, Math.min(content.w, content.h) * 0.1));
-  const availableWidth = Math.max(1, content.w - padding * 2);
-  const availableHeight = Math.max(1, content.h - padding * 2);
-  const scale = clampScale(Math.min(
-    availableWidth / Math.max(1, bounds.w),
-    availableHeight / Math.max(1, bounds.h)
-  ));
-  const worldCenterX = bounds.x + bounds.w / 2;
-  const worldCenterY = bounds.y + bounds.h / 2;
-  const screenCenterX = content.x + content.w / 2;
-  const screenCenterY = content.y + content.h / 2;
-  return {
-    scale,
-    pan: {
-      x: screenCenterX - worldCenterX * scale,
-      y: screenCenterY - worldCenterY * scale
-    }
-  };
-}
-
 async function editDraftPortLabel(portId) {
   const draft = app.draft;
   if (!draft) {
@@ -1325,42 +1181,11 @@ function syncDraftPortButtons(...args) { return panel.syncDraftPortButtons(...ar
 function syncSideTabsTop(...args) { return panel.syncSideTabsTop(...args); }
 
 function syncDraftPanel(...args) {
-  if (expandedDraft !== app.draft) {
-    expandedDraft = null;
-    compactWorkbenchView = null;
-  }
-  const expanded = app.isWorkbenchExpanded();
-  document.documentElement.classList.toggle('workbench-expanded', expanded);
-  encapExpand.title = expanded ? '恢复工作台图纸' : '展开工作台图纸';
-  encapExpand.setAttribute('aria-label', encapExpand.title);
-  encapExpand.setAttribute('aria-pressed', String(expanded));
+  workbenchPresentation.syncExpansion();
   return panel.syncDraftPanel(...args);
 }
 
-encapExpand.addEventListener('click', function () {
-  if (!app.draft) return;
-  clearWorkbenchPreview();
-  if (app.isWorkbenchExpanded()) {
-    const savedView = compactWorkbenchView;
-    expandedDraft = null;
-    compactWorkbenchView = null;
-    syncDraftPanel();
-    app.setView(savedView);
-  } else {
-    const before = encapCanvasWindow.getBoundingClientRect();
-    compactWorkbenchView = { scale: app.view.scale, pan: { ...app.view.pan } };
-    expandedDraft = app.draft;
-    iconPicker?.close();
-    syncDraftPanel();
-    const after = encapCanvasWindow.getBoundingClientRect();
-    app.setView({ scale: app.view.scale, pan: {
-      x: app.view.pan.x + after.x + after.width / 2 - before.x - before.width / 2,
-      y: app.view.pan.y + after.y + after.height / 2 - before.y - before.height / 2
-    } });
-  }
-  revealWorkbenchCanvas();
-  app.render();
-});
+encapExpand.addEventListener('click', workbenchPresentation.toggleExpanded);
 
 function openEncapsulationEditor(...args) {
   setBoxOnTop(false);

@@ -173,15 +173,15 @@ function resolvePortNet(draft, binding) {
   };
 }
 
-function draftPortAnchor(draft, binding) {
+function bindingAnchor(state, library, binding) {
   if (!binding) return null;
   if (binding.kind === 'pin') {
-    const component = draft.state.components[binding.componentId];
+    const component = state.components[binding.componentId];
     if (!component) return null;
     try {
-      const bounds = componentBounds(component, draft.library);
+      const bounds = componentBounds(component, library);
       return {
-        point: pinWorld(component, binding.pinId, draft.library),
+        point: pinWorld(component, binding.pinId, library),
         center: bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : null
       };
     } catch (error) {
@@ -189,7 +189,7 @@ function draftPortAnchor(draft, binding) {
     }
   }
   if (binding.kind === 'wire') {
-    const wire = draft.state.wires[binding.wireId];
+    const wire = state.wires[binding.wireId];
     const points = wire && wire.points;
     if (!points || points.length === 0) return null;
     const side = binding.end === 'A' || binding.end === 'B'
@@ -199,6 +199,38 @@ function draftPortAnchor(draft, binding) {
     return { point, center: null };
   }
   return null;
+}
+
+function draftPortAnchor(draft, binding) {
+  return bindingAnchor(draft.state, draft.library, binding);
+}
+
+// 结构删除后清理失去实体的管脚绑定；返回 null 表示没有需要移除的管脚。
+export function pruneOrphanDraftPorts(ports, state, library) {
+  const kept = [];
+  const removedIds = [];
+  for (const port of ports || []) {
+    if (bindingAnchor(state, library, port.binding)) kept.push(port);
+    else removedIds.push(port.id);
+  }
+  return removedIds.length ? { ports: kept, removedIds } : null;
+}
+
+// 准备候选电路的关联数据；调用方通过运行校验后才应用，失败保留原草稿。
+export function prepareDraftCommit(draft, result, library) {
+  let ports = draft.ports;
+  if (result.wireEndpointRemaps?.length) {
+    ports = remapDraftPortBindings(ports, result.id, result.wireEndpointRemaps);
+  }
+  const pruned = pruneOrphanDraftPorts(ports, result.state, library);
+  const removedPortIds = pruned ? pruned.removedIds : [];
+  if (pruned) ports = pruned.ports;
+  let inputs = draft.inputs;
+  if (removedPortIds.length) {
+    inputs = { ...(inputs || {}) };
+    for (const id of removedPortIds) delete inputs[id];
+  }
+  return { ports, inputs, removedPortIds };
 }
 
 export function draftPortAnnotations(draft) {

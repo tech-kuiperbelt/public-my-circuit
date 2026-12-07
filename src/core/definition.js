@@ -17,6 +17,7 @@ import {
 import { evaluateDynamic } from './dynamic.js';
 import { validateSnapshot } from './snapshot.js';
 import { isValidIconBadge } from './definition-metadata.js';
+import { isValidToggle4Bits } from './entities.js';
 
 export { ICON_BADGE_MAX_LENGTH } from './definition-metadata.js';
 
@@ -111,8 +112,7 @@ function validateCircuitShape(circuit, library) {
         typeof component.on !== 'boolean') {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.on' };
     }
-    if (component.type === 'TOGGLE4' && (!Array.isArray(component.bits) ||
-        component.bits.length !== 4 || [0, 1, 2, 3].some(index => typeof component.bits[index] !== 'boolean'))) {
+    if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.bits' };
     }
     if (component.type === 'CUSTOM') {

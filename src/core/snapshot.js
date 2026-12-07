@@ -2,7 +2,7 @@ import { netConnectionSignature } from './topology-signature.js';
 // L2 运行状态快照：完整 state + evaluation 的构造与只读验证。
 // M6 后续持久化记录（schemaVersion/view）由 L3 负责；这里不引入第二个版本号，
 // 也不调用 evaluateDynamic，避免验证本身推进引擎或产生额外时钟边沿。
-import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './entities.js';
+import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidToggle4Bits } from './entities.js';
 import { COMPONENT_PINS, componentPins, isWireGridPoint } from './geometry.js';
 import { buildNets } from './nets.js';
 import {
@@ -154,8 +154,7 @@ function validateState(state, options) {
         typeof component.on !== 'boolean') {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.on');
     }
-    if (component.type === 'TOGGLE4' && (!Array.isArray(component.bits) ||
-        component.bits.length !== 4 || [0, 1, 2, 3].some(index => typeof component.bits[index] !== 'boolean'))) {
+    if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.bits');
     }
     if (component.type === 'CLOCK') {

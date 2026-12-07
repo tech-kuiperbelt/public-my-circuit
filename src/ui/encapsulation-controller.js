@@ -157,6 +157,7 @@ export function createController(context) {
     if (!parentDraft) {
       context.captureWorkbenchSnapshot();
     }
+    context.captureDraftView?.();
     context.app.draft = draft;
     context.app.state = draft.state;
     context.app.evaluation = draft.evaluation;
@@ -169,8 +170,10 @@ export function createController(context) {
     context.refreshComponentSurfaces();
     context.componentBar.setActive(null);
     context.toolBar.setActive(null);
-    context.syncDraftPanel();
-    context.app.view = context.draftInitialView(draft);
+    if (!context.initializeDraftView) context.syncDraftPanel();
+    context.app.view = context.initializeDraftView
+      ? context.initializeDraftView(parentDraft)
+      : context.draftInitialView(draft);
     context.updateCursor();
     context.updatePlacementHint();
     context.updateRuntimeStatus();
@@ -327,7 +330,7 @@ export function createController(context) {
       context.encapCloseSave.textContent = '保存中…';
     }
     try {
-      await saveEncapsulationEditor();
+      await saveEncapsulationEditor({ close: true });
     } finally {
       encapCloseDialogSaving = false;
       if (context.encapCloseDialog && !context.encapCloseDialog.hidden) {
@@ -355,6 +358,7 @@ export function createController(context) {
     const previous = draft.previous;
     context.app.draft = parent;
     restoreEditorWorkspace(context.app, previous);
+    context.restoreDraftView?.();
     context.refreshComponentSurfaces();
     context.componentBar.setActive(
       context.app.mode === 'place' ? context.app.placeType : null,
@@ -417,7 +421,32 @@ export function createController(context) {
     }
   }
 
-  async function saveEncapsulationEditor() {
+  // 保存成功后留在工作台继续编辑：更新定义身份、依赖库与已保存基线，
+  // 这样再次保存走更新分支，关闭时也不会误判为未保存修改。
+  function applySavedDraft(draft, definition) {
+    if (definition && definition.id) draft.definitionId = definition.id;
+    syncAncestorDefinitions(draft, definition);
+    const library = context.session.getLibrary();
+    draft.library = { definitions: Object.assign({}, library.definitions) };
+    if (draft.definitionId) delete draft.library.definitions[draft.definitionId];
+    draft.baseline = captureDraftBaseline(draft);
+    draft.editBlockedReason = null;
+  }
+
+  function finishSave(draft, definition, closeAfter) {
+    applySavedDraft(draft, definition);
+    if (closeAfter) {
+      closeEncapsulationEditor();
+      return;
+    }
+    context.refreshComponentSurfaces();
+    context.syncDraftPanel();
+    context.updateRuntimeStatus();
+    context.app.render();
+  }
+
+  async function saveEncapsulationEditor(options) {
+    const closeAfter = Boolean(options && options.close);
     const draft = context.app.draft;
     if (!draft) return;
     if (draft.inspection) {
@@ -456,12 +485,11 @@ export function createController(context) {
           context.toast.show(context.formatLibraryError(result));
           return;
         }
-        syncAncestorDefinitions(draft, result.definition);
         context.toast.show('定义名称/图标/角标已更新');
         if (context.onDefinitionSaved) {
           context.onDefinitionSaved(result.definition, false);
         }
-        closeEncapsulationEditor();
+        finishSave(draft, result.definition, closeAfter);
       } finally {
         context.encapSave.disabled = false;
         context.encapSave.textContent = previousText;
@@ -517,7 +545,7 @@ export function createController(context) {
       if (context.onDefinitionSaved) {
         context.onDefinitionSaved(result.definition || candidate, isNew);
       }
-      closeEncapsulationEditor();
+      finishSave(draft, result.definition || candidate, closeAfter);
     } finally {
       context.encapSave.disabled = false;
       context.encapSave.textContent = previousText;

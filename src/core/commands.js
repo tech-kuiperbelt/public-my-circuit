@@ -1,7 +1,7 @@
 // 职责：编辑命令管线（命令 → 校验 → 应用 → 重算 → 渲染）。
 // 每个命令先深拷贝 state，在副本上修改并校验；失败只返回原因，绝不触碰入参。
 import { addComponent, removeComponent, addWire, addFrame } from './state.js';
-import { FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL } from './entities.js';
+import { FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidToggle4Bits } from './entities.js';
 import { normalizeClockPeriod, resetClockValues } from './clock.js';
 import { REASONS } from './reasons.js';
 import { copyGrid, copySourceOrigin } from './copy-layout.js';
@@ -656,8 +656,7 @@ export function toggleComponentBit(state, id, index) {
   const component = state.components[id];
   if (!component || component.type !== 'TOGGLE4' ||
       !Number.isInteger(index) || index < 0 || index >= 4 ||
-      !Array.isArray(component.bits) || component.bits.length !== 4 ||
-      [0, 1, 2, 3].some(bitIndex => typeof component.bits[bitIndex] !== 'boolean')) {
+      !isValidToggle4Bits(component.bits)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const draft = clone(state);
