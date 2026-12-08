@@ -1,3 +1,4 @@
+import { normalizeNetColors } from '../core/net-colors.js';
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
 import { cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
 import { normalizeIconBadge } from "./component-icons.js";
@@ -98,7 +99,7 @@ export function createController(context) {
         return;
       }
       editingId = definitionId;
-      state = cloneValue(definition.circuit);
+      state = normalizeNetColors(cloneValue(definition.circuit), library.definitions);
       evaluation = cloneValue(inspection ? resolved.evaluation : definition.initialEvaluation);
       ports = cloneValue(definition.ports || []);
       rows = definition.size && definition.size.rows ? definition.size.rows : 1;
@@ -244,7 +245,7 @@ export function createController(context) {
     draft.readOnly = false;
     draft.history = createEditHistory(10);
     draft.editBlockedReason = null;
-    draft.state = cloneValue(definition.circuit);
+    draft.state = normalizeNetColors(cloneValue(definition.circuit), library.definitions);
     draft.evaluation = cloneValue(definition.initialEvaluation);
     draft.ports = cloneValue(definition.ports || []);
     draft.rows = definition.size && definition.size.rows ? definition.size.rows : 1;

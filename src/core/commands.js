@@ -20,6 +20,7 @@ import {
   snapToWireGrid
 } from './geometry.js';
 import { buildNets } from './nets.js';
+import { preferredNetColor, remapCopiedNetColors, isValidNetColor, netColorOfWire } from './net-colors.js';
 import {
   pointOnPolylineInterior,
   pointOnSegmentInterior,
@@ -523,6 +524,8 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
     frameIds.push(id);
   }
   const wireMap = new Map();
+  const colorOrders = remapCopiedNetColors(state, wires);
+  if (!colorOrders) return reject(REASONS.COPY_BLOCKED);
   for (const wire of wires) {
     const id = addWire(
       draft,
@@ -531,6 +534,9 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
       { kind: 'free' }
     );
     wireMap.set(wire.id, id);
+    if (isValidNetColor(wire.netColor)) {
+      draft.wires[id].netColor = { color: netColorOfWire({ wires: { [wire.id]: wire } }, wire.id), order: colorOrders.get(wire.netColor.order) };
+    }
   }
   for (const wire of wires) {
     const newId = wireMap.get(wire.id);
@@ -2344,6 +2350,8 @@ function joinWireCorner(draft, wireId, side, otherId, otherSide) {
   wire.points = atStart
     ? otherPoints.slice(0, -1).concat(wire.points)
     : wire.points.concat(otherPoints.slice(1));
+  const color = preferredNetColor(wire.netColor, other.netColor);
+  if (color) wire.netColor = { ...color };
   delete draft.wires[otherId];
 
   for (const candidate of Object.values(draft.wires)) {
@@ -3203,6 +3211,8 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
   const draft = clone(state);
   draft.wires[wireId].endA = clone(sourceOtherEnd);
   draft.wires[wireId].endB = clone(targetOtherEnd);
+  const color = preferredNetColor(draft.wires[wireId].netColor, draft.wires[targetWireId].netColor);
+  if (color) draft.wires[wireId].netColor = { ...color };
   delete draft.wires[targetWireId];
   for (const wire of Object.values(draft.wires)) {
     for (const end of [wire.endA, wire.endB]) {

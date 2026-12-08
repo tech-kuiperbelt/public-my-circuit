@@ -1,3 +1,4 @@
+import { NET_COLORS, netColorOfWire } from '../core/net-colors.js';
 import { setObjectLabelCommand } from '../core/labels.js';
 import { objectLabel, hitObjectLabel } from './object-labels.js';
 import { hitToggle4Switch } from './toggle4-layout.js';
@@ -2526,6 +2527,16 @@ export function attachInput(options) {
         menu.close();
       }
       return;
+    }
+    if (wireHit && app.setNetColor && canEditLabels()) {
+      const wireId = wireHit.id;
+      const currentColor = netColorOfWire(state, wireId);
+      items.push({ label: 'Net 颜色', onSelect: function () {
+        menu.openAt(event.clientX, event.clientY, NET_COLORS.map(function (entry) {
+          return { label: entry.label, color: entry.color, checked: currentColor === entry.color,
+            onSelect: function () { app.setNetColor(wireId, entry.color); } };
+        }).concat([{ label: '清除该 net 染色', onSelect: function () { app.setNetColor(wireId, null); } }]));
+      } });
     }
     const editableLabelTarget = labelTarget || (selection?.kind === 'component' ? {kind:'component',id:selection.id} : null);
     if (editableLabelTarget && canEditLabels()) {

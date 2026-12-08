@@ -1,3 +1,5 @@
+import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
+import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
 let gifRecording;
 import { readSignalDisplayLevel, writeSignalDisplayLevel } from './ui/floating-signals-preference.js';
@@ -170,6 +172,7 @@ let lastFrameTime = null;
 const app = {
   state: createState(),
   library: { definitions: {} },
+  showNetColors: readNetColorsVisible(browserLocalStorage()),
   signalDisplayLevel: readSignalDisplayLevel(browserLocalStorage()),
   placeDefinitionId: null,
   draft: null,
@@ -553,6 +556,7 @@ const app = {
   },
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
+    workspace = { ...workspace, state: normalizeNetColors(workspace.state, this.getDefinitions()) };
     if (!(options && options.preserveHistory)) mainHistory.clear();
     if (this.draft) {
       const root = rootDraftOf(this.draft);
@@ -604,6 +608,17 @@ const app = {
   },
   // 事务式提交：先在运行策略层校验候选 state，成功后才替换 state/evaluation。
   // 失败时已提交电路与运行状态保持不变。
+  setNetColor(wireId, color) {
+    const result = setNetColorCommand(this.state, wireId, color, this.getDefinitions());
+    if (!this.commit(result)) return false;
+    if (color !== null) {
+      this.showNetColors = true;
+      writeNetColorsVisible(browserLocalStorage(), true);
+      syncSimulationToolState();
+      this.render();
+    }
+    return true;
+  },
   commit(result, options) {
     if (this.draft && this.draft.metadataOnly) {
       toast.show('该定义正在使用中，只能修改名称、图标和角标');
@@ -614,6 +629,9 @@ const app = {
     }
     if (!this.draft && session && !session.canEdit()) {
       return false;
+    }
+    if (result?.ok && result.state) {
+      result = { ...result, state: normalizeNetColors(result.state, this.getDefinitions()) };
     }
     let evaluationOptions = { definitions: this.getDefinitions() };
     const preparedDraft = this.draft && result?.ok && result.state
@@ -851,7 +869,7 @@ function renderFrame(timestamp = performance.now()) {
     {
       definitions: app.getDefinitions(),
       labelDrag: app.overlay.labelDrag,
-      signalDisplayLevel: app.signalDisplayLevel,
+      signalDisplayLevel: app.signalDisplayLevel, showNetColors: app.showNetColors,
       showWelcomeWatermark: !app.draft,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
@@ -1559,6 +1577,7 @@ function syncSimulationToolState() {
   if (toolBar && toolBar.setItemActive) {
     toolBar.setItemActive('SIM_PAUSE', clockRuntime.paused);
     toolBar.setSignalDisplayLevel(app.signalDisplayLevel);
+    toolBar.setNetColorsVisible(app.showNetColors);
   }
 }
 
@@ -1740,6 +1759,12 @@ if (sideTabs) {
 }
 
 toolBar = createToolBar(toolsElement, {
+  onToggleNetColors: function () {
+    app.showNetColors = !app.showNetColors;
+    writeNetColorsVisible(browserLocalStorage(), app.showNetColors);
+    syncSimulationToolState();
+    app.render();
+  },
   onGifRecord: function () { gifRecording.toggle(recordingIdentity()); },
   onToggleFloatingSignals: function () {
     app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 4;
@@ -1919,7 +1944,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('#tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"]')) return;
+  if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
     return;
@@ -2078,7 +2103,7 @@ function captureRecordingFrame(width, height) {
   if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
   render(source.getContext('2d'), source.width, source.height, app.state, app.view, {
-    definitions: app.getDefinitions(), signalDisplayLevel: app.signalDisplayLevel,
+    definitions: app.getDefinitions(), signalDisplayLevel: app.signalDisplayLevel, showNetColors: app.showNetColors,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
   }, app.evaluation);

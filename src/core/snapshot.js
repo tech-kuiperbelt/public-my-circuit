@@ -1,4 +1,5 @@
 import { isValidLabel } from './labels.js';
+import { isValidNetColor } from './net-colors.js';
 import { netConnectionSignature } from './topology-signature.js';
 // L2 运行状态快照：完整 state + evaluation 的构造与只读验证。
 // M6 后续持久化记录（schemaVersion/view）由 L3 负责；这里不引入第二个版本号，
@@ -182,6 +183,9 @@ function validateState(state, options) {
   for (const [id, wire] of Object.entries(state.wires)) {
     if (!isId(id) || !isObject(wire) || wire.id !== id) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id);
+    }
+    if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.netColor');
     }
     const wireMatch = GENERATED_ID.exec(id);
     if (wireMatch) {

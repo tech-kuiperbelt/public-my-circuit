@@ -1,3 +1,4 @@
+import { netColorOfWire } from '../core/net-colors.js';
 import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
 import { drawObjectLabels } from './object-labels.js';
@@ -265,7 +266,7 @@ function traceBridge(ctx, view, group) {
   ctx.bezierCurveTo(fall1.x, fall1.y, fall2.x, fall2.y, end.x, end.y);
 }
 
-function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues) {
+function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, showNetColors) {
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     const points = wire.points;
@@ -284,7 +285,7 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues
         openCircle(ctx, item.point, view, floatingValues?.wireHigh(wireId));
       } else if (item.end.kind === 'junction') {
         solidDot(ctx, item.point, view,
-          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : WIRE_COLOR, 3);
+          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : (showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR), 3);
       }
     }
   }
@@ -1558,14 +1559,14 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   }
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
-    strokePolyline(ctx, wire.points, view, WIRE_COLOR, 2, null, wireBridges.get(wireId));
+    strokePolyline(ctx, wire.points, view, overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR, 2, null, wireBridges.get(wireId));
   }
   drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges);
   for (const wireId of oscillatingWires) {
     strokePolyline(ctx, state.wires[wireId].points, view, pulse.color, pulse.width,
       null, wireBridges.get(wireId));
   }
-  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues);
+  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, overlay.showNetColors);
 
   for (const componentId of Object.keys(state.components)) {
     drawComponent(ctx, state.components[componentId], view, evaluation, { definitions: (ui || {}).definitions });

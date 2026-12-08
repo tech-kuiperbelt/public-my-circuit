@@ -146,6 +146,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'SIM_PAUSE', label: '暂停', title: '暂停 / 继续仿真（双击 CLOCK 设置周期）', icon: PAUSE_ICON }),
   Object.freeze({ type: 'SIM_RESET', label: '重置', title: '重置仿真时间与所有 CLOCK 输出', icon: RESET_ICON }),
   Object.freeze({ type: 'FLOATING_SIGNALS', label: '管脚状态', title: '管脚状态：关闭（点击切换1档：悬空）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
+  Object.freeze({ type: 'NET_COLORS', label: 'Net 颜色', title: '显示 net 颜色：关闭', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="#00e5ff"/><circle cx="16" cy="12" r="2" fill="#b967ff"/><circle cx="10" cy="18" r="2" fill="#ff70c5"/></svg>' }),
   Object.freeze({ type: 'GIF_RECORD', label: '录像', title: '开始 GIF 录像', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>' }),
   Object.freeze({ type: 'EXPORT', label: '导出', title: '导出到文件', icon: EXPORT_ICON }),
   Object.freeze({ type: 'IMPORT', label: '导入', title: '从文件导入', icon: IMPORT_ICON }),
@@ -257,7 +258,7 @@ function buildCells(container, slots, options) {
     const titleSuffix = handlers.titleSuffix ? handlers.titleSuffix : '';
     cell.title = slot.title + titleSuffix;
     cell.setAttribute('role', 'button');
-    if (['FLOATING_SIGNALS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
+    if (['FLOATING_SIGNALS', 'NET_COLORS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
     cell.setAttribute('aria-label', cell.title);
     cell.draggable = false;
 
@@ -292,6 +293,8 @@ function buildCells(container, slots, options) {
         }
       } else if (slot.type === 'FLOATING_SIGNALS') {
         if (handlers.onToggleFloatingSignals) handlers.onToggleFloatingSignals();
+      } else if (slot.type === 'NET_COLORS') {
+        if (handlers.onToggleNetColors) handlers.onToggleNetColors();
       } else if (slot.type === 'EXPORT') {
         if (handlers.onExport) {
           handlers.onExport();
@@ -341,7 +344,7 @@ function buildCells(container, slots, options) {
   function setActive(type, definitionId) {
     for (const cell of cells) {
       // Signal display is an independent preference, not an editing tool.
-      if (cell.dataset.type === 'FLOATING_SIGNALS') continue;
+      if (['FLOATING_SIGNALS', 'NET_COLORS'].includes(cell.dataset.type)) continue;
       const isActive = Boolean(type) && cell.dataset.type === type &&
         (!definitionId || cell.dataset.definitionId === definitionId);
       cell.classList.toggle('active', isActive);
@@ -352,7 +355,7 @@ function buildCells(container, slots, options) {
     for (const cell of cells) {
       if (cell.dataset.type === type) {
         cell.classList.toggle('active', Boolean(active));
-        if (['FLOATING_SIGNALS', 'GIF_RECORD'].includes(type)) cell.setAttribute('aria-pressed', String(Boolean(active)));
+        if (['FLOATING_SIGNALS', 'NET_COLORS', 'GIF_RECORD'].includes(type)) cell.setAttribute('aria-pressed', String(Boolean(active)));
       }
     }
   }
@@ -373,6 +376,15 @@ function buildCells(container, slots, options) {
     }
   }
 
+  function setNetColorsVisible(visible) {
+    setItemActive('NET_COLORS', visible);
+    for (const cell of cells) {
+      if (cell.dataset.type !== 'NET_COLORS') continue;
+      cell.title = '显示 net 颜色：' + (visible ? '开启' : '关闭');
+      cell.setAttribute('aria-label', cell.title);
+    }
+  }
+
   function setItemDisabled(type, disabled) {
     for (const cell of cells) {
       if (cell.dataset.type !== type) continue;
@@ -382,7 +394,7 @@ function buildCells(container, slots, options) {
     }
   }
 
-  return { setActive, setItemActive, setItemDisabled, setSignalDisplayLevel };
+  return { setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible };
 }
 
 export function createComponentBar(container, options) {

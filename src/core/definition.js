@@ -1,4 +1,5 @@
 import { isValidLabel } from './labels.js';
+import { isValidNetColor } from './net-colors.js';
 // L1 definition validation and save-time contract.
 //
 // The validator keeps circuit boundaries: a CUSTOM instance is an atomic node
@@ -131,6 +132,9 @@ function validateCircuitShape(circuit, library) {
   for (const [id, wire] of Object.entries(circuit.wires)) {
     if (!isId(id) || !isObject(wire) || wire.id !== id) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id };
+    }
+    if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.netColor' };
     }
     if (!Array.isArray(wire.points) || wire.points.length < 2) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.points' };

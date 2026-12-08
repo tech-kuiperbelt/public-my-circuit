@@ -18,6 +18,15 @@ export function createMenu(element) {
       button.type = 'button';
       button.className = 'menu-item';
       button.textContent = item.label;
+      if (item.color) {
+        const swatch = document.createElement('span');
+        swatch.className = 'menu-color-swatch';
+        swatch.style.backgroundColor = item.color;
+        button.prepend(swatch);
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', String(Boolean(item.checked)));
+        if (item.checked) button.append(document.createTextNode(' ✓'));
+      }
       button.addEventListener('click', function (event) {
         event.preventDefault();
         close();

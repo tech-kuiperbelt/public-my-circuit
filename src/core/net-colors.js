@@ -1,0 +1,96 @@
+// Drawing annotations only: never part of connectivity or simulation state.
+import { buildNets } from './nets.js';
+
+export const NET_COLORS = Object.freeze([
+  ['#00e5ff', '亮青'], ['#4791ff', '亮蓝'], ['#8c9eff', '靛蓝'], ['#b967ff', '紫罗兰'],
+  ['#ed55ff', '洋红'], ['#ff70c5', '玫粉'], ['#c6ff00', '青柠'], ['#f5f7ff', '亮白']
+].map(([color, label]) => Object.freeze({ color, label })));
+
+// Legacy annotations retain their palette position and ordering on restoration.
+const LEGACY_COLORS = ['#ef7777', '#f4a261', '#e9d66b', '#78c990', '#67cbd0', '#80aaff', '#b599ed', '#e997cb'];
+function canonicalColor(color) {
+  if (NET_COLORS.some(entry => entry.color === color)) return color;
+  const index = LEGACY_COLORS.indexOf(color);
+  return index < 0 ? null : NET_COLORS[index].color;
+}
+function canonicalAnnotation(value) {
+  return isValidNetColor(value) ? { color: canonicalColor(value.color), order: value.order } : null;
+}
+
+export function isValidNetColor(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+    canonicalColor(value.color) !== null &&
+    Number.isSafeInteger(value.order) && value.order > 0;
+}
+
+export function preferredNetColor(a, b) {
+  a = canonicalAnnotation(a);
+  b = canonicalAnnotation(b);
+  if (!isValidNetColor(a)) return isValidNetColor(b) ? b : null;
+  if (!isValidNetColor(b)) return a;
+  if (a.order !== b.order) return a.order > b.order ? a : b;
+  const index = value => NET_COLORS.findIndex(entry => entry.color === value.color);
+  return index(a) >= index(b) ? a : b;
+}
+
+export function netColorOfWire(state, wireId) {
+  const value = state.wires[wireId]?.netColor;
+  return isValidNetColor(value) ? canonicalColor(value.color) : null;
+}
+
+export function normalizeNetColors(state, definitions) {
+  if (!Object.values(state.wires).some(wire => wire.netColor !== undefined)) return state;
+  let result = state;
+  for (const net of buildNets(state, { definitions }).nets) {
+    const winner = net.wireIds.reduce((value, id) => preferredNetColor(value, state.wires[id].netColor), null);
+    for (const id of net.wireIds) {
+      const old = state.wires[id].netColor;
+      if ((!winner && old === undefined) ||
+          (winner && old?.color === winner.color && old?.order === winner.order)) continue;
+      if (result === state) result = { ...state, wires: { ...state.wires } };
+      const wire = { ...state.wires[id] };
+      if (winner) wire.netColor = { ...winner };
+      else delete wire.netColor;
+      result.wires[id] = wire;
+    }
+  }
+  return result;
+}
+
+function maxOrder(state) {
+  return Object.values(state.wires).reduce((max, wire) =>
+    isValidNetColor(wire.netColor) ? Math.max(max, wire.netColor.order) : max, 0);
+}
+
+export function setNetColorCommand(state, wireId, color, definitions) {
+  if (!state.wires[wireId]) return { ok: false, reason: 'INVALID_NET_COLOR_TARGET' };
+  if (color !== null && canonicalColor(color) === null) {
+    return { ok: false, reason: 'INVALID_NET_COLOR' };
+  }
+  color = color === null ? null : canonicalColor(color);
+  const net = buildNets(state, { definitions }).nets.find(value => value.wireIds.includes(wireId));
+  if (color === null && net.wireIds.every(id => netColorOfWire(state, id) === null)) {
+    return { ok: true, state, geometryOnly: true };
+  }
+  const order = maxOrder(state) + 1;
+  if (color !== null && !Number.isSafeInteger(order)) {
+    return { ok: false, reason: 'NET_COLOR_ORDER_EXHAUSTED' };
+  }
+  const draft = { ...state, wires: { ...state.wires } };
+  for (const id of net.wireIds) {
+    const wire = { ...state.wires[id] };
+    if (color === null) delete wire.netColor;
+    else wire.netColor = { color, order };
+    draft.wires[id] = wire;
+  }
+  return { ok: true, state: draft, geometryOnly: true };
+}
+
+// Preserve source ordering while making copied/imported annotations newer than the target.
+export function remapCopiedNetColors(state, wires) {
+  const orders = [...new Set(wires.filter(wire => isValidNetColor(wire.netColor))
+    .map(wire => wire.netColor.order))].sort((a, b) => a - b);
+  const max = maxOrder(state);
+  if (!Number.isSafeInteger(max + orders.length)) return null;
+  return new Map(orders.map((order, index) => [order, max + index + 1]));
+}
