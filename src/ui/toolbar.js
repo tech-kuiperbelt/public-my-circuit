@@ -145,7 +145,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'DELETE', label: '删', title: '删除', icon: DELETE_ICON }),
   Object.freeze({ type: 'SIM_PAUSE', label: '暂停', title: '暂停 / 继续仿真（双击 CLOCK 设置周期）', icon: PAUSE_ICON }),
   Object.freeze({ type: 'SIM_RESET', label: '重置', title: '重置仿真时间与所有 CLOCK 输出', icon: RESET_ICON }),
-  Object.freeze({ type: 'FLOATING_SIGNALS', label: '悬空信号', title: '显示 / 隐藏悬空信号', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
+  Object.freeze({ type: 'FLOATING_SIGNALS', label: '管脚状态', title: '管脚状态：关闭（点击切换1档：悬空）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
   Object.freeze({ type: 'GIF_RECORD', label: '录像', title: '开始 GIF 录像', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>' }),
   Object.freeze({ type: 'EXPORT', label: '导出', title: '导出到文件', icon: EXPORT_ICON }),
   Object.freeze({ type: 'IMPORT', label: '导入', title: '从文件导入', icon: IMPORT_ICON }),
@@ -340,6 +340,8 @@ function buildCells(container, slots, options) {
 
   function setActive(type, definitionId) {
     for (const cell of cells) {
+      // Signal display is an independent preference, not an editing tool.
+      if (cell.dataset.type === 'FLOATING_SIGNALS') continue;
       const isActive = Boolean(type) && cell.dataset.type === type &&
         (!definitionId || cell.dataset.definitionId === definitionId);
       cell.classList.toggle('active', isActive);
@@ -355,6 +357,22 @@ function buildCells(container, slots, options) {
     }
   }
 
+  function setSignalDisplayLevel(level) {
+    const ranges = ['关闭', '悬空管脚与端点', '全部 OUT＋悬空', '全部管脚＋悬空'];
+    setItemActive('FLOATING_SIGNALS', level > 0);
+    for (const cell of cells) {
+      if (cell.dataset.type !== 'FLOATING_SIGNALS') continue;
+      cell.dataset.level = String(level);
+      cell.title = `管脚状态：${level ? level + '档 · ' : ''}${ranges[level]}（点击切换${level === 3 ? '关闭' : (level + 1) + '档'}）`;
+      cell.setAttribute('aria-label', cell.title);
+      let badge = cell.querySelector('.signal-level');
+      if (level) {
+        if (!badge) { badge = document.createElement('span'); badge.className = 'signal-level'; cell.append(badge); }
+        badge.textContent = String(level);
+      } else badge?.remove();
+    }
+  }
+
   function setItemDisabled(type, disabled) {
     for (const cell of cells) {
       if (cell.dataset.type !== type) continue;
@@ -364,7 +382,7 @@ function buildCells(container, slots, options) {
     }
   }
 
-  return { setActive, setItemActive, setItemDisabled };
+  return { setActive, setItemActive, setItemDisabled, setSignalDisplayLevel };
 }
 
 export function createComponentBar(container, options) {

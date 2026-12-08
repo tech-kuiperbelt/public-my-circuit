@@ -895,7 +895,7 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
     const defs = componentPins(component, definitions) || [];
     for (const def of defs) {
       const world = pinWorld(component, def.id, definitions);
-      const high = previewValues ? previewValues[def.id] === 1 : Boolean(floatingValues?.pinHigh(componentId, def.id));
+      const high = previewValues ? previewValues[def.id] === 1 : Boolean(floatingValues?.pinHigh(componentId, def.id, def.dir));
       drawPinShape(ctx, world, view, def.dir, high);
       if (component.type !== 'CUSTOM' || !def.label) {
         continue;
@@ -1536,7 +1536,8 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
 
 export function render(ctx, width, height, state, view, ui, evaluation) {
   const overlay = ui || {};
-  const floatingValues = overlay.showFloatingSignals ? floatingSignalValues(state, evaluation, overlay.definitions) : null;
+  const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 3
+    ? floatingSignalValues(state, evaluation, overlay.definitions, overlay.signalDisplayLevel) : null;
   const highlight = getOscillationHighlight(state, evaluation, overlay.definitions);
   const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
   const pulse = oscillationPulse(overlay.oscillationTimeMs, overlay.reducedMotion);

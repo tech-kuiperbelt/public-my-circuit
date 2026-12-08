@@ -1,6 +1,6 @@
 import { createGifRecording } from './ui/gif-recording.js';
 let gifRecording;
-import { readFloatingSignalsPreference, writeFloatingSignalsPreference } from './ui/floating-signals-preference.js';
+import { readSignalDisplayLevel, writeSignalDisplayLevel } from './ui/floating-signals-preference.js';
 import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
 import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
@@ -170,7 +170,7 @@ let lastFrameTime = null;
 const app = {
   state: createState(),
   library: { definitions: {} },
-  showFloatingSignals: readFloatingSignalsPreference(browserLocalStorage()),
+  signalDisplayLevel: readSignalDisplayLevel(browserLocalStorage()),
   placeDefinitionId: null,
   draft: null,
   view: { scale: 2, pan: { x: 100, y: 100 } },
@@ -851,7 +851,7 @@ function renderFrame(timestamp = performance.now()) {
     {
       definitions: app.getDefinitions(),
       labelDrag: app.overlay.labelDrag,
-      showFloatingSignals: app.showFloatingSignals,
+      signalDisplayLevel: app.signalDisplayLevel,
       showWelcomeWatermark: !app.draft,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
@@ -1558,7 +1558,7 @@ function applyClockAdvance(result) {
 function syncSimulationToolState() {
   if (toolBar && toolBar.setItemActive) {
     toolBar.setItemActive('SIM_PAUSE', clockRuntime.paused);
-    toolBar.setItemActive('FLOATING_SIGNALS', app.showFloatingSignals);
+    toolBar.setSignalDisplayLevel(app.signalDisplayLevel);
   }
 }
 
@@ -1742,8 +1742,8 @@ if (sideTabs) {
 toolBar = createToolBar(toolsElement, {
   onGifRecord: function () { gifRecording.toggle(recordingIdentity()); },
   onToggleFloatingSignals: function () {
-    app.showFloatingSignals = !app.showFloatingSignals;
-    writeFloatingSignalsPreference(browserLocalStorage(), app.showFloatingSignals);
+    app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 4;
+    writeSignalDisplayLevel(browserLocalStorage(), app.signalDisplayLevel);
     syncSimulationToolState();
     app.render();
   },
@@ -2078,7 +2078,7 @@ function captureRecordingFrame(width, height) {
   if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
   render(source.getContext('2d'), source.width, source.height, app.state, app.view, {
-    definitions: app.getDefinitions(), showFloatingSignals: app.showFloatingSignals,
+    definitions: app.getDefinitions(), signalDisplayLevel: app.signalDisplayLevel,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
   }, app.evaluation);

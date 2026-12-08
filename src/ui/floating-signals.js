@@ -17,12 +17,14 @@ function connections(state, definitions) {
   return cached;
 }
 
-export function floatingSignalValues(state, evaluation, definitions) {
+export function floatingSignalValues(state, evaluation, definitions, level = 1) {
   const cached = connections(state, definitions);
   return {
-    pinHigh(componentId, pinId) {
+    pinHigh(componentId, pinId, dir) {
       const key = componentId + ':' + pinId;
-      return !cached.connectedPins.has(key) && evaluation?.pinValue?.[key] === 1;
+      const visible = level === 3 || (level === 2 && dir === 'out') ||
+        (level >= 1 && level <= 3 && !cached.connectedPins.has(key));
+      return visible && evaluation?.pinValue?.[key] === 1;
     },
     wireHigh(wireId) {
       if (!cached.netIdOfWire) cached.netIdOfWire = buildNets(state, { definitions }).netIdOfWire;
