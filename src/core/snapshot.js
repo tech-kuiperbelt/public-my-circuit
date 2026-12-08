@@ -1,3 +1,4 @@
+import { isValidLabel } from './labels.js';
 import { netConnectionSignature } from './topology-signature.js';
 // L2 运行状态快照：完整 state + evaluation 的构造与只读验证。
 // M6 后续持久化记录（schemaVersion/view）由 L3 负责；这里不引入第二个版本号，
@@ -93,6 +94,9 @@ function validateEnd(state, end, path, definitions) {
   if (!isObject(end)) {
     return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
   }
+  if (Object.hasOwn(end, 'label') && (end.kind !== 'free' || !isValidLabel(end.label))) {
+    return fail(SNAPSHOT_REASONS.INVALID_STATE, path + '.label');
+  }
   if (end.kind === 'free') {
     return { ok: true };
   }
@@ -133,6 +137,9 @@ function validateState(state, options) {
   for (const [id, component] of Object.entries(state.components)) {
     if (!isId(id) || !isObject(component) || component.id !== id) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id);
+    }
+    if (Object.hasOwn(component, 'label') && !isValidLabel(component.label)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.label');
     }
     if (component.type === 'CUSTOM') {
       if (!isId(component.definitionId) || !getDefinition(definitions, component.definitionId)) {

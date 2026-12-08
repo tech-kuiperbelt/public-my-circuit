@@ -1,3 +1,5 @@
+import { floatingSignalValues } from './floating-signals.js';
+import { drawObjectLabels } from './object-labels.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
 import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
 // 职责：世界/屏幕坐标换算（纯函数）+ Canvas 渲染。
@@ -165,13 +167,13 @@ function strokePolyline(ctx, points, view, color, width, dash, bridges) {
   ctx.setLineDash([]);
 }
 
-function openCircle(ctx, world, view) {
+function openCircle(ctx, world, view, high) {
   const point = worldToScreen(world, view);
   ctx.beginPath();
   ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#1b1b1b';
+  ctx.fillStyle = high ? PIN_HIGH_COLOR : '#1b1b1b';
   ctx.fill();
-  ctx.strokeStyle = '#9a9a9a';
+  ctx.strokeStyle = high ? PIN_HIGH_COLOR : '#9a9a9a';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 }
@@ -262,7 +264,7 @@ function traceBridge(ctx, view, group) {
   ctx.bezierCurveTo(fall1.x, fall1.y, fall2.x, fall2.y, end.x, end.y);
 }
 
-function drawEndpoints(ctx, state, view, oscillatingWires, pulse) {
+function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues) {
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     const points = wire.points;
@@ -278,7 +280,7 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse) {
         continue;
       }
       if (item.end.kind === 'free') {
-        openCircle(ctx, item.point, view);
+        openCircle(ctx, item.point, view, floatingValues?.wireHigh(wireId));
       } else if (item.end.kind === 'junction') {
         solidDot(ctx, item.point, view,
           oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : WIRE_COLOR, 3);
@@ -883,7 +885,7 @@ function pinLabelsOverlap(entries, width, height) {
   return false;
 }
 
-function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues) {
+function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues) {
   const labels = [];
   ctx.save();
   ctx.font = PIN_LABEL_FONT;
@@ -892,7 +894,7 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
     const defs = componentPins(component, definitions) || [];
     for (const def of defs) {
       const world = pinWorld(component, def.id, definitions);
-      const high = previewValues?.[def.id] === 1;
+      const high = previewValues ? previewValues[def.id] === 1 : Boolean(floatingValues?.pinHigh(componentId, def.id));
       drawPinShape(ctx, world, view, def.dir, high);
       if (component.type !== 'CUSTOM' || !def.label) {
         continue;
@@ -1533,6 +1535,7 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
 
 export function render(ctx, width, height, state, view, ui, evaluation) {
   const overlay = ui || {};
+  const floatingValues = overlay.showFloatingSignals ? floatingSignalValues(state, evaluation, overlay.definitions) : null;
   const highlight = getOscillationHighlight(state, evaluation, overlay.definitions);
   const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
   const pulse = oscillationPulse(overlay.oscillationTimeMs, overlay.reducedMotion);
@@ -1559,16 +1562,17 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     strokePolyline(ctx, state.wires[wireId].points, view, pulse.color, pulse.width,
       null, wireBridges.get(wireId));
   }
-  drawEndpoints(ctx, state, view, oscillatingWires, pulse);
+  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues);
 
   for (const componentId of Object.keys(state.components)) {
     drawComponent(ctx, state.components[componentId], view, evaluation, { definitions: (ui || {}).definitions });
   }
   if (view.scale >= PIN_MIN_SCALE) {
-    drawPins(ctx, state, view, (ui || {}).definitions, overlay.hoverPin, width, height);
+    drawPins(ctx, state, view, (ui || {}).definitions, overlay.hoverPin, width, height, undefined, floatingValues);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
   drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId);
+  drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 
   drawGhost(ctx, view, overlay.dragGhost, { definitions: (ui || {}).definitions });
   drawComponentSelection(ctx, state, view, overlay.selection, { definitions: (ui || {}).definitions });

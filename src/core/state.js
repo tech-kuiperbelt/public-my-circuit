@@ -49,6 +49,7 @@ export function addComponent(state, type, cx, cy, opts) {
     component.on = Boolean(options.on);
     component.period = normalizeClockPeriod(options.period);
   }
+  if (options.label) component.label = JSON.parse(JSON.stringify(options.label));
   state.components[id] = component;
   return id;
 }

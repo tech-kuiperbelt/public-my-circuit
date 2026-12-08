@@ -1,3 +1,4 @@
+import { readFloatingSignalsPreference, writeFloatingSignalsPreference } from './ui/floating-signals-preference.js';
 import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
 import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
@@ -167,6 +168,7 @@ let lastFrameTime = null;
 const app = {
   state: createState(),
   library: { definitions: {} },
+  showFloatingSignals: readFloatingSignalsPreference(browserLocalStorage()),
   placeDefinitionId: null,
   draft: null,
   view: { scale: 2, pan: { x: 100, y: 100 } },
@@ -844,6 +846,8 @@ function renderFrame(timestamp = performance.now()) {
     app.view,
     {
       definitions: app.getDefinitions(),
+      labelDrag: app.overlay.labelDrag,
+      showFloatingSignals: app.showFloatingSignals,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
       selection: app.selection,
@@ -1549,6 +1553,7 @@ function applyClockAdvance(result) {
 function syncSimulationToolState() {
   if (toolBar && toolBar.setItemActive) {
     toolBar.setItemActive('SIM_PAUSE', clockRuntime.paused);
+    toolBar.setItemActive('FLOATING_SIGNALS', app.showFloatingSignals);
   }
 }
 
@@ -1730,6 +1735,12 @@ if (sideTabs) {
 }
 
 toolBar = createToolBar(toolsElement, {
+  onToggleFloatingSignals: function () {
+    app.showFloatingSignals = !app.showFloatingSignals;
+    writeFloatingSignalsPreference(browserLocalStorage(), app.showFloatingSignals);
+    syncSimulationToolState();
+    app.render();
+  },
   onUndo: function () { app.moveHistory('undo'); },
   onRedo: function () { app.moveHistory('redo'); },
   onExport: function () {
@@ -1901,6 +1912,8 @@ if (bundleFileInput) {
 }
 
 function handleWorkbenchOutsidePointer(event) {
+  // This display preference applies to the current workbench, including readonly details.
+  if (event.target.closest?.('#tools [data-type="FLOATING_SIGNALS"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
     return;
@@ -1932,7 +1945,7 @@ function handleWorkbenchOutsidePointer(event) {
   }
 }
 
-input = attachInput({ canvas, app, toast, menu, frameForm });
+input = attachInput({ canvas, app, toast, menu, frameForm, dialog });
 if (encapTab) {
   encapTab.addEventListener('click', function (event) {
     if (app.draft) {

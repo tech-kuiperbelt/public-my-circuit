@@ -1,3 +1,4 @@
+import { isValidLabel } from './labels.js';
 // L1 definition validation and save-time contract.
 //
 // The validator keeps circuit boundaries: a CUSTOM instance is an atomic node
@@ -99,6 +100,9 @@ function validateCircuitShape(circuit, library) {
     if (!isId(id) || !isObject(component) || component.id !== id) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id };
     }
+    if (Object.hasOwn(component, 'label') && !isValidLabel(component.label)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.label' };
+    }
     if (!ALL_TYPES.has(component.type)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.type' };
     }
@@ -139,6 +143,9 @@ function validateCircuitShape(circuit, library) {
       }
     }
     for (const end of [wire.endA, wire.endB]) {
+      if (end && Object.hasOwn(end, 'label') && (end.kind !== 'free' || !isValidLabel(end.label))) {
+        return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.label' };
+      }
       if (!end || end.kind === 'free') continue;
       if (end.kind === 'pin') {
         const component = circuit.components[end.componentId];

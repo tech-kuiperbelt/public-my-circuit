@@ -1,3 +1,5 @@
+import { setObjectLabelCommand } from '../core/labels.js';
+import { objectLabel, hitObjectLabel } from './object-labels.js';
 import { hitToggle4Switch } from './toggle4-layout.js';
 // 职责：鼠标/键盘输入 -> 编辑意图；所有修改都通过 app.commit(命令结果) 提交。
 import {
@@ -142,6 +144,24 @@ export function attachInput(options) {
   const toast = options.toast;
   const menu = options.menu;
   const frameForm = options.frameForm;
+  const labelContext = canvas.getContext?.('2d');
+  let labelDrag = null;
+  const canEditLabels = () => !app.isDraftStructureLocked() && (!app.canEdit || app.canEdit());
+  const labelHit = screen => labelContext && hitObjectLabel(labelContext, app.getState(), app.getView(), screen, app.getDefinitions());
+  function cancelLabelDrag() {
+    labelDrag = null;
+    app.overlay.labelDrag = null;
+  }
+  async function editObjectLabel(target) {
+    if (!canEditLabels() || !options.dialog) return;
+    const state = app.getState(), draft = app.draft;
+    const original = objectLabel(state, target);
+    const text = await options.dialog.prompt({ title: original ? '编辑 label' : '添加 label', label: 'Label（单行，最多 64 字符；清空删除）', value: original?.text || '' });
+    if (text === null || app.draft !== draft || JSON.stringify(objectLabel(app.getState(), target)) !== JSON.stringify(original) || !canEditLabels()) return;
+    app.commit(setObjectLabelCommand(app.getState(), target, text, original?.offset || (target.kind === 'component' ? {x:0,y:-4} : {x:6,y:-6})));
+    app.render();
+  }
+
 
   let spaceHeld = false;
   let panDrag = null;
@@ -231,6 +251,7 @@ export function attachInput(options) {
   }
 
   function cancelInputGestures(options) {
+    cancelLabelDrag();
     releaseActiveButton({ discard: Boolean(options && options.discardButton) });
     cancelRubberFrame();
     armed = null;
@@ -740,7 +761,8 @@ export function attachInput(options) {
         cy: component.cy,
         rotation: component.rotation || 0,
         on: component.on,
-        period: component.period
+        period: component.period,
+        label: component.label ? JSON.parse(JSON.stringify(component.label)) : undefined
       });
     }
     const wires = [];
@@ -966,6 +988,7 @@ export function attachInput(options) {
   }
 
   function cancelCopyForModeChange(nextMode) {
+    if (nextMode !== 'select') cancelLabelDrag();
     const mode = app.getMode();
     if (nextMode === mode || copySession.phase === 'idle') return false;
     if (copySession.phase === 'pending' || mode === 'copy') return clearCopyInteraction();
@@ -1671,6 +1694,19 @@ export function attachInput(options) {
       app.setMode('select');
     }
 
+    if (app.getMode() === 'select') {
+      const hit = labelHit(screen);
+      if (hit) {
+        app.setSelection({kind:hit.target.kind === 'component' ? 'component' : 'wire',id:hit.target.id});
+        if (canEditLabels()) {
+          labelDrag = {target:hit.target, text:hit.label.text, offset:{...hit.label.offset}, start:screen, pointerId:event.pointerId, draft:app.draft};
+          try { canvas.setPointerCapture(event.pointerId); } catch {}
+        }
+        app.render();
+        return;
+      }
+    }
+
     if (!app.isDraftStructureLocked() && app.getMode() === 'erase-port') {
       const portHit = app.hitPort ? app.hitPort(screen, true) : null;
       if (portHit && app.removePort) {
@@ -2043,6 +2079,13 @@ export function attachInput(options) {
   }
 
   function handlePointerMove(event) {
+    if (labelDrag) {
+      if (event.pointerId !== labelDrag.pointerId) return;
+      const p = eventScreenPoint(event, canvas), scale = app.getView().scale;
+      app.overlay.labelDrag = {target:labelDrag.target, offset:{x:labelDrag.offset.x+(p.x-labelDrag.start.x)/scale,y:labelDrag.offset.y+(p.y-labelDrag.start.y)/scale}};
+      app.render(); return;
+    }
+
     const copyPointerId = ctrlCopyPointerId();
     if (copyPointerId !== undefined && event.pointerId !== copyPointerId) return;
     const screen = eventScreenPoint(event, canvas);
@@ -2179,6 +2222,14 @@ export function attachInput(options) {
   }
 
   function handlePointerUp(event) {
+    if (labelDrag) {
+      if (event.pointerId !== labelDrag.pointerId) return;
+      const drag = labelDrag, preview = app.overlay.labelDrag;
+      cancelLabelDrag();
+      if (preview && app.draft === drag.draft && JSON.stringify(objectLabel(app.getState(),drag.target)) === JSON.stringify({text:drag.text,offset:drag.offset}) && canEditLabels()) app.commit(setObjectLabelCommand(app.getState(),drag.target,drag.text,preview.offset));
+      releaseCapture(event); app.render(); return;
+    }
+
     if (activeButton) {
       releaseActiveButton();
       releaseCapture(event);
@@ -2256,6 +2307,7 @@ export function attachInput(options) {
   }
 
   function handlePointerCancel(event) {
+    cancelLabelDrag();
     releaseActiveButton();
     cancelCtrlCopyDrag(event.pointerId);
     cancelPortDrag(event.pointerId);
@@ -2315,6 +2367,9 @@ export function attachInput(options) {
 
   function handleDoubleClick(event) {
     const screen = eventScreenPoint(event, canvas);
+    const label = app.getMode() === 'select' && labelHit(screen);
+    if (label) { event.preventDefault(); void editObjectLabel(label.target); return; }
+
     const portLabelHit = app.hitPortLabel ? app.hitPortLabel(screen) : null;
     if (portLabelHit) {
       event.preventDefault();
@@ -2412,8 +2467,14 @@ export function attachInput(options) {
     const state = app.getState();
     const screen = eventScreenPoint(event, canvas);
     const world = screenToWorld(screen, app.getView());
-    const componentId = hitComponent(state, world, { definitions: app.getDefinitions() });
-    const wireHit = componentId ? null : hitWire(state, app.getView(), screen);
+    const annotation = labelHit(screen);
+    const freeEnd = nearestFreeEnd(state, app.getView(), world);
+    const labelTarget = annotation?.target || (freeEnd ? {kind:'endpoint',id:freeEnd.wireId,side:freeEnd.side} : null);
+    const componentId = labelTarget
+      ? (labelTarget.kind === 'component' ? labelTarget.id : null)
+      : hitComponent(state, world, { definitions: app.getDefinitions() });
+    const wireHit = componentId ? null : labelTarget
+      ? {id:labelTarget.id} : hitWire(state, app.getView(), screen);
     const frameId = componentId || wireHit ? null : hitFrame(state, app.getView(), screen, true);
     if (!componentId && !wireHit && !frameId) {
       menu.close();
@@ -2465,6 +2526,13 @@ export function attachInput(options) {
         menu.close();
       }
       return;
+    }
+    const editableLabelTarget = labelTarget || (selection?.kind === 'component' ? {kind:'component',id:selection.id} : null);
+    if (editableLabelTarget && canEditLabels()) {
+      const target = editableLabelTarget;
+      const existing = objectLabel(state,target);
+      items.push({label:existing ? '编辑 label' : '添加 label',onSelect:()=>void editObjectLabel(target)});
+      if (existing) items.push({label:'删除 label',onSelect:()=>{app.commit(setObjectLabelCommand(app.getState(),target,''));app.render();}});
     }
     if (selection && selection.kind === 'frame') {
       if (canCopySelection(state, selection)) {
@@ -2608,6 +2676,7 @@ export function attachInput(options) {
   }
 
   function handleBlur() {
+    cancelLabelDrag();
     releaseActiveButton();
     spaceHeld = false;
     cancelCtrlCopyDrag();
@@ -2633,6 +2702,7 @@ export function attachInput(options) {
   canvas.addEventListener('lostpointercapture', function (event) {
     cancelCtrlCopyDrag(event.pointerId);
     cancelPortDrag(event.pointerId);
+    if (labelDrag?.pointerId === event.pointerId) { cancelLabelDrag(); app.render(); }
   });
   canvas.addEventListener('pointerleave', handlePointerLeave);
   canvas.addEventListener('wheel', handleWheel, { passive: false });

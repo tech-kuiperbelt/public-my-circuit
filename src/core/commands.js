@@ -267,6 +267,7 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       rotation: item.rotation || 0,
       on: item.on,
       bits: item.bits && item.bits.slice(),
+      label: item.label && clone(item.label),
       period: item.period
     };
   });
@@ -329,6 +330,7 @@ function addCopiedComponents(draft, targets) {
       rotation: target.rotation,
       on: target.on,
       bits: target.bits,
+      label: target.label,
       period: target.period
     });
     if (target.type === 'CUSTOM') {
@@ -390,7 +392,7 @@ function mapCopyEnd(end, componentMap, wireMap, dx, dy, detachExternal) {
     }
     return detachExternal ? { kind: 'free' } : null;
   }
-  return { kind: 'free' };
+  return end.kind === 'free' ? clone(end) : { kind: 'free' };
 }
 
 export function previewCopySelection(state, snapshot, anchorCx, anchorCy, definitionOptions = {}) {
