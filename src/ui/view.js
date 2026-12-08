@@ -1,3 +1,4 @@
+import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
 import { drawObjectLabels } from './object-labels.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
@@ -1543,6 +1544,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   ctx.fillStyle = '#1b1b1b';
   ctx.fillRect(0, 0, width, height);
 
+  if (overlay.showWelcomeWatermark) drawWelcomeWatermark(ctx, view);
   gridLines(ctx, view, width, height);
   drawFrames(ctx, state, view, overlay.selection);
 

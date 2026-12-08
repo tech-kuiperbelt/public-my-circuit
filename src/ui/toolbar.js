@@ -146,6 +146,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'SIM_PAUSE', label: '暂停', title: '暂停 / 继续仿真（双击 CLOCK 设置周期）', icon: PAUSE_ICON }),
   Object.freeze({ type: 'SIM_RESET', label: '重置', title: '重置仿真时间与所有 CLOCK 输出', icon: RESET_ICON }),
   Object.freeze({ type: 'FLOATING_SIGNALS', label: '悬空信号', title: '显示 / 隐藏悬空信号', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
+  Object.freeze({ type: 'GIF_RECORD', label: '录像', title: '开始 GIF 录像', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>' }),
   Object.freeze({ type: 'EXPORT', label: '导出', title: '导出到文件', icon: EXPORT_ICON }),
   Object.freeze({ type: 'IMPORT', label: '导入', title: '从文件导入', icon: IMPORT_ICON }),
   Object.freeze({ type: 'UNDO', label: '后退', title: '后退（Ctrl/Cmd+Z，最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
@@ -256,14 +257,16 @@ function buildCells(container, slots, options) {
     const titleSuffix = handlers.titleSuffix ? handlers.titleSuffix : '';
     cell.title = slot.title + titleSuffix;
     cell.setAttribute('role', 'button');
-    if (slot.type === 'FLOATING_SIGNALS') cell.setAttribute('aria-pressed', 'false');
+    if (['FLOATING_SIGNALS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
     cell.setAttribute('aria-label', cell.title);
     cell.draggable = false;
 
     cell.addEventListener('pointerdown', function (event) {
       event.preventDefault();
       if (cell.getAttribute('aria-disabled') === 'true') return;
-      if (slot.type === 'UNDO') {
+      if (slot.type === 'GIF_RECORD') {
+        if (handlers.onGifRecord) handlers.onGifRecord();
+      } else if (slot.type === 'UNDO') {
         if (handlers.onUndo) handlers.onUndo();
       } else if (slot.type === 'REDO') {
         if (handlers.onRedo) handlers.onRedo();
@@ -347,7 +350,7 @@ function buildCells(container, slots, options) {
     for (const cell of cells) {
       if (cell.dataset.type === type) {
         cell.classList.toggle('active', Boolean(active));
-        if (type === 'FLOATING_SIGNALS') cell.setAttribute('aria-pressed', String(Boolean(active)));
+        if (['FLOATING_SIGNALS', 'GIF_RECORD'].includes(type)) cell.setAttribute('aria-pressed', String(Boolean(active)));
       }
     }
   }

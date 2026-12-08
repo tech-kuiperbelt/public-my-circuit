@@ -1,3 +1,5 @@
+import { createGifRecording } from './ui/gif-recording.js';
+let gifRecording;
 import { readFloatingSignalsPreference, writeFloatingSignalsPreference } from './ui/floating-signals-preference.js';
 import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
@@ -664,15 +666,17 @@ const app = {
     }
     toast.hide();
     updateRuntimeStatus();
-    this.render();
+    this.render(true);
     if (session && !this.draft) {
       session.notifyCommit();
     }
     return true;
   },
-  render() {
+  render(recordCommit = false) {
     syncHistoryTools();
     renderFrame();
+    gifRecording?.observe(recordingIdentity(), recordCommit);
+    toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
   }
 };
 
@@ -848,6 +852,7 @@ function renderFrame(timestamp = performance.now()) {
       definitions: app.getDefinitions(),
       labelDrag: app.overlay.labelDrag,
       showFloatingSignals: app.showFloatingSignals,
+      showWelcomeWatermark: !app.draft,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
       selection: app.selection,
@@ -1735,6 +1740,7 @@ if (sideTabs) {
 }
 
 toolBar = createToolBar(toolsElement, {
+  onGifRecord: function () { gifRecording.toggle(recordingIdentity()); },
   onToggleFloatingSignals: function () {
     app.showFloatingSignals = !app.showFloatingSignals;
     writeFloatingSignalsPreference(browserLocalStorage(), app.showFloatingSignals);
@@ -1912,8 +1918,8 @@ if (bundleFileInput) {
 }
 
 function handleWorkbenchOutsidePointer(event) {
-  // This display preference applies to the current workbench, including readonly details.
-  if (event.target.closest?.('#tools [data-type="FLOATING_SIGNALS"]')) return;
+  // These actions apply to the current workbench, including readonly details.
+  if (event.target.closest?.('#tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
     return;
@@ -2053,3 +2059,48 @@ window.requestAnimationFrame(simulationFrame);
 
 // 浏览器冒烟测试/调试入口；不参与产品逻辑。
 export { app };
+
+function recordingIdentity() {
+  return [app.state, app.evaluation, app.draft, app.draft?.ports, app.draft?.inputs, app.isWorkbenchExpanded()];
+}
+function captureRecordingFrame(width, height) {
+  const boardRect = canvas.getBoundingClientRect();
+  let area = boardRect;
+  if (app.draft) {
+    const rect = encapCanvasWindow.getBoundingClientRect();
+    // Workbench slides using a parent transform; view coordinates use its final layout.
+    const transform = getComputedStyle(encapWorkbench).transform;
+    const dx = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
+    area = {left:rect.left-dx,right:rect.right-dx,top:rect.top,bottom:rect.bottom};
+  }
+  const x = Math.max(boardRect.left, area.left), y = Math.max(boardRect.top, area.top);
+  const w = Math.min(boardRect.right, area.right) - x, h = Math.min(boardRect.bottom, area.bottom) - y;
+  if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
+  const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
+  render(source.getContext('2d'), source.width, source.height, app.state, app.view, {
+    definitions: app.getDefinitions(), showFloatingSignals: app.showFloatingSignals,
+    showWelcomeWatermark: !app.draft, reducedMotion: true,
+    portAnnotations: draftPortAnnotations(app.draft)
+  }, app.evaluation);
+  const ratio = Math.min(1, 1280 / Math.max(w,h));
+  const output = document.createElement('canvas'); output.width = width || Math.max(1,Math.round(w*ratio)); output.height = height || Math.max(1,Math.round(h*ratio));
+  const out = output.getContext('2d'), fit = Math.min(output.width/w, output.height/h);
+  out.fillStyle = '#1b1b1b'; out.fillRect(0,0,output.width,output.height);
+  out.drawImage(source, (x-boardRect.left)*canvas.width/boardRect.width, (y-boardRect.top)*canvas.height/boardRect.height,
+    w*canvas.width/boardRect.width,h*canvas.height/boardRect.height,
+    (output.width-w*fit)/2,(output.height-h*fit)/2,w*fit,h*fit);
+  return out.getImageData(0,0,output.width,output.height);
+}
+gifRecording = createGifRecording({capture:captureRecordingFrame,dialog,toast,onChange({phase,frames}) {
+  const button = toolsElement.querySelector('[data-type="GIF_RECORD"]');
+  toolBar.setItemActive('GIF_RECORD',phase === 'recording');
+  toolBar.setItemDisabled('GIF_RECORD',phase !== 'idle' && phase !== 'recording');
+  button.style.color = phase === 'recording' ? '#ff5a5a' : '';
+  button.title = phase === 'recording' ? `停止 GIF 录像（${frames}/300帧）` : phase === 'encoding' ? '正在生成 GIF…' : '开始 GIF 录像';
+  button.setAttribute('aria-label',button.title);
+  let count = button.querySelector('.gif-frame-count');
+  if (phase === 'recording') {
+    if (!count) { count = document.createElement('span'); count.className='gif-frame-count'; button.append(count); }
+    count.textContent=String(frames);
+  } else count?.remove();
+}});
