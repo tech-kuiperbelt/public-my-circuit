@@ -1062,7 +1062,8 @@ export function createSessionController(options = {}) {
       id: definitionId,
       name: metadata && metadata.name,
       icon: metadata && metadata.icon !== undefined ? metadata.icon : null,
-      iconBadge: metadata && metadata.iconBadge !== undefined ? metadata.iconBadge : null
+      iconBadge: metadata && metadata.iconBadge !== undefined ? metadata.iconBadge : null,
+      ...(metadata && Object.hasOwn(metadata, 'operationPanel') ? { operationPanel: metadata.operationPanel } : {})
     });
   }
 

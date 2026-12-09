@@ -2513,6 +2513,9 @@ export function attachInput(options) {
     if (customDefinitionId) {
       const highlight = getOscillationHighlight(state, app.evaluation, app.getDefinitions());
       const instanceId = highlight && highlight.componentIds.includes(selection.id) ? selection.id : null;
+      if (selection?.kind === 'component' && app.canOpenOperationPanel?.([selection.id])) {
+        items.push({label: '操作面板', onSelect: () => app.openOperationPanel([selection.id])});
+      }
       items.push({
         label: '详细',
         onSelect: function () {

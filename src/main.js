@@ -1,3 +1,8 @@
+import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
+import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
+import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
+import { setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
+let operationPanelWindows, operationPanelEditor;
 import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
 import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
@@ -104,6 +109,7 @@ const encapPreview = document.getElementById('encap-preview');
 const encapPortSection = document.getElementById('encap-port-section');
 const encapPreviewTabs = [
   ['layout', document.getElementById('encap-preview-layout'), encapPortSection],
+  ['operation', document.getElementById('encap-preview-operation'), document.getElementById('encap-operation-section')],
   ['test', document.getElementById('encap-preview-test'), document.getElementById('encap-input-section')],
   ['references', document.getElementById('encap-preview-references'), document.getElementById('encap-reference-section')]
 ];
@@ -251,6 +257,7 @@ const app = {
     const history = this.getHistory();
     if (!history) return false;
     const draft = this.draft;
+    operationPanelWindows?.releaseAll();
     const current = draft ? captureDraftHistory(draft) : createSnapshot(this.state, this.evaluation);
     const moved = history.move(direction, current, snapshot => {
       // 主图纸使用与首次 Session 加载相同的只读校验，先验证再替换。
@@ -266,6 +273,7 @@ const app = {
         restoreDraftHistory(draft, snapshot);
         this.state = draft.state;
         this.evaluation = draft.evaluation;
+        releaseRestoredOperationButtons();
         this.selection = { kind: null, id: null };
         for (const key of Object.keys(this.overlay)) this.overlay[key] = null;
         this.setMode('select');
@@ -556,6 +564,7 @@ const app = {
   },
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
+    operationPanelWindows?.releaseAll();
     workspace = { ...workspace, state: normalizeNetColors(workspace.state, this.getDefinitions()) };
     if (!(options && options.preserveHistory)) mainHistory.clear();
     if (this.draft) {
@@ -576,6 +585,7 @@ const app = {
     lastFrameTime = null;
     this.state = workspace.state;
     this.evaluation = workspace.evaluation;
+    releaseRestoredOperationButtons();
     this.view = workspace.view;
     this.selection = { kind: null, id: null };
     this.mode = 'select';
@@ -621,7 +631,7 @@ const app = {
   },
   commit(result, options) {
     if (this.draft && this.draft.metadataOnly) {
-      toast.show('该定义正在使用中，只能修改名称、图标和角标');
+      toast.show('该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局');
       return false;
     }
     if (this.draft && !canEditDraftStructure(this.draft)) {
@@ -664,6 +674,7 @@ const app = {
     this.evaluation = committed.evaluation;
     if (this.draft) {
       if (preparedDraft) {
+        this.draft.operationPanel = preparedDraft.operationPanel;
         this.draft.ports = preparedDraft.ports;
         this.draft.inputs = preparedDraft.inputs;
       }
@@ -679,6 +690,8 @@ const app = {
         if (preview.getMode() === 'test') renderDraftPreview();
       }
     }
+    operationPanelEditor?.render(this.draft, this.getDefinitions());
+    syncOperationPanelVisibility();
     if (this.overlay.hoverPin) {
       this.setHoverPin(this.overlay.hoverPin, null);
     }
@@ -697,6 +710,16 @@ const app = {
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
   }
 };
+
+function releaseRestoredOperationButtons() {
+  const result = releaseInstanceButtons(app.state, {definitions: app.getDefinitions()});
+  if (!result.ok || !result.changed) return;
+  const committed = commitResult(result, app.evaluation, undefined, app.draft ? draftRuntimeOptions(app.draft) : {definitions: app.getDefinitions()});
+  if (!committed.ok) return;
+  app.state = committed.state;
+  app.evaluation = committed.evaluation;
+  if (app.draft) { app.draft.state = committed.state; app.draft.evaluation = committed.evaluation; }
+}
 
 const workbenchPresentation = createWorkbenchPresentation({
   app, canvas, encapBackdrop, encapWorkbench, encapWorkbenchHeader,
@@ -745,6 +768,26 @@ const panel = createPanel({
   toast,
   toggleDraftInput
 });
+
+operationPanelEditor = createOperationPanelEditor({app, onChange: () => { syncDraftPanel(); app.render(); }});
+document.getElementById('encap-operation-section').appendChild(operationPanelEditor.element);
+operationPanelWindows = createOperationPanelWindows({
+  app,
+  getAnchor: path => {
+    if (path.length !== 1) return null;
+    const bounds = componentBounds(app.state.components[path[0]], app.getDefinitions());
+    if (!bounds) return null;
+    const rect = canvas.getBoundingClientRect();
+    const topLeft = worldToScreen({x: bounds.x, y: bounds.y}, app.getView());
+    const bottomRight = worldToScreen({x: bounds.x + bounds.w, y: bounds.y + bounds.h}, app.getView());
+    return {left: rect.left + topLeft.x, top: rect.top + topLeft.y, right: rect.left + bottomRight.x};
+  },
+  canEdit: () => Boolean(session?.canEdit() && (!app.draft || (canEditDraftStructure(app.draft) && !app.draft.inspection))),
+  onInput: (path, componentId, action) => app.commit(setInstanceControl(app.getState(), path, componentId, action, {definitions: app.getDefinitions()}), action.type === 'set-button' && !action.pressed ? {history: false} : undefined)
+});
+app.releaseOperationButtons = () => operationPanelWindows.releaseAll();
+app.canOpenOperationPanel = path => operationPanelWindows.canOpen(path);
+app.openOperationPanel = path => operationPanelWindows.open(path);
 
 const preview = createPreview({
   app,
@@ -860,6 +903,7 @@ function updateRuntimeStatus() {
 }
 
 function renderFrame(timestamp = performance.now()) {
+  operationPanelWindows?.render();
   render(
     ctx,
     canvas.width,
@@ -1207,9 +1251,23 @@ function syncDraftPortButtons(...args) { return panel.syncDraftPortButtons(...ar
 // 侧签顶部与工作台图纸上边沿对齐（扣除工作台边框和标题栏）。
 function syncSideTabsTop(...args) { return panel.syncSideTabsTop(...args); }
 
+function syncOperationPanelVisibility() {
+  const draft = app.draft;
+  const available = Boolean(draft && synchronizeOperationPanel(undefined, draft.state, app.getDefinitions())?.items.length);
+  const button = document.getElementById('encap-preview-operation');
+  button.hidden = !available;
+  if (!available) {
+    if (draft && preview.getMode() === 'operation') preview.toggleMode('operation');
+    document.getElementById('encap-operation-section').hidden = true;
+  }
+}
+
 function syncDraftPanel(...args) {
   workbenchPresentation.syncExpansion();
-  return panel.syncDraftPanel(...args);
+  const result = panel.syncDraftPanel(...args);
+  operationPanelEditor?.render(app.draft, app.getDefinitions());
+  syncOperationPanelVisibility();
+  return result;
 }
 
 encapExpand.addEventListener('click', workbenchPresentation.toggleExpanded);
@@ -1324,7 +1382,7 @@ let input = null;
 function activateItem(type, definitionId) {
   if (app.isDraftStructureLocked()) {
     toast.show(app.draft && app.draft.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标和角标'
+      ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
       : '只读详情不能编辑；请先点击“编辑”');
     return;
   }
@@ -1504,7 +1562,7 @@ function placeFromComponentBar(type, clientX, clientY, keepActive, definitionId)
 function startComponentDragFromBar(type, event, definitionId) {
   if (app.isDraftStructureLocked()) {
     toast.show(app.draft && app.draft.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标和角标'
+      ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
       : '只读详情不能编辑；请先点击“编辑”');
     return;
   }
@@ -1717,7 +1775,7 @@ componentBox = createComponentBox({
   onPlace: function (item, clientX, clientY, keepActive) {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标'
+        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -1806,7 +1864,7 @@ toolBar = createToolBar(toolsElement, {
   onCopyTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标'
+        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -1817,7 +1875,7 @@ toolBar = createToolBar(toolsElement, {
   onDeleteTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标'
+        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -1944,6 +2002,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
+  if (event.target.closest?.('.operation-window')) return;
   if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {

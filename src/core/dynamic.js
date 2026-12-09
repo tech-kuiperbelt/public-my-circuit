@@ -1,3 +1,4 @@
+import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
 import { netConnectionSignature } from './topology-signature.js';
 // Breadth-first digital simulation. All pending components read one boundary
 // snapshot, then commit together; static fixed-point analysis never participates.
@@ -183,6 +184,8 @@ function oscillatingFeedback(built, lastChangedRound, startRound) {
 export function evaluateDynamic(state, previous, limits, options) {
   const opts = options || {};
   const definitions = opts.definitions;
+  if (!validateControlState(opts.controlState, state, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
+  state = applyControlState(state, opts.controlState);
   const includeBarePins = opts.includeBarePins === true;
   const bounds = Object.assign({}, DEFAULT_DYNAMIC_LIMITS, limits || {});
   for (const key of Object.keys(DEFAULT_DYNAMIC_LIMITS)) {
@@ -240,6 +243,9 @@ export function evaluateDynamic(state, previous, limits, options) {
         return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId + ':initialEvaluation' };
       }
       internal[id] = { definitionId: component.definitionId, evaluation: innerEvaluation };
+      if (inheritedEntry?.controlState !== undefined) internal[id].controlState = inheritedEntry.controlState;
+      if (!validateControlState(component.controlState, definition.circuit, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
+      if (!controlsEqual(component.controlState, inheritedEntry?.controlState)) pending.add(id);
       const definitionNets = definitionBuilt(definition, definitions);
       for (const port of outputPorts(definition)) {
         pinValue[id + ':' + port.id] = portValue(innerEvaluation, definition, port, definitionNets);
@@ -479,6 +485,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         }
         const innerResult = evaluateDynamic(definition.circuit, entry.evaluation, limits, {
           definitions,
+          controlState: component.controlState,
           includeBarePins: true,
           externalInputs: externalInputsForInstance({ pinValue }, id, definition),
           // Each level reports its own relative path; the caller prepends its
@@ -521,6 +528,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         nextCustom.set(id, {
           definitionId: component.definitionId,
           evaluation: innerResult,
+          controlState: component.controlState,
           outputs,
           changedPins
         });
@@ -560,6 +568,7 @@ export function evaluateDynamic(state, previous, limits, options) {
     }
     for (const [id, entry] of nextCustom) {
       internal[id] = { definitionId: entry.definitionId, evaluation: entry.evaluation };
+      if (entry.controlState !== undefined) internal[id].controlState = clone(entry.controlState);
       for (const portId of Object.keys(entry.outputs)) {
         pinValue[id + ':' + portId] = entry.outputs[portId];
       }

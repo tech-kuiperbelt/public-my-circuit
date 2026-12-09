@@ -52,7 +52,7 @@ export function createEditHistory(limit = 10) {
 
 const DRAFT_FIELDS = Object.freeze([
   'state', 'evaluation', 'name', 'icon', 'iconBadge', 'rows', 'cols',
-  'ports', 'inputs', 'nextPortNumber', 'portPlacementCursors'
+  'ports', 'inputs', 'nextPortNumber', 'portPlacementCursors', 'operationPanel'
 ]);
 
 export function captureDraftHistory(draft) {

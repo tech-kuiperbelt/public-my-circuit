@@ -151,11 +151,16 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
 }
 
 function metadataCandidate(current, payload) {
-  return Object.assign({}, current, {
+  const candidate = Object.assign({}, current, {
     name: payload && payload.name,
     icon: payload && payload.icon !== undefined ? payload.icon : null,
     iconBadge: payload && payload.iconBadge !== undefined ? payload.iconBadge : null
   });
+  if (payload && Object.hasOwn(payload, 'operationPanel')) {
+    if (payload.operationPanel === null || payload.operationPanel === undefined) delete candidate.operationPanel;
+    else candidate.operationPanel = JSON.parse(JSON.stringify(payload.operationPanel));
+  }
+  return candidate;
 }
 
 export function validateLibraryRecord(record, limits) {

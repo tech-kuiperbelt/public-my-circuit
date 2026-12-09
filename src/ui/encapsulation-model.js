@@ -3,6 +3,7 @@ import { CELL, componentBounds, pinWorld, slotCount, slotOffset } from "../core/
 import { evaluateDynamic } from "../core/dynamic.js";
 import { buildNets } from "../core/nets.js";
 import { bindingNetId, bindingValue } from "../core/ports.js";
+import { synchronizeOperationPanel } from './operation-panel-layout.js';
 
 const draftRuntimes = new WeakMap();
 
@@ -12,6 +13,15 @@ export function canEditDraftMetadata(draft) {
 
 export function canEditDraftStructure(draft) {
   return canEditDraftMetadata(draft) && !draft.metadataOnly;
+}
+
+// 只在进入编辑时初始化；查看旧定义不会暗中创建面板或触发迁移。
+export function initializeDraftOperationPanel(draft, definitions = draft?.library) {
+  if (!canEditDraftMetadata(draft)) return false;
+  const panel = synchronizeOperationPanel(draft.operationPanel, draft.state, definitions);
+  if (JSON.stringify(panel) === JSON.stringify(draft.operationPanel)) return false;
+  draft.operationPanel = panel;
+  return true;
 }
 
 export function invalidateDraftRuntime(state) {
@@ -110,6 +120,7 @@ export function draftTestValues(draft) {
 }
 
 export function cloneValue(value) {
+  if (value === undefined) return undefined;
   if (typeof structuredClone === 'function') {
     return structuredClone(value);
   }
@@ -230,7 +241,8 @@ export function prepareDraftCommit(draft, result, library) {
     inputs = { ...(inputs || {}) };
     for (const id of removedPortIds) delete inputs[id];
   }
-  return { ports, inputs, removedPortIds };
+  const operationPanel = synchronizeOperationPanel(draft.operationPanel, result.state, library);
+  return { ports, inputs, removedPortIds, operationPanel };
 }
 
 export function draftPortAnnotations(draft) {
@@ -454,7 +466,8 @@ export function captureDraftBaseline(draft) {
     rows: draft.rows,
     cols: draft.cols,
     state: cloneValue(draft.state),
-    ports: cloneValue(draft.ports)
+    ports: cloneValue(draft.ports),
+    operationPanel: cloneValue(draft.operationPanel)
   };
 }
 
@@ -476,7 +489,8 @@ export function draftHasChanges(draft, currentName = draft && draft.name) {
     (draft.iconBadge || null) !== (baseline.iconBadge || null) ||
     draft.rows !== baseline.rows || draft.cols !== baseline.cols ||
     JSON.stringify(draft.state) !== JSON.stringify(baseline.state) ||
-    JSON.stringify(draft.ports) !== JSON.stringify(baseline.ports);
+    JSON.stringify(draft.ports) !== JSON.stringify(baseline.ports) ||
+    JSON.stringify(draft.operationPanel) !== JSON.stringify(baseline.operationPanel);
 }
 
 
@@ -489,6 +503,7 @@ export function createDraftDefinitionCandidate(draft, id, name, initialEvaluatio
     circuit: cloneValue(draft.state),
     ports: cloneValue(draft.ports),
     size: { rows: draft.rows, cols: draft.cols },
+    ...(draft.operationPanel ? { operationPanel: cloneValue(draft.operationPanel) } : {}),
     initialEvaluation
   };
 }

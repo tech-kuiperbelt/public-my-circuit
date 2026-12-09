@@ -1,6 +1,6 @@
 import { normalizeNetColors } from '../core/net-colors.js';
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
-import { cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
+import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
 import { normalizeIconBadge } from "./component-icons.js";
 import { createState } from '../core/state.js';
 import { evaluateDynamic } from '../core/dynamic.js';
@@ -69,6 +69,7 @@ export function createController(context) {
     let icon = null;
     let iconBadge = null;
     let inputs = {};
+    let operationPanel;
     let editingId = null;
     let readOnly = false;
     let canEditDefinition = true;
@@ -101,6 +102,7 @@ export function createController(context) {
       editingId = definitionId;
       state = normalizeNetColors(cloneValue(definition.circuit), library.definitions);
       evaluation = cloneValue(inspection ? resolved.evaluation : definition.initialEvaluation);
+      operationPanel = definition.operationPanel ? cloneValue(definition.operationPanel) : undefined;
       ports = cloneValue(definition.ports || []);
       rows = definition.size && definition.size.rows ? definition.size.rows : 1;
       cols = definition.size && definition.size.cols ? definition.size.cols : 1;
@@ -126,6 +128,7 @@ export function createController(context) {
     context.hidePinTooltip();
     const draftLibrary = { definitions: Object.assign({}, library.definitions) };
     if (editingId) delete draftLibrary.definitions[editingId];
+    context.app.releaseOperationButtons?.();
     const draft = {
       history: createEditHistory(10),
       definitionId: editingId,
@@ -135,6 +138,7 @@ export function createController(context) {
       rows,
       cols,
       ports,
+      operationPanel,
       inputs,
       state,
       evaluation,
@@ -155,6 +159,7 @@ export function createController(context) {
     }
     normalizeDraftPorts(draft);
     draft.baseline = captureDraftBaseline(draft);
+    if (!draft.readOnly) initializeDraftOperationPanel(draft, library);
     if (!parentDraft) {
       context.captureWorkbenchSnapshot();
     }
@@ -253,6 +258,7 @@ export function createController(context) {
     draft.name = definition.name || '';
     draft.icon = definition.icon || null;
     draft.iconBadge = definition.icon ? (definition.iconBadge || null) : null;
+    draft.operationPanel = definition.operationPanel ? cloneValue(definition.operationPanel) : undefined;
     draft.inputs = {};
     for (const port of draft.ports) {
       if (port.direction === 'in') draft.inputs[port.id] = 0;
@@ -261,6 +267,7 @@ export function createController(context) {
     delete draft.library.definitions[draft.definitionId];
     normalizeDraftPorts(draft);
     draft.baseline = captureDraftBaseline(draft);
+    initializeDraftOperationPanel(draft, library);
     context.app.state = draft.state;
     context.app.evaluation = draft.evaluation;
     context.refreshComponentSurfaces();
@@ -357,6 +364,7 @@ export function createController(context) {
   function restoreParentDraft(draft) {
     const parent = draft.parent;
     const previous = draft.previous;
+    context.app.releaseOperationButtons?.();
     context.app.draft = parent;
     restoreEditorWorkspace(context.app, previous);
     context.restoreDraftView?.();
@@ -386,6 +394,7 @@ export function createController(context) {
       return;
     }
     context.clearWorkbenchPreview();
+    context.app.releaseOperationButtons?.();
     context.app.draft = null;
     restoreEditorWorkspace(context.app, draft.previous);
     context.refreshComponentSurfaces();
@@ -426,6 +435,7 @@ export function createController(context) {
   // 这样再次保存走更新分支，关闭时也不会误判为未保存修改。
   function applySavedDraft(draft, definition) {
     if (definition && definition.id) draft.definitionId = definition.id;
+    draft.operationPanel = definition?.operationPanel ? cloneValue(definition.operationPanel) : undefined;
     syncAncestorDefinitions(draft, definition);
     const library = context.session.getLibrary();
     draft.library = { definitions: Object.assign({}, library.definitions) };
@@ -479,6 +489,7 @@ export function createController(context) {
       try {
         const result = await context.session.updateDefinitionMetadata(draft.definitionId, {
           name,
+          operationPanel: draft.operationPanel || null,
           icon: draft.icon || null,
           iconBadge: draft.icon ? (draft.iconBadge || null) : null
         });
@@ -486,7 +497,7 @@ export function createController(context) {
           context.toast.show(context.formatLibraryError(result));
           return;
         }
-        context.toast.show('定义名称/图标/角标已更新');
+        context.toast.show('定义展示信息已更新');
         if (context.onDefinitionSaved) {
           context.onDefinitionSaved(result.definition, false);
         }

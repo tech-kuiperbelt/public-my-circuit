@@ -1,3 +1,4 @@
+import { applyControlState, validateControlState } from './control-state.js';
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
 // L1 definition validation and save-time contract.
@@ -124,6 +125,7 @@ function validateCircuitShape(circuit, library) {
       if (!isId(component.definitionId) || !getDefinition(library, component.definitionId)) {
         return { ok: false, reason: 'MISSING_DEFINITION', detail: component.definitionId };
       }
+      if (!validateControlState(component.controlState, getDefinition(library, component.definitionId).circuit, library)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
       if (!componentPins(component, library)) {
         return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.pins' };
       }
@@ -205,6 +207,7 @@ export function validateDefinitionStructure(candidate, library) {
   if (!circuitShape.ok) {
     return circuitShape;
   }
+  if (!validateOperationPanel(candidate.operationPanel, candidate.circuit)) return {ok:false,reason:"INVALID_OPERATION_PANEL"};
   if (!Array.isArray(candidate.ports)) {
     return { ok: false, reason: 'INVALID_PORTS', detail: 'ports' };
   }
@@ -420,6 +423,7 @@ function buildGraph(definition, library, built) {
     const component = node.component;
     if (node.kind === 'custom') {
       node.definition = getDefinition(library, component.definitionId);
+      if (component.controlState) node.definition = { ...node.definition, circuit: applyControlState(node.definition.circuit, component.controlState) };
       node.inputPins = inputPorts(node.definition).map(port => port.id);
       node.outputPins = outputPorts(node.definition).map(port => port.id);
     } else {
@@ -873,7 +877,7 @@ function relevantInputIndices(graph, feedbackNodes) {
 }
 
 function analyzeWithMemo(definition, resolver, memo, stackIds) {
-  if (memo.has(definition.id)) return memo.get(definition.id);
+  if (memo.has(definition)) return memo.get(definition);
   if (stackIds.indexOf(definition.id) !== -1) {
     return { status: 'unsat', reason: 'RECURSIVE_DEFINITION', recursive: true, gateEvals: 0, dependencies: {} };
   }
@@ -888,13 +892,17 @@ function analyzeWithMemo(definition, resolver, memo, stackIds) {
     };
   }
   const dependencies = {};
-  for (const id of structure.dependencies) {
-    const child = getDefinition(resolver.library, id);
+  const graph = graphFor(definition, resolver);
+  for (const node of graph.nodes.filter(node => node.kind === "custom")) {
+    const child = node.definition;
+    const id = node.component.definitionId;
     if (!child) {
       return { status: 'unsat', reason: 'MISSING_DEFINITION', detail: id, gateEvals: 0, dependencies };
     }
     const childResult = analyzeWithMemo(child, resolver, memo, stackIds.concat(definition.id));
-    dependencies[id] = { status: childResult.status, reason: childResult.reason };
+    if (!dependencies[id] || dependencies[id].status === 'sat_all' || childResult.status === 'unsat') {
+      dependencies[id] = { status: childResult.status, reason: childResult.reason };
+    }
     if (childResult.recursive) {
       return {
         status: 'unsat',
@@ -906,7 +914,6 @@ function analyzeWithMemo(definition, resolver, memo, stackIds) {
     }
   }
 
-  const graph = graphFor(definition, resolver);
   const plan = planGraph(graph, resolver);
   graph.plan = plan;
   const allDependenciesSat = Object.keys(dependencies).every(function (id) {
@@ -964,7 +971,7 @@ function analyzeWithMemo(definition, resolver, memo, stackIds) {
     feedbackSccs: plan.feedbackSccs,
     dependencies
   };
-  memo.set(definition.id, result);
+  memo.set(definition, result);
   return result;
 }
 
@@ -1127,4 +1134,26 @@ export function validateDefinitionSave(candidate, library, limits) {
     dependencies: l1.dependencies,
     checks: { structure, recursion, l1, initial }
   };
+}
+
+// Display metadata, independent of logical ports and runtime state.
+export function validateOperationPanel(panel, circuit) {
+  if (panel === undefined) return true;
+  if (!panel || !Number.isSafeInteger(panel.columns) || panel.columns < 1 || !Array.isArray(panel.items)) return false;
+  if (panel.rowLabels !== undefined) {
+    if (!panel.rowLabels || typeof panel.rowLabels !== 'object' || Array.isArray(panel.rowLabels)) return false;
+    for (const [row, text] of Object.entries(panel.rowLabels)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(row) || !Number.isSafeInteger(Number(row)) || typeof text !== 'string' || /[\r\n\u2028\u2029]/u.test(text) || Array.from(text).length > 64) return false;
+    }
+  }
+  const ids = new Set(), cells = new Set();
+  for (const item of panel.items) {
+    const c = circuit?.components?.[item?.componentId];
+    if (!c || !['TOGGLE','TOGGLE4','BUTTON','LAMP','LAMP4','CUSTOM'].includes(c.type) || ids.has(c.id) ||
+        !Number.isSafeInteger(item.row) || item.row < 0 || !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= panel.columns) return false;
+    const key = item.row + ':' + item.column;
+    if (cells.has(key)) return false;
+    ids.add(c.id); cells.add(key);
+  }
+  return true;
 }

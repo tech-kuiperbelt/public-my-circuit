@@ -1,3 +1,4 @@
+import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
 import { netConnectionSignature } from './topology-signature.js';
@@ -146,6 +147,7 @@ function validateState(state, options) {
       if (!isId(component.definitionId) || !getDefinition(definitions, component.definitionId)) {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.definitionId');
       }
+      if (!validateControlState(component.controlState, getDefinition(definitions, component.definitionId).circuit, definitions)) return fail(SNAPSHOT_REASONS.INVALID_STATE, 'controlState');
       if (!componentPins(component, definitions)) {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.pins');
       }
@@ -355,6 +357,7 @@ function validateRuntimeFailure(evaluation, state, options) {
   const checked = validateEvaluation(inner, definition.circuit, innerState.built, {
     definitions,
     includeBarePins: true,
+    controlState: component.controlState,
     externalInputs: externalInputsForInstance(evaluation, id, definition)
   });
   if (!checked.ok) {
@@ -364,6 +367,8 @@ function validateRuntimeFailure(evaluation, state, options) {
 }
 
 function validateEvaluation(evaluation, state, built, options) {
+  if (!validateControlState(options?.controlState, state, options?.definitions)) return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, "controlState");
+  state = applyControlState(state, options?.controlState);
   const definitions = options && options.definitions;
   const externalInputs = (options && options.externalInputs) || [];
   if (!isObject(evaluation)) {
@@ -566,6 +571,8 @@ function validateEvaluation(evaluation, state, built, options) {
       if (!definition) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.definitionId');
       }
+      if (!validateControlState(entry.controlState, definition.circuit, definitions) ||
+          (!pendingSeen.has(id) && !controlsEqual(entry.controlState, component.controlState))) return fail(SNAPSHOT_REASONS.INCONSISTENT, "internal." + id + ".controlState");
       const innerState = validateState(definition.circuit, {
         definitions,
         includeBarePins: true
@@ -586,6 +593,7 @@ function validateEvaluation(evaluation, state, built, options) {
       const innerResult = validateEvaluation(entry.evaluation, definition.circuit, innerState.built, {
         definitions,
         includeBarePins: true,
+        controlState: entry.controlState,
         externalInputs: innerExternal
       });
       if (!innerResult.ok) {

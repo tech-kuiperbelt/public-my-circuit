@@ -507,7 +507,7 @@ export function createPanel(context) {
     context.encapEdit.title = readOnly && !draft.canEditDefinition
       ? (draft.editBlockedReason || '当前不能编辑该定义')
       : draft.metadataOnly
-        ? '受限编辑：只能修改名称、图标和角标'
+        ? '受限编辑：只能修改名称、图标和角标，或调整操作面板布局'
         : '进入编辑模式';
     if (draft.inspection) {
       const sceneHint = draft.inspection.kind === 'outer-feedback'
@@ -518,12 +518,12 @@ export function createPanel(context) {
     } else if (readOnly) {
       context.encapHint.textContent = draft.canEditDefinition
         ? draft.metadataOnly
-          ? '只读查看；该定义正被引用，点击“编辑”只能修改名称、图标和角标；内部电路与管脚保持锁定。'
+          ? '只读查看；该定义正被引用，点击“编辑”只能修改名称、图标和角标，或调整操作面板布局；内部电路与管脚保持锁定。'
           : '只读查看；可在“测试”区临时切换 IN 观察 OUT，不会保存；点击“编辑”可修改定义。'
         : '只读查看；可在“测试”区临时切换 IN 观察 OUT，不会保存；' +
           (draft.editBlockedReason || '当前不能编辑该定义') + '。';
     } else if (draft.metadataOnly) {
-      context.encapHint.textContent = '该定义正在使用中，只能修改名称、图标和角标；内部电路、管脚、尺寸与初态已锁定。';
+      context.encapHint.textContent = '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局；内部电路、管脚、尺寸与初态已锁定。';
     } else {
       context.encapHint.textContent = '画内部电路；切到“测试”可切换 IN 并查看 OUT。保存时会把所有 IN 归零并重新求值，保留内部非零记忆。';
     }
