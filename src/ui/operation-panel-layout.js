@@ -9,6 +9,10 @@ function validColumns(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+function validRotation(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= 3;
+}
+
 export function operationPanelComponentLabel(definition, componentId, definitions) {
   const components = definition?.circuit?.components || {};
   const component = components[componentId];
@@ -45,7 +49,7 @@ function resolveItems(definition, definitions, visiting) {
     if (occupied.has(key)) return [];
     used.add(item.componentId);
     occupied.add(key);
-    return [{ ...item, component, label: operationPanelComponentLabel(definition, item.componentId, definitions) }];
+    return [{ ...item, rotation: validRotation(item.rotation) ? item.rotation : 0, component, label: operationPanelComponentLabel(definition, item.componentId, definitions) }];
   });
 }
 
@@ -65,11 +69,15 @@ export function synchronizeOperationPanel(panel, circuit, definitions, columns =
   const items = [];
   for (const item of panel?.items || []) {
     if (!item || !ids.has(item.componentId) || placed.has(item.componentId) ||
+        (item.rotation !== undefined && !validRotation(item.rotation)) ||
         !Number.isSafeInteger(item.row) || item.row < 0 ||
         !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= width) continue;
     const key = `${item.row}:${item.column}`;
     if (occupied.has(key)) continue;
-    items.push({ componentId: item.componentId, row: item.row, column: item.column });
+    items.push({
+      componentId: item.componentId, row: item.row, column: item.column,
+      ...(validRotation(item.rotation) && item.rotation !== 0 ? { rotation: item.rotation } : {})
+    });
     placed.add(item.componentId);
     occupied.add(key);
   }
@@ -96,6 +104,25 @@ export function moveOperationPanelItem(panel, componentId, row, column) {
     columns: panel.columns,
     items: panel.items.map(item => item === source ? { ...item, row, column }
       : item === target ? { ...item, row: source.row, column: source.column } : { ...item })
+  };
+}
+
+export function rotateOperationPanelItem(panel, componentId, delta = 1) {
+  if (!panel || !Array.isArray(panel.items) || !Number.isSafeInteger(delta)) return panel;
+  const source = panel.items.find(item => item && item.componentId === componentId);
+  if (!source) return panel;
+  const current = validRotation(source.rotation) ? source.rotation : 0;
+  const rotation = (((current + delta) % 4) + 4) % 4;
+  return {
+    ...panel,
+    items: panel.items.map(item => {
+      if (item !== source) return item;
+      if (rotation === 0) {
+        const { rotation: _ignored, ...rest } = item;
+        return rest;
+      }
+      return { ...item, rotation };
+    })
   };
 }
 

@@ -1,7 +1,7 @@
 // Shared label layout for Canvas rendering and pointer hit testing.
 import { componentBounds } from '../core/geometry.js';
 
-const LABEL_FONT_SIZE = 3;
+export const OBJECT_LABEL_FONT_SIZE = 3;
 export function objectLabel(state, target) {
   const owner = target.kind === 'component' ? state.components[target.id]
     : state.wires[target.id]?.[target.side === 'A' ? 'endA' : 'endB'];
@@ -13,11 +13,11 @@ export function objectLabelLayouts(ctx, state, view, definitions, preview) {
     if (!label || !anchor) return;
     if (preview && JSON.stringify(preview.target) === JSON.stringify(target)) label = { ...label, offset: preview.offset };
     const scale = view.scale;
-    ctx.font = `${LABEL_FONT_SIZE * scale}px sans-serif`;
+    ctx.font = `${OBJECT_LABEL_FONT_SIZE * scale}px sans-serif`;
     const width = ctx.measureText(label.text).width;
     const x = (anchor.x + label.offset.x) * scale + view.pan.x;
     const y = (anchor.y + label.offset.y) * scale + view.pan.y;
-    entries.push({ target, label, x, y, width, height: LABEL_FONT_SIZE * scale, left: centered ? x - width / 2 : x, centered });
+    entries.push({ target, label, x, y, width, height: OBJECT_LABEL_FONT_SIZE * scale, left: centered ? x - width / 2 : x, centered });
   }
   ctx.save();
   for (const c of Object.values(state.components)) {
@@ -41,7 +41,7 @@ export function hitObjectLabel(ctx,state,view,screen,definitions) {
 export function drawObjectLabels(ctx,state,view,definitions,preview) {
   for (const e of objectLabelLayouts(ctx,state,view,definitions,preview)) {
     ctx.save();
-    ctx.font = `${LABEL_FONT_SIZE * view.scale}px sans-serif`;
+    ctx.font = `${OBJECT_LABEL_FONT_SIZE * view.scale}px sans-serif`;
     ctx.textAlign = e.centered ? 'center' : 'left'; ctx.textBaseline = 'bottom';
     ctx.lineWidth = 1; ctx.strokeStyle = '#101820'; ctx.strokeText(e.label.text,e.x,e.y);
     ctx.fillStyle = '#dce7ee'; ctx.fillText(e.label.text,e.x,e.y);

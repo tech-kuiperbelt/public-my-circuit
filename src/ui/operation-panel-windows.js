@@ -1,6 +1,19 @@
 import { resolveControlScene } from '../core/instance-control.js';
 import { operationPanelItems, operationPanelRows } from './operation-panel-layout.js';
 import { getDefinition } from '../core/definition-source.js';
+import {
+  OPERATION_PANEL_LABEL_WIDTH,
+  OPERATION_PANEL_LABEL_FONT,
+  OPERATION_PANEL_LABEL_COLOR,
+  OPERATION_PANEL_SLOT,
+  drawOperationPanelSymbol,
+  operationPanelControlPoints,
+  operationPanelSymbolSignature,
+  operationPanelVisualComponent
+} from './operation-panel-render.js';
+
+const SLOT = OPERATION_PANEL_SLOT;
+const LABEL_WIDTH = OPERATION_PANEL_LABEL_WIDTH;
 
 const STYLE = `
 .operation-windows{position:fixed;inset:0;pointer-events:none;z-index:65}
@@ -9,15 +22,14 @@ const STYLE = `
 .operation-window-header{display:flex;align-items:center;gap:12px;padding:9px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
 .operation-window-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .operation-window-close{border:0;background:transparent;color:inherit;cursor:pointer;font:20px sans-serif}
-.operation-window-grid{display:grid;grid-auto-rows:90px;gap:8px;padding:12px;overflow:auto}
-.operation-window-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-width:0;background:#222f3b;border-radius:5px;padding:6px;box-sizing:border-box}
-.operation-window-label{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.operation-window-bits{display:flex;gap:5px}
-.operation-window-control{border:1px solid #647587;background:#314254;color:#e1eaf1;border-radius:5px;min-width:30px;min-height:30px;cursor:pointer;touch-action:none}
-.operation-window-control[aria-pressed=true]{background:#765e21;border-color:#ffe066;color:#fff2af}
-.operation-window-control:disabled{cursor:default;opacity:.5}
-.operation-window-lamp{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;border:1px solid #647587;background:#18212a;color:#a6b4c0}
-.operation-window-lamp.on{background:#ffe066;color:#332b13;box-shadow:0 0 8px #ffe06655}
+.operation-window-grid{display:grid;grid-auto-rows:${SLOT}px;gap:0;padding:0;overflow:auto;max-width:100%;position:relative}
+.operation-window-cell{position:relative;min-width:0;overflow:hidden}
+.operation-window-symbol{position:absolute;left:0;top:0;pointer-events:none}
+.operation-window-hit{position:absolute;inset:0;border:0;padding:0;background:transparent;color:transparent;font:0/0 sans-serif;cursor:pointer;touch-action:none}
+.operation-window-hit:focus-visible,.operation-window-bit:focus-visible{outline:2px solid #ffd166;outline-offset:-2px}
+.operation-window-bit{position:absolute;border:0;padding:0;background:transparent;color:transparent;font:0/0 sans-serif;cursor:pointer;touch-action:none;border-radius:2px;transform:translate(-50%,-50%)}
+.operation-window-hit:disabled,.operation-window-bit:disabled{cursor:default;opacity:.5}
+.operation-window-row-label{overflow-wrap:anywhere;min-width:0;padding-right:8px;text-align:right;align-self:center;color:${OPERATION_PANEL_LABEL_COLOR};font:${OPERATION_PANEL_LABEL_FONT}}
 .operation-window-status{padding:0 12px 9px;color:#f7be80;font-size:12px}
 `;
 
@@ -86,91 +98,112 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     if (win.workspace !== app.draft || !canEdit()) return;
     onInput(win.path, componentId, action);
   }
-  function controlButton(win, item, action, text) {
+  function bitButton(win, item, point) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'operation-window-control';
-    button.textContent = text;
-    button.addEventListener('click', () => input(win, item.componentId, action));
+    button.className = 'operation-window-bit';
+    Object.assign(button.style, {
+      left: point.x + 'px',
+      top: point.y + 'px',
+      width: Math.max(16, point.width) + 'px',
+      height: Math.max(16, point.height) + 'px'
+    });
+    button.addEventListener('click', () => input(win, item.componentId, { type: 'toggle-bit', bitIndex: point.index }));
     return button;
   }
   function build(win, resolved, items) {
     win.grid.textContent = '';
     win.controls = [];
     const columns = resolved.definition.operationPanel.columns;
-    win.grid.style.gridTemplateColumns = `120px repeat(${columns}, 140px)`;
-    win.rowLabels = [];
     const rows = operationPanelRows(resolved.definition.operationPanel, items);
+    Object.assign(win.grid.style, {
+      gridTemplateColumns: `${LABEL_WIDTH}px repeat(${columns}, ${SLOT}px)`,
+      width: `${LABEL_WIDTH + columns * SLOT}px`,
+      height: `${rows * SLOT}px`,
+      backgroundColor: '#19232d'
+    });
+    win.rowLabels = [];
     for (let row = 0; row < rows; row++) {
       const label = document.createElement('span');
       label.className = 'operation-window-row-label';
-      Object.assign(label.style, {gridRow: String(row + 1), gridColumn: '1', textAlign: 'right', alignSelf: 'center', overflowWrap: 'anywhere', minWidth: '0'});
+      Object.assign(label.style, { gridRow: String(row + 1), gridColumn: '1' });
       win.grid.appendChild(label);
       win.rowLabels.push(label);
     }
+    const definitions = app.getDefinitions();
     for (const item of items) {
       const component = item.component;
       const cell = document.createElement('div');
       cell.className = 'operation-window-cell';
       cell.dataset.componentId = item.componentId;
-      cell.style.gridRow = String(item.row + 1);
-      cell.style.gridColumn = String(item.column + 2);
-      const label = document.createElement('span');
-      label.className = 'operation-window-label';
-      label.textContent = item.label;
-      label.title = item.label;
-
-      const controls = document.createElement('div');
-      controls.className = 'operation-window-bits';
+      Object.assign(cell.style, {
+        gridRow: String(item.row + 1),
+        gridColumn: String(item.column + 2)
+      });
+      if (component.type === 'LAMP' || component.type === 'LAMP4') cell.setAttribute('role', 'img');
+      const canvas = document.createElement('canvas');
+      canvas.className = 'operation-window-symbol';
+      canvas.setAttribute('aria-hidden', 'true');
+      cell.appendChild(canvas);
       const nodes = [];
       if (component.type === 'CUSTOM') {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'operation-window-control';
-        button.textContent = '打开面板';
+        button.className = 'operation-window-hit';
         button.addEventListener('click', () => open([...win.path, item.componentId]));
-        controls.appendChild(button);
-      } else if (component.type === 'BUTTON') {
+        nodes.push(button);
+        cell.appendChild(button);
+      } else if (component.type === 'BUTTON' || component.type === 'TOGGLE') {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'operation-window-control';
-        button.textContent = '按住';
-        button.addEventListener('pointerdown', event => {
-          if (event.button !== 0 || !canEdit()) return;
-          event.preventDefault();
-          releaseButton();
-          activeButton = { win, path: win.path, componentId: item.componentId, workspace: win.workspace, pointerId: event.pointerId };
-          input(win, item.componentId, { type: 'set-button', pressed: true });
-        });
-        button.addEventListener('keydown', event => {
-          if ((event.key !== ' ' && event.key !== 'Enter') || event.repeat || !canEdit()) return;
-          event.preventDefault();
-          releaseButton();
-          activeButton = { win, path: win.path, componentId: item.componentId, workspace: win.workspace, keyboard: true };
-          input(win, item.componentId, { type: 'set-button', pressed: true });
-        });
-        button.addEventListener('keyup', event => {
-          if ((event.key === ' ' || event.key === 'Enter') && activeButton?.keyboard) releaseButton();
-        });
-        button.addEventListener('blur', () => { if (activeButton?.win === win && activeButton.componentId === item.componentId) releaseButton(); });
+        button.className = 'operation-window-hit';
+        if (component.type === 'BUTTON') {
+          button.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || !canEdit()) return;
+            event.preventDefault();
+            releaseButton();
+            activeButton = { win, path: win.path, componentId: item.componentId, workspace: win.workspace, pointerId: event.pointerId };
+            input(win, item.componentId, { type: 'set-button', pressed: true });
+          });
+          button.addEventListener('keydown', event => {
+            if ((event.key !== ' ' && event.key !== 'Enter') || event.repeat || !canEdit()) return;
+            event.preventDefault();
+            releaseButton();
+            activeButton = { win, path: win.path, componentId: item.componentId, workspace: win.workspace, keyboard: true };
+            input(win, item.componentId, { type: 'set-button', pressed: true });
+          });
+          button.addEventListener('keyup', event => {
+            if ((event.key === ' ' || event.key === 'Enter') && activeButton?.keyboard) releaseButton();
+          });
+          button.addEventListener('blur', () => {
+            if (activeButton?.win === win && activeButton.componentId === item.componentId) releaseButton();
+          });
+        } else {
+          button.addEventListener('click', () => input(win, item.componentId, { type: 'toggle' }));
+        }
         nodes.push(button);
-        controls.appendChild(button);
-      } else {
-        const count = component.type.endsWith('4') ? 4 : 1;
-        for (let bitIndex = 0; bitIndex < count; bitIndex++) {
-          const isToggle = component.type.startsWith('TOGGLE');
-          const node = isToggle
-            ? controlButton(win, item, count === 4 ? { type: 'toggle-bit', bitIndex } : { type: 'toggle' }, '0')
-            : document.createElement('span');
-          if (!isToggle) { node.className = 'operation-window-lamp'; node.setAttribute('role', 'img'); }
-          node.title = count === 4 ? `${item.label} · bit${bitIndex}` : item.label;
-          nodes.push(node);
-          controls.appendChild(node);
+        cell.appendChild(button);
+      } else if (component.type === 'TOGGLE4') {
+        for (const point of operationPanelControlPoints(component, item.rotation, { x: 0, y: 0, width: SLOT, height: SLOT }, definitions)) {
+          const button = bitButton(win, item, point);
+          nodes.push(button);
+          cell.appendChild(button);
         }
       }
-      win.controls.push({ item, label, nodes });
-      cell.appendChild(controls);
+      win.controls.push({ item, cell, canvas, nodes, symbolSignature: '' });
       win.grid.appendChild(cell);
+    }
+  }
+  function updateCellLabel(cell, component, label, evaluation) {
+    if (component.type === 'LAMP') {
+      const high = Boolean(evaluation?.lampOn?.[component.id]);
+      cell.setAttribute('aria-label', `${label}: ${high ? '1' : '0'}`);
+    } else if (component.type === 'LAMP4') {
+      const bits = [0, 1, 2, 3].map(index => {
+        const value = evaluation?.pinValue?.[`${component.id}:in${index}`];
+        return value === 1 ? '1' : value === 0 ? '0' : '未知';
+      });
+      cell.setAttribute('aria-label', `${label}: ${bits.join(' ')}`);
     }
   }
   function render() {
@@ -183,7 +216,16 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       if (!items.length) { close(win); continue; }
       win.title.textContent = controlWindowTitle(app.getState(), win.path, app.getDefinitions());
       win.element.setAttribute('aria-label', win.title.textContent + ' 操作面板');
-      const signature = JSON.stringify([operationPanelRows(resolved.definition.operationPanel, items), resolved.definition.operationPanel.columns, items.map(item => [item.componentId, item.row, item.column, item.component.type])]);
+      const definitions = app.getDefinitions();
+      const signature = JSON.stringify([
+        operationPanelRows(resolved.definition.operationPanel, items),
+        resolved.definition.operationPanel.columns,
+        items.map(item => {
+          const definition = item.component.type === 'CUSTOM' ? getDefinition(definitions, item.component.definitionId) : null;
+          return [item.componentId, item.row, item.column, item.component.type, item.rotation, item.label,
+            definition ? [definition.name, definition.icon, definition.iconBadge] : null];
+        })
+      ]);
       if (win.signature !== signature) {
         if (activeButton?.win === win) releaseButton();
         win.signature = signature;
@@ -193,30 +235,30 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       const evaluation = resolved.evaluation;
       win.status.textContent = evaluation?.status === 'stable' ? '' : evaluation?.status === 'oscillating' ? '电路振荡，显示当前运行现场' : evaluation?.status === 'budget' ? '计算预算已用尽' : '暂无可用运行状态';
       win.status.hidden = !win.status.textContent;
-      win.controls.forEach(({ item, label, nodes }, index) => {
+      win.controls.forEach((control, index) => {
         const current = items[index];
-        label.textContent = current.label;
-        label.title = current.label;
         const component = current.component;
-        const source = resolved.controlState?.sources?.[item.componentId];
+        const source = resolved.controlState?.sources?.[current.componentId];
+        const visual = operationPanelVisualComponent(component, current.rotation, source);
+        const symbolSignature = operationPanelSymbolSignature(visual, evaluation, definitions);
+        if (control.symbolSignature !== symbolSignature) {
+          drawOperationPanelSymbol(control.canvas, SLOT, SLOT, visual, evaluation, definitions);
+          control.symbolSignature = symbolSignature;
+        }
         const bits = source === undefined ? component.type === 'TOGGLE4' ? component.bits : component.on : source;
-        nodes.forEach((node, bitIndex) => {
-          const isInput = component.type === 'BUTTON' || component.type.startsWith('TOGGLE');
-          const high = isInput ? Array.isArray(bits) ? bits[bitIndex] : bits
-            : evaluation?.pinValue?.[`${item.componentId}:in${component.type === 'LAMP4' ? bitIndex : ''}`] === 1;
-          if (isInput) {
-            node.disabled = !canEdit();
-            node.setAttribute('aria-pressed', String(Boolean(high)));
-            node.setAttribute('aria-label', `${current.label}${nodes.length === 4 ? ' bit' + bitIndex : ''}`);
-            node.textContent = component.type === 'BUTTON' ? high ? '按下' : '按住' : high ? '1' : '0';
-          } else {
-            const pinKey = `${item.componentId}:in${component.type === 'LAMP4' ? bitIndex : ''}`;
-            const known = Object.prototype.hasOwnProperty.call(evaluation?.pinValue || {}, pinKey);
-            node.classList.toggle('on', Boolean(high));
-            node.textContent = known ? high ? '1' : '0' : '—';
-            node.setAttribute('aria-label', `${current.label}${nodes.length === 4 ? ' bit' + bitIndex : ''}: ${known ? high ? '1' : '0' : '未知'}`);
+        control.nodes.forEach((node, bitIndex) => {
+          if (component.type === 'CUSTOM') {
+            node.setAttribute('aria-label', '打开 ' + current.label);
+            return;
           }
+          const isInput = component.type === 'BUTTON' || component.type.startsWith('TOGGLE');
+          if (!isInput) return;
+          const high = Array.isArray(bits) ? bits[bitIndex] : bits;
+          node.disabled = !canEdit();
+          node.setAttribute('aria-pressed', String(Boolean(high)));
+          node.setAttribute('aria-label', `${current.label}${control.nodes.length === 4 ? ' bit' + bitIndex : ''}`);
         });
+        updateCellLabel(control.cell, component, current.label, evaluation);
       });
       clamp(win);
     }

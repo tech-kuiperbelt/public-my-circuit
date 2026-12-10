@@ -397,6 +397,7 @@ const app = {
   },
   setSelection(selection) {
     this.selection = selection || { kind: null, id: null };
+    operationPanelEditor?.syncSelection(this.selection);
     if (this.draft) {
       syncDraftPortButtons();
       syncDraftPortSelectionHighlight();
@@ -705,6 +706,7 @@ const app = {
   },
   render(recordCommit = false) {
     syncHistoryTools();
+    operationPanelEditor?.syncSelection(app.selection);
     renderFrame();
     gifRecording?.observe(recordingIdentity(), recordCommit);
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');

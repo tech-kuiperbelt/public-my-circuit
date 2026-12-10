@@ -615,6 +615,12 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.fillText('1', centerX, centerY);
   } else if (component.type === 'TOGGLE4') {
     const scale = view.scale;
+    // 默认左上角标记 bit0 一端；使用相同的局部坐标变换随元件旋转。
+    const marker = worldToScreen(toggle4SwitchWorld(component, { x: 2, y: 2 }), view);
+    ctx.beginPath();
+    ctx.arc(marker.x, marker.y, 0.8 * scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#dce8ef';
+    ctx.fill();
     for (const item of TOGGLE4_SWITCHES) {
       const center = worldToScreen(toggle4SwitchWorld(component, item), view);
       const on = Boolean(component.bits && component.bits[item.index]);
@@ -735,6 +741,33 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
   } else {
     drawGateSymbol(ctx, component.type, centerX, centerY, size, component.rotation || 0);
   }
+}
+
+// 操作面板复用图纸的元件外观：把元件世界坐标适配到给定槽位矩形。
+// rect 使用 canvas 本地坐标；返回的 view 可用于定位旋转后的四路操作点。
+export function componentPreviewProjection(component, rect, definitions) {
+  if (!component || !rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+  const bounds = componentBounds(component, definitions);
+  if (!bounds || !(bounds.w > 0) || !(bounds.h > 0)) return null;
+  const scale = Math.min(rect.width / bounds.w, rect.height / bounds.h);
+  return {
+    scale,
+    bounds,
+    view: {
+      scale,
+      pan: {
+        x: rect.x + rect.width / 2 - (bounds.x + bounds.w / 2) * scale,
+        y: rect.y + rect.height / 2 - (bounds.y + bounds.h / 2) * scale
+      }
+    }
+  };
+}
+
+export function drawComponentPreview(ctx, rect, component, evaluation, definitions) {
+  const projection = componentPreviewProjection(component, rect, definitions);
+  if (!projection) return null;
+  drawComponent(ctx, component, projection.view, evaluation, { definitions });
+  return projection;
 }
 
 // 管脚形状：IN 空心圆，OUT 实心方块；形状本身表达方向，不依赖颜色。

@@ -1,8 +1,23 @@
 import { canEditDraftMetadata } from './encapsulation-model.js';
-import { operationPanelItems, synchronizeOperationPanel, moveOperationPanelItem, operationPanelRows } from './operation-panel-layout.js';
+import {
+  operationPanelItems,
+  synchronizeOperationPanel,
+  moveOperationPanelItem,
+  rotateOperationPanelItem,
+  operationPanelRows
+} from './operation-panel-layout.js';
+import {
+  OPERATION_PANEL_LABEL_WIDTH,
+  OPERATION_PANEL_LABEL_FONT,
+  OPERATION_PANEL_LABEL_COLOR,
+  OPERATION_PANEL_SLOT,
+  applyOperationPanelGrid,
+  drawOperationPanelSymbol,
+  operationPanelVisualComponent
+} from './operation-panel-render.js';
 
-const CELL_WIDTH = 144, CELL_HEIGHT = 80, GAP = 8, LABEL_WIDTH = 120;
-const KIND_HINT = { TOGGLE: '开关', TOGGLE4: '四路开关 · 0 1 2 3', BUTTON: '按钮', LAMP: '指示灯', LAMP4: '四路指示灯 · 0 1 2 3', CUSTOM: '打开子面板 ↗' };
+const SLOT = OPERATION_PANEL_SLOT;
+const LABEL_WIDTH = OPERATION_PANEL_LABEL_WIDTH;
 
 export function createOperationPanelEditor({ app, onChange }) {
   const element = document.createElement('section');
@@ -22,23 +37,57 @@ export function createOperationPanelEditor({ app, onChange }) {
   viewport.style.overflow = 'auto';
   const grid = document.createElement('div');
   grid.className = 'operation-panel-layout-grid';
-  Object.assign(grid.style, { display: 'grid', gap: `${GAP}px`, gridAutoRows: `${CELL_HEIGHT}px`, position: 'relative' });
+  Object.assign(grid.style, {
+    display: 'grid',
+    gridAutoRows: `${SLOT}px`,
+    position: 'relative',
+    width: 'max-content'
+  });
+  applyOperationPanelGrid(grid);
   viewport.append(grid);
   element.append(toolbar, hint, viewport);
   let draft = null, definitions = null, dragged = null;
+  const itemElements = new Map();
 
   function change(edit) {
-    if (!draft || app.draft !== draft || !canEditDraftMetadata(draft)) return;
-    const run = () => {
+    if (!draft || app.draft !== draft || !canEditDraftMetadata(draft)) return false;
+    const changed = app.editDraftHistory(() => {
       const next = edit(draft.operationPanel);
       if (JSON.stringify(next) === JSON.stringify(draft.operationPanel)) return false;
       draft.operationPanel = next;
       return true;
-    };
-    const changed = app.editDraftHistory(run);
+    });
     if (changed) {
       render(draft, definitions);
       onChange?.();
+    }
+    return Boolean(changed);
+  }
+
+  function focusItem(componentId) {
+    const escaped = globalThis.CSS?.escape ? globalThis.CSS.escape(componentId) : componentId;
+    grid.querySelector(`[data-component-id="${escaped}"]`)?.focus();
+  }
+
+  function rotateItem(componentId, delta) {
+    if (change(panel => rotateOperationPanelItem(panel, componentId, delta))) focusItem(componentId);
+  }
+
+  function selectedComponentIds(selection) {
+    if (!selection) return new Set();
+    if (selection.kind === 'component' && selection.id) return new Set([selection.id]);
+    if (selection.kind === 'multi' && Array.isArray(selection.components)) return new Set(selection.components);
+    return new Set();
+  }
+
+  // 图纸选中与操作面板项双向同步；只更新样式，不重建拖放 DOM。
+  function syncSelection(selection = app.getSelection?.()) {
+    const selected = selectedComponentIds(selection);
+    for (const [componentId, cell] of itemElements) {
+      const active = selected.has(componentId);
+      cell.dataset.selected = active ? 'true' : 'false';
+      cell.style.boxShadow = active ? 'inset 0 0 0 2px #ffd166' : 'none';
+      cell.style.backgroundColor = active ? 'rgba(255,209,102,0.12)' : 'transparent';
     }
   }
 
@@ -57,8 +106,8 @@ export function createOperationPanelEditor({ app, onChange }) {
     if (!dragged || !canEditDraftMetadata(draft)) return;
     event.preventDefault();
     const bounds = grid.getBoundingClientRect();
-    const column = Math.floor((event.clientX - bounds.left - LABEL_WIDTH - GAP) / (CELL_WIDTH + GAP));
-    const row = Math.floor((event.clientY - bounds.top) / (CELL_HEIGHT + GAP));
+    const column = Math.floor((event.clientX - bounds.left - LABEL_WIDTH) / SLOT);
+    const row = Math.floor((event.clientY - bounds.top) / SLOT);
     const componentId = dragged;
     dragged = null;
     change(panel => moveOperationPanelItem(panel, componentId, row, column));
@@ -70,6 +119,7 @@ export function createOperationPanelEditor({ app, onChange }) {
     dragged = null;
     element.hidden = !draft;
     grid.replaceChildren();
+    itemElements.clear();
     if (!draft) return;
     const locked = !canEditDraftMetadata(draft);
     const panel = draft.operationPanel;
@@ -77,17 +127,17 @@ export function createOperationPanelEditor({ app, onChange }) {
     columns.value = String(panel?.columns || 2);
     columns.disabled = locked || !items.length;
     hint.textContent = !items.length ? '添加开关、按钮、指示灯或有操作面板的子元件后，可在这里调整布局。'
-      : locked ? '操作面板布局仅供查看。' : '拖动控件调整位置，拖到已有控件上可交换；左侧填写整行 label，独立于图纸。';
+      : locked ? '操作面板布局仅供查看。'
+        : '拖动控件调整位置，拖到已有控件上可交换；右上角 ↻ 或按 R 旋转，Shift+R 反向。';
     grid.hidden = !items.length;
     if (!items.length) return;
     const rows = operationPanelRows(panel, items) + (locked ? 0 : 1);
     Object.assign(grid.style, {
-      gridTemplateColumns: `${LABEL_WIDTH}px repeat(${panel.columns}, ${CELL_WIDTH}px)`,
-      width: `${LABEL_WIDTH + GAP + panel.columns * (CELL_WIDTH + GAP) - GAP}px`,
-      height: `${rows * (CELL_HEIGHT + GAP) - GAP}px`,
-      backgroundImage: 'linear-gradient(to right, #6b82942b 1px, transparent 1px), linear-gradient(to bottom, #6b82942b 1px, transparent 1px)',
-      backgroundSize: `${CELL_WIDTH + GAP}px ${CELL_HEIGHT + GAP}px`
+      gridTemplateColumns: `${LABEL_WIDTH}px repeat(${panel.columns}, ${SLOT}px)`,
+      width: `${LABEL_WIDTH + panel.columns * SLOT}px`,
+      height: `${rows * SLOT}px`
     });
+    applyOperationPanelGrid(grid);
     for (let row = 0; row < rows; row++) {
       const label = document.createElement('input');
       label.type = 'text';
@@ -95,27 +145,83 @@ export function createOperationPanelEditor({ app, onChange }) {
       label.setAttribute('aria-label', `第 ${row + 1} 行 label`);
       label.value = panel.rowLabels?.[row] || '';
       label.disabled = locked;
-      Object.assign(label.style, {gridRow: String(row + 1), gridColumn: '1', textAlign: 'right', minWidth: '0', width: '100%', boxSizing: 'border-box', alignSelf: 'center'});
+      Object.assign(label.style, {
+        gridRow: String(row + 1),
+        gridColumn: '1',
+        textAlign: 'right',
+        minWidth: '0',
+        width: '100%',
+        height: `${SLOT}px`,
+        boxSizing: 'border-box',
+        background: 'transparent',
+        color: OPERATION_PANEL_LABEL_COLOR,
+        font: OPERATION_PANEL_LABEL_FONT,
+        border: '0',
+        padding: '0 8px',
+        alignSelf: 'stretch'
+      });
       label.addEventListener('change', () => {
-        const text = Array.from(label.value.replace(/[\r\n\u2028\u2029]/gu, '')).slice(0,64).join('');
-        change(current => ({...current, rowLabels: {...current.rowLabels, [row]: text}}));
+        const text = Array.from(label.value.replace(/[\r\n\u2028\u2029]/gu, '')).slice(0, 64).join('');
+        change(current => ({ ...current, rowLabels: { ...current.rowLabels, [row]: text } }));
       });
       grid.append(label);
     }
     for (const item of items) {
-      const cell = document.createElement('button');
-      cell.type = 'button';
+      const cell = document.createElement('div');
       cell.className = 'operation-panel-layout-item';
       cell.dataset.componentId = item.componentId;
       cell.draggable = !locked;
-      cell.disabled = locked;
-      cell.setAttribute('aria-label', `${item.label}，第 ${item.row + 1} 行第 ${item.column + 1} 列`);
-      Object.assign(cell.style, { gridRow: String(item.row + 1), gridColumn: String(item.column + 2), whiteSpace: 'normal', overflowWrap: 'anywhere', cursor: locked ? 'default' : 'grab' });
-      const name = document.createElement('div');
-      name.textContent = '';
-      const kind = document.createElement('small');
-      kind.textContent = KIND_HINT[item.component.type];
-      cell.append(name, kind);
+      if (!locked) cell.tabIndex = 0;
+      cell.setAttribute('role', 'group');
+      cell.setAttribute('aria-label', `${item.label}，第 ${item.row + 1} 行第 ${item.column + 1} 列${locked ? '' : '，按 R 旋转'}`);
+      Object.assign(cell.style, {
+        gridRow: String(item.row + 1),
+        gridColumn: String(item.column + 2),
+        position: 'relative',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: locked ? 'default' : 'grab',
+        outline: 'none'
+      });
+      const canvas = document.createElement('canvas');
+      canvas.className = 'operation-panel-symbol';
+      canvas.setAttribute('aria-hidden', 'true');
+      Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none' });
+      drawOperationPanelSymbol(canvas, SLOT, SLOT,
+        operationPanelVisualComponent(item.component, item.rotation), draft.evaluation, definitions);
+      cell.append(canvas);
+      if (!locked) {
+        const rotate = document.createElement('button');
+        rotate.type = 'button';
+        rotate.className = 'operation-panel-rotate';
+        rotate.draggable = false;
+        rotate.textContent = '↻';
+        rotate.title = '顺时针旋转 ' + item.label;
+        rotate.setAttribute('aria-label', '顺时针旋转 ' + item.label);
+        Object.assign(rotate.style, {
+          position: 'absolute', top: '2px', right: '2px', zIndex: '2',
+          width: '22px', height: '22px', padding: '0', lineHeight: '20px',
+          border: '1px solid #647587', borderRadius: '4px',
+          background: 'rgba(25,35,45,0.9)', color: '#e1eaf1',
+          cursor: 'pointer', font: '14px sans-serif'
+        });
+        rotate.addEventListener('pointerdown', event => event.stopPropagation());
+        rotate.addEventListener('dragstart', event => event.preventDefault());
+        rotate.addEventListener('click', event => {
+          event.preventDefault();
+          event.stopPropagation();
+          rotateItem(item.componentId, 1);
+        });
+        cell.append(rotate);
+      }
+      cell.addEventListener('focus', () => { cell.style.outline = '2px solid #ffd166'; });
+      cell.addEventListener('blur', () => { cell.style.outline = 'none'; });
+      cell.addEventListener('click', event => {
+        if (event.target.closest?.('.operation-panel-rotate')) return;
+        app.setSelection({ kind: 'component', id: item.componentId });
+        app.render();
+      });
       cell.addEventListener('dragstart', event => {
         if (locked) return event.preventDefault();
         dragged = item.componentId;
@@ -123,18 +229,27 @@ export function createOperationPanelEditor({ app, onChange }) {
         if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
       });
       cell.addEventListener('dragend', () => { dragged = null; });
-      // 方向键也可移动，并沿用拖放的交换和撤销行为。
       cell.addEventListener('keydown', event => {
+        if (locked) return;
+        if (event.key.toLowerCase() === 'r') {
+          event.preventDefault();
+          rotateItem(item.componentId, event.shiftKey ? -1 : 1);
+          return;
+        }
         const offsets = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
-        if (locked || !offsets[event.key]) return;
+        const offset = offsets[event.key];
+        if (!offset) return;
         event.preventDefault();
-        const [dy, dx] = offsets[event.key];
-        change(current => moveOperationPanelItem(current, item.componentId, item.row + dy, item.column + dx));
-        grid.querySelector(`[data-component-id="${CSS.escape(item.componentId)}"]`)?.focus();
+        const [dy, dx] = offset;
+        if (change(panel => moveOperationPanelItem(panel, item.componentId, item.row + dy, item.column + dx))) {
+          focusItem(item.componentId);
+        }
       });
       grid.append(cell);
+      itemElements.set(item.componentId, cell);
     }
+    syncSelection();
   }
 
-  return { element, render, destroy() { element.remove(); draft = null; } };
+  return { element, render, syncSelection, destroy() { element.remove(); draft = null; itemElements.clear(); } };
 }

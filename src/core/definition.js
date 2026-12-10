@@ -1153,6 +1153,7 @@ export function validateOperationPanel(panel, circuit) {
         !Number.isSafeInteger(item.row) || item.row < 0 || !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= panel.columns) return false;
     const key = item.row + ':' + item.column;
     if (cells.has(key)) return false;
+    if (item.rotation !== undefined && (!Number.isSafeInteger(item.rotation) || item.rotation < 0 || item.rotation > 3)) return false;
     ids.add(c.id); cells.add(key);
   }
   return true;
