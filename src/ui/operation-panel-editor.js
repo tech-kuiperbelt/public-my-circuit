@@ -58,8 +58,7 @@ export function createOperationPanelEditor({ app, onChange }) {
       return true;
     });
     if (changed) {
-      render(draft, definitions);
-      onChange?.();
+      onChange();
     }
     return Boolean(changed);
   }

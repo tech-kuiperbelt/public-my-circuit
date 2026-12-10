@@ -64,7 +64,7 @@ export function createDialog(root) {
       finish(fieldElement.hidden ? selected : { selected, value: inputElement.value });
       return;
     }
-    finish(true);
+    finish(optionInputs.length ? { confirmed: true, selected: selectedOptions() } : true);
   }
 
   function buildOptions(options) {
@@ -120,7 +120,7 @@ export function createDialog(root) {
     messageElement.textContent = opts.message || '';
     messageElement.hidden = !opts.message;
     fieldElement.hidden = !field;
-    optionsElement.hidden = mode !== 'checks';
+    optionsElement.hidden = mode !== 'checks' && !(mode === 'confirm' && opts.options?.length);
     labelElement.textContent = field?.label || '';
     inputElement.value = field?.value || '';
     if (mode === 'prompt') {
@@ -133,7 +133,7 @@ export function createDialog(root) {
     confirmButton.textContent = opts.confirmLabel || '确定';
     confirmButton.classList.toggle('primary', !opts.danger);
     confirmButton.classList.toggle('danger', Boolean(opts.danger));
-    if (mode === 'checks') {
+    if (mode === 'checks' || (mode === 'confirm' && opts.options?.length)) {
       buildOptions(opts.options);
       opts.setupOptions?.(optionInputs, syncConfirmState);
       syncConfirmState();

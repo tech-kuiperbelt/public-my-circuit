@@ -125,6 +125,11 @@ export function createSessionController(options = {}) {
   const getWorkspace = options.getWorkspace;
   const applyWorkspace = options.applyWorkspace;
   const createBlankWorkspace = options.createBlankWorkspace;
+  // 仅自动保存可替换内部快照策略；恢复、导入和 New 仍走完整快照校验。
+  const captureSaveSnapshot = typeof options.captureSaveSnapshot === 'function'
+    ? options.captureSaveSnapshot : createSnapshot;
+  const validateSaveSnapshot = typeof options.validateSaveSnapshot === 'function'
+    ? options.validateSaveSnapshot : validateSnapshot;
   const applyLibrary = typeof options.applyLibrary === 'function'
     ? options.applyLibrary
     : function () {};
@@ -780,8 +785,8 @@ export function createSessionController(options = {}) {
       return;
     }
     const workspace = getWorkspace();
-    const snapshot = createSnapshot(workspace.state, workspace.evaluation);
-    const checked = validateSnapshot(snapshot, { definitions: library });
+    const snapshot = captureSaveSnapshot(workspace.state, workspace.evaluation);
+    const checked = validateSaveSnapshot(snapshot, { definitions: library });
     if (!checked.ok) {
       saveError = '快照校验失败：' + checked.reason;
       updateBanner();
@@ -896,13 +901,19 @@ export function createSessionController(options = {}) {
     if (busy) {
       return { ok: false, reason: 'BUSY' };
     }
-    const confirmed = await confirmAction('新建会清空当前工作现场，且无法撤销。继续？', {
+    const confirmationOptions = {
       title: '新建工作现场？',
       confirmLabel: '新建'
-    });
-    if (!confirmed) {
+    };
+    const message = '新建会清空当前工作现场，且无法撤销。继续？';
+    const confirmation = typeof options.confirmNew === 'function'
+      ? await options.confirmNew(message, confirmationOptions)
+      : await confirmAction(message, confirmationOptions) ? { clearDefinitions: false } : null;
+    if (!confirmation) {
       return { ok: false, reason: 'CANCELLED' };
     }
+    if (!canEdit()) return { ok: false, reason: 'READ_ONLY' };
+    const clearDefinitions = confirmation.clearDefinitions === true;
     busy = true;
     notice = '';
     updateBanner();
@@ -929,7 +940,7 @@ export function createSessionController(options = {}) {
       return { ok: false, reason: 'BLANK_FAILED' };
     }
     const snapshot = createSnapshot(workspace.state, workspace.evaluation);
-    const checked = validateSnapshot(snapshot, { definitions: library });
+    const checked = validateSnapshot(snapshot, { definitions: clearDefinitions ? emptyLibrary() : library });
     const view = normalizeView(workspace.view);
     if (!checked.ok || !view) {
       busy = false;
@@ -941,6 +952,7 @@ export function createSessionController(options = {}) {
       tabId,
       instanceId,
       expectedRevision: lastRevision,
+      ...(clearDefinitions ? { clearDefinitions: true, expectedLibraryRevision: libraryRevision } : {}),
       state: snapshot.state,
       evaluation: snapshot.evaluation,
       view: copyView(view)
@@ -957,6 +969,7 @@ export function createSessionController(options = {}) {
     }
     lastRevision = saved.revision;
     try {
+      if (clearDefinitions) applyLibraryState(saved.library.definitions, saved.libraryRevision, { mutationKind: 'clear' });
       applyWorkspace({
         state: snapshot.state,
         evaluation: snapshot.evaluation,
@@ -1227,6 +1240,7 @@ export function createSessionController(options = {}) {
       return;
     }
     disposed = true;
+    options.onDispose?.();
     cancelPending();
     stopTimers();
     releaseLock();

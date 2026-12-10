@@ -1,3 +1,4 @@
+import { sealEvaluation, cloneReadonlySnapshot } from './core/readonly-evaluation.js';
 import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
 import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
 import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
@@ -18,7 +19,7 @@ import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import { createState } from './core/state.js';
 import { evaluateDynamic } from './core/dynamic.js';
 import { commitResult } from './core/runtime.js';
-import { createSnapshot, prepareSnapshotRestore } from './core/snapshot.js';
+import { createSnapshot, prepareSnapshotRestore, validateSnapshot, createSnapshotValidationCache } from './core/snapshot.js';
 import { createEditHistory, captureDraftHistory, restoreDraftHistory } from './ui/edit-history.js';
 import {
   advanceClockRuntime,
@@ -165,7 +166,8 @@ let iconPicker = null;
 let toolBar = null;
 let session = null;
 let bundleController = null;
-const mainHistory = createEditHistory(10);
+const runtimeValidationCache = createSnapshotValidationCache();
+const mainHistory = createEditHistory(10, { clone: cloneReadonlySnapshot });
 let historyOwner = null;
 
 // 1 个仿真 tick 对应的真实毫秒；速度只影响“推进多快”，不改变边沿顺序。
@@ -228,6 +230,7 @@ const app = {
     const next = library && library.definitions ? library : { definitions: {} };
     if (change.mutationKind !== 'update-metadata' &&
         JSON.stringify(this.library) !== JSON.stringify(next)) mainHistory.clear();
+    runtimeValidationCache.clear();
     this.library = next;
     syncHistoryTools();
   },
@@ -258,10 +261,10 @@ const app = {
     if (!history) return false;
     const draft = this.draft;
     operationPanelWindows?.releaseAll();
-    const current = draft ? captureDraftHistory(draft) : createSnapshot(this.state, this.evaluation);
+    const current = draft ? captureDraftHistory(draft) : { state: this.state, evaluation: this.evaluation };
     const moved = history.move(direction, current, snapshot => {
       // 主图纸使用与首次 Session 加载相同的只读校验，先验证再替换。
-      const prepared = draft ? null : prepareSnapshotRestore(snapshot, { definitions: this.library });
+      const prepared = draft ? null : prepareSnapshotRestore(snapshot, { definitions: this.library, validationCache: runtimeValidationCache });
       if (prepared && !prepared.ok) {
         toast.show('历史快照无法恢复：' + prepared.reason);
         return false;
@@ -565,6 +568,7 @@ const app = {
   },
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
+    runtimeValidationCache.clear();
     operationPanelWindows?.releaseAll();
     workspace = { ...workspace, state: normalizeNetColors(workspace.state, this.getDefinitions()) };
     if (!(options && options.preserveHistory)) mainHistory.clear();
@@ -572,7 +576,7 @@ const app = {
       const root = rootDraftOf(this.draft);
       root.previous = Object.assign({}, root.previous, {
         state: workspace.state,
-        evaluation: workspace.evaluation,
+        evaluation: sealEvaluation(workspace.evaluation),
         view: workspace.view
       });
       return;
@@ -669,7 +673,7 @@ const app = {
       const history = this.getHistory();
       if (history) history.record(this.draft
         ? captureDraftHistory(this.draft)
-        : createSnapshot(this.state, this.evaluation));
+        : { state: this.state, evaluation: this.evaluation });
     }
     this.state = committed.state;
     this.evaluation = committed.evaluation;
@@ -691,8 +695,7 @@ const app = {
         if (preview.getMode() === 'test') renderDraftPreview();
       }
     }
-    operationPanelEditor?.render(this.draft, this.getDefinitions());
-    syncOperationPanelVisibility();
+    if (!this.draft || removedPortIds.length === 0) syncOperationPanelEditor();
     if (this.overlay.hoverPin) {
       this.setHoverPin(this.overlay.hoverPin, null);
     }
@@ -712,6 +715,13 @@ const app = {
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
   }
 };
+
+let appEvaluation = sealEvaluation(app.evaluation);
+Object.defineProperty(app, 'evaluation', {
+  enumerable: true,
+  get() { return appEvaluation; },
+  set(value) { appEvaluation = sealEvaluation(value); }
+});
 
 function releaseRestoredOperationButtons() {
   const result = releaseInstanceButtons(app.state, {definitions: app.getDefinitions()});
@@ -1264,11 +1274,15 @@ function syncOperationPanelVisibility() {
   }
 }
 
+function syncOperationPanelEditor() {
+  operationPanelEditor?.render(app.draft, app.getDefinitions());
+  syncOperationPanelVisibility();
+}
+
 function syncDraftPanel(...args) {
   workbenchPresentation.syncExpansion();
   const result = panel.syncDraftPanel(...args);
-  operationPanelEditor?.render(app.draft, app.getDefinitions());
-  syncOperationPanelVisibility();
+  syncOperationPanelEditor();
   return result;
 }
 
@@ -1933,6 +1947,9 @@ const sessionUi = createSessionUi(document);
 const sessionStore = createSessionStore({ indexedDB: window.indexedDB });
 session = createSessionController({
   store: sessionStore,
+  onDispose: () => runtimeValidationCache.clear(),
+  captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
+  validateSaveSnapshot: (snapshot, options) => validateSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache }),
   ui: sessionUi,
   tabId: getOrCreateTabId(),
   confirm: function (message, options) {
@@ -1944,6 +1961,15 @@ session = createSessionController({
       cancelLabel: opts.cancelLabel || '取消',
       danger: Boolean(opts.danger)
     });
+  },
+  confirmNew: async function () {
+    const result = await dialog.confirm({
+      title: '新建工作现场？',
+      message: '新建会清空当前工作现场，且无法撤销。勾选后也会删除全部自定义元件及自定义 tab。',
+      confirmLabel: '新建',
+      options: [{ id: 'clear-definitions', label: '清空自定义元件', description: '同时清除自定义 tab，恢复默认空白页', checked: false }]
+    });
+    return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
   getWorkspace: function () {
     if (app.draft) {
@@ -1967,6 +1993,7 @@ session = createSessionController({
   applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件', mutationKind } = {}) {
     boxController.syncLayout();
     app.setLibrary(library, { mutationKind });
+    if (mutationKind === 'clear') boxController.clearCustomLayout();
     if (importedDefinitionIds?.length &&
         boxController.addImportedDefinitions(importedDefinitionIds, importTabLabel)) return;
     refreshComponentSurfaces();
@@ -2124,6 +2151,7 @@ window.addEventListener('pagehide', function (event) {
   if (session && !app.draft) {
     session.notifyCommit();
   }
+  runtimeValidationCache.clear();
   session.pagehide(event);
 });
 document.addEventListener('visibilitychange', function () {

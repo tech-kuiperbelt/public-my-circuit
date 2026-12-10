@@ -9,7 +9,7 @@ import { copyAnchorAt, copyGrid, copySourceOrigin } from './copy-layout.js';
 
 export const BUNDLE_FORMAT = 'my-circuit.bundle';
 export const BUNDLE_VERSION = 1;
-export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
+export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
 
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PLACEMENT_GAP = CELL * 2;

@@ -607,6 +607,16 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     return;
   }
 
+  if (component.type === 'TOGGLE4' || component.type === 'LAMP4') {
+    // 默认左上角标记 bit0 一端；图纸和操作面板共用，随元件旋转。
+    const localToWorld = component.type === 'TOGGLE4' ? toggle4SwitchWorld : lamp4LightWorld;
+    const marker = worldToScreen(localToWorld(component, { x: 2, y: 2 }), view);
+    ctx.beginPath();
+    ctx.arc(marker.x, marker.y, 0.8 * view.scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#dce8ef';
+    ctx.fill();
+  }
+
   if (component.type === 'CONST1') {
     ctx.fillStyle = '#d9f2df';
     ctx.font = 'bold ' + Math.max(9, Math.round(size * 0.55)) + 'px sans-serif';
@@ -615,12 +625,6 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.fillText('1', centerX, centerY);
   } else if (component.type === 'TOGGLE4') {
     const scale = view.scale;
-    // 默认左上角标记 bit0 一端；使用相同的局部坐标变换随元件旋转。
-    const marker = worldToScreen(toggle4SwitchWorld(component, { x: 2, y: 2 }), view);
-    ctx.beginPath();
-    ctx.arc(marker.x, marker.y, 0.8 * scale, 0, Math.PI * 2);
-    ctx.fillStyle = '#dce8ef';
-    ctx.fill();
     for (const item of TOGGLE4_SWITCHES) {
       const center = worldToScreen(toggle4SwitchWorld(component, item), view);
       const on = Boolean(component.bits && component.bits[item.index]);

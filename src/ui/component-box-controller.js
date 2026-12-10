@@ -63,6 +63,15 @@ export function createComponentBoxController(options) {
     getLayout: snapshot,
     getInventory,
     syncLayout,
+    clearCustomLayout: withLatestLayout(() => commit({
+      ...layout,
+      hidden: layout.hidden.filter(key => !key.startsWith('custom:')),
+      positions: Object.fromEntries(Object.entries(layout.positions)
+        .filter(([key]) => !key.startsWith('custom:'))),
+      tabLabels: {},
+      customPages: 1,
+      pendingNewItem: null
+    })),
     canPin: (key, capacity, inventory) => pinStatus(key, capacity, inventory) === 'available',
     addImportedDefinitions: withLatestLayout((definitionIds, tabLabel) => {
       if (!definitionIds.length) return false;

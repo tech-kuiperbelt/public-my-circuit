@@ -5,10 +5,12 @@ function clone(value) {
     : JSON.parse(JSON.stringify(value));
 }
 
-export function createEditHistory(limit = 10) {
+export function createEditHistory(limit = 10, options = {}) {
   if (!Number.isInteger(limit) || limit < 1) {
     throw new RangeError('history limit must be a positive integer');
   }
+  const copy = options.clone || clone;
+  if (typeof copy !== 'function') throw new TypeError('history clone must be a function');
   const undo = [];
   const redo = [];
 
@@ -19,7 +21,7 @@ export function createEditHistory(limit = 10) {
 
   return {
     record(snapshot) {
-      const saved = clone(snapshot);
+      const saved = copy(snapshot);
       append(undo, saved);
       redo.length = 0;
     },
@@ -30,8 +32,8 @@ export function createEditHistory(limit = 10) {
       if (!source.length) return false;
       try {
         // 在恢复前完成两份深拷贝，避免恢复成功后才发现当前快照不可复制。
-        const target = clone(source[source.length - 1]);
-        const savedCurrent = clone(current);
+        const target = copy(source[source.length - 1]);
+        const savedCurrent = copy(current);
         const result = restore(target);
         if (result === false || (result && result.ok === false)) return false;
         source.pop();

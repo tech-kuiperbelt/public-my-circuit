@@ -1,5 +1,6 @@
 // Instance-owned source overrides. This module never evaluates a circuit.
 import { getDefinition } from './definition-source.js';
+import { isValidToggle4Bits } from './entities.js';
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
 const object = x => x && typeof x === 'object' && !Array.isArray(x);
 export const emptyControls = () => ({ sources: {}, children: {} });
@@ -26,6 +27,7 @@ export function applyControlState(state, controls) {
   return { ...state, components };
 }
 export function controlsEqual(a, b) {
+  if (a === undefined && b === undefined) return true;
   function canonical(v) {
     if (Array.isArray(v)) return v.map(canonical);
     if (object(v)) return Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]));
@@ -39,7 +41,7 @@ export function validateControlState(controls, state, definitions, stack = []) {
   for (const [id, value] of Object.entries(controls.sources)) {
     const c = state?.components?.[id];
     if (!c || !['TOGGLE', 'BUTTON', 'TOGGLE4'].includes(c.type)) return false;
-    if (c.type === 'TOGGLE4' ? !Array.isArray(value) || value.length !== 4 || [0,1,2,3].some(i => typeof value[i] !== 'boolean') : typeof value !== 'boolean') return false;
+    if (c.type === 'TOGGLE4' ? !isValidToggle4Bits(value) : typeof value !== 'boolean') return false;
   }
   for (const [id, child] of Object.entries(controls.children)) {
     const c = state?.components?.[id];

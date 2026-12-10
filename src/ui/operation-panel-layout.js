@@ -66,12 +66,21 @@ export function synchronizeOperationPanel(panel, circuit, definitions, columns =
   const ids = new Set(available.map(component => component.id));
   const placed = new Set();
   const occupied = new Set();
+  const relocatedRotations = new Map();
   const items = [];
   for (const item of panel?.items || []) {
     if (!item || !ids.has(item.componentId) || placed.has(item.componentId) ||
         (item.rotation !== undefined && !validRotation(item.rotation)) ||
         !Number.isSafeInteger(item.row) || item.row < 0 ||
-        !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= width) continue;
+        !Number.isSafeInteger(item.column) || item.column < 0) continue;
+    if (item.column >= width) {
+      // 缩列仅重排位置；原布局中的合法朝向仍属于该元件。
+      if (validColumns(panel?.columns) && item.column < panel.columns &&
+          item.rotation && !relocatedRotations.has(item.componentId)) {
+        relocatedRotations.set(item.componentId, item.rotation);
+      }
+      continue;
+    }
     const key = `${item.row}:${item.column}`;
     if (occupied.has(key)) continue;
     items.push({
@@ -86,7 +95,8 @@ export function synchronizeOperationPanel(panel, circuit, definitions, columns =
     if (placed.has(component.id)) continue;
     while (occupied.has(`${Math.floor(slot / width)}:${slot % width}`)) slot += 1;
     const row = Math.floor(slot / width), column = slot % width;
-    items.push({ componentId: component.id, row, column });
+    const rotation = relocatedRotations.get(component.id);
+    items.push({ componentId: component.id, row, column, ...(rotation ? { rotation } : {}) });
     occupied.add(`${row}:${column}`);
     slot += 1;
   }

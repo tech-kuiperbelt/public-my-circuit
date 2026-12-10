@@ -751,8 +751,10 @@ function componentPinContactsValid(state, ids, definitionOptions) {
 }
 
 function touchedWiresValid(state, ids, definitionOptions) {
+  // 最终候选已固定；所有受影响导线共用同一套几何、管脚与 net 索引。
+  const validation = ids.length ? wireValidation(state, definitionOptions) : null;
   for (const id of ids) {
-    if (!checkMovedWire(state, id, state.wires[id].points, definitionOptions).ok) return false;
+    if (!checkMovedWire(state, id, state.wires[id].points, definitionOptions, validation).ok) return false;
   }
   return true;
 }

@@ -6,7 +6,7 @@ import {
   isWireGridPoint,
   pinWorld,
   pointInBounds,
-  segmentOverlapsComponentEdge
+  segmentOverlapsBoundsEdge
 } from './geometry.js';
 import { polylinePoints, simplify } from './wire.js';
 import { REASONS } from './reasons.js';
@@ -32,9 +32,9 @@ function dirKey(dir) {
   return dir.x + ',' + dir.y;
 }
 
-function isInsideComponent(point, components, definitionOptions = {}) {
-  for (const component of components) {
-    if (pointInBounds(point, componentBounds(component, definitionOptions.definitions), false)) {
+function isInsideComponent(point, boundsList) {
+  for (const bounds of boundsList) {
+    if (pointInBounds(point, bounds, false)) {
       return true;
     }
   }
@@ -175,7 +175,7 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
     return state.components[id];
   });
 
-  const componentList = components.slice();
+  const boundsList = components.map(component => componentBounds(component, definitionOptions.definitions));
 
   const pinSet = new Set();
   const pinClearance = new Set();
@@ -212,8 +212,7 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
   }
 
   const edgePenalty = new Set();
-  for (const component of components) {
-    const bounds = componentBounds(component, definitionOptions.definitions);
+  for (const bounds of boundsList) {
     const x0 = bounds.x;
     const y0 = bounds.y;
     const x1 = bounds.x + bounds.w;
@@ -228,7 +227,7 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
     }
   }
 
-  return { componentList, pinSet, pinClearance, exactWire, clearance, edgePenalty };
+  return { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty };
 }
 
 // 严格校验：路径与其它导线的每一个接触点都必须是“直穿 + 垂直 + 非顶点/端点 + 单线”。
@@ -292,10 +291,10 @@ export function route(state, start, goal, opts) {
   }
 
   const obstacles = buildObstacles(state, ignoreNetOf, { definitions: (opts || {}).definitions });
-  const { componentList, pinSet, pinClearance, exactWire, clearance, edgePenalty } = obstacles;
+  const { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty } = obstacles;
   const { meta, gateDirs } = buildWireMeta(state);
 
-  if (isInsideComponent(start, componentList, { definitions: (opts || {}).definitions }) || isInsideComponent(goal, componentList, { definitions: (opts || {}).definitions })) {
+  if (isInsideComponent(start, boundsList) || isInsideComponent(goal, boundsList)) {
     return { ok: false, reason: REASONS.BLOCKED_BY_COMPONENT };
   }
 
@@ -325,13 +324,13 @@ export function route(state, start, goal, opts) {
     return Boolean(set && set.has(dirKey(dir)));
   }
 
-  function blocked(x, y, dir, useCrossing, definitionOptions = {}) {
-    if (isInsideComponent({ x, y }, componentList, { definitions: definitionOptions.definitions })) {
+  function blocked(x, y, dir, useCrossing) {
+    if (isInsideComponent({ x, y }, boundsList)) {
       return true;
     }
     const previous = { x: x - dir.x, y: y - dir.y };
-    for (const component of componentList) {
-      if (segmentOverlapsComponentEdge(previous, { x, y }, component, { definitions: definitionOptions.definitions })) {
+    for (const bounds of boundsList) {
+      if (segmentOverlapsBoundsEdge(previous, { x, y }, bounds)) {
         return true;
       }
     }
@@ -364,7 +363,7 @@ export function route(state, start, goal, opts) {
     return exactWire.has(key) && isGate(x, y, dir) ? CROSS_COST : 0;
   }
 
-  function search(margin, useCrossing, definitionOptions = {}) {
+  function search(margin, useCrossing) {
     if (startX === goalX && startY === goalY) {
       return { ok: true, points: [{ x: startX, y: startY }] };
     }
@@ -387,7 +386,7 @@ export function route(state, start, goal, opts) {
       const step = DIRECTIONS[dir];
       const nx = startX + step.x;
       const ny = startY + step.y;
-      if (!inBounds(nx, ny) || blocked(nx, ny, step, useCrossing, { definitions: definitionOptions.definitions })) {
+      if (!inBounds(nx, ny) || blocked(nx, ny, step, useCrossing)) {
         continue;
       }
       const key = stateKey(nx, ny, dir);
@@ -432,7 +431,7 @@ export function route(state, start, goal, opts) {
         const step = DIRECTIONS[dir];
         const nx = node.x + step.x;
         const ny = node.y + step.y;
-        if (!inBounds(nx, ny) || blocked(nx, ny, step, useCrossing, { definitions: definitionOptions.definitions })) {
+        if (!inBounds(nx, ny) || blocked(nx, ny, step, useCrossing)) {
           continue;
         }
         const turn = dir === node.dir ? 0 : 1;
@@ -467,7 +466,7 @@ export function route(state, start, goal, opts) {
 
   for (const margin of margins) {
     if (allowCrossing) {
-      const relaxed = search(margin, true, { definitions: options.definitions });
+      const relaxed = search(margin, true);
       if (relaxed.ok && validateCrossingsWithMeta(meta, relaxed.points)) {
         return relaxed;
       }
@@ -475,7 +474,7 @@ export function route(state, start, goal, opts) {
         return { ok: false, reason: REASONS.NO_ROUTE };
       }
     }
-    const strict = search(margin, false, { definitions: options.definitions });
+    const strict = search(margin, false);
     if (strict.ok) {
       return strict;
     }

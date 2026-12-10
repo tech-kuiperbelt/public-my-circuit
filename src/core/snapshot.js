@@ -2,6 +2,8 @@ import { applyControlState, controlsEqual, validateControlState } from './contro
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
 import { netConnectionSignature } from './topology-signature.js';
+import { prepareSnapshotValidationCache } from './snapshot-validation-cache.js';
+export { createSnapshotValidationCache } from './snapshot-validation-cache.js';
 // L2 运行状态快照：完整 state + evaluation 的构造与只读验证。
 // M6 后续持久化记录（schemaVersion/view）由 L3 负责；这里不引入第二个版本号，
 // 也不调用 evaluateDynamic，避免验证本身推进引擎或产生额外时钟边沿。
@@ -122,7 +124,21 @@ function validateEnd(state, end, path, definitions) {
   return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
 }
 
-function validateState(state, options) {
+function validateState(state, options, validation) {
+  if (!isObject(state)) return validateStateShape(state, options);
+  const mode = Boolean(options && options.includeBarePins);
+  let modes = validation.states.get(state);
+  if (modes && modes.has(mode)) return modes.get(mode);
+  const result = validateStateShape(state, options);
+  if (!modes) {
+    modes = new Map();
+    validation.states.set(state, modes);
+  }
+  modes.set(mode, result);
+  return result;
+}
+
+function validateStateShape(state, options) {
   const definitions = options && options.definitions;
   const includeBarePins = Boolean(options && options.includeBarePins);
   if (!isObject(state)) {
@@ -310,7 +326,7 @@ function validateCycle(cycle) {
 // A nested runtime failure has no local cycle: its full attempted child
 // evaluation supplies the next boundary, ending at a real cycle (or budget).
 // This is read-only validation, never a replay of the simulator.
-function validateRuntimeFailure(evaluation, state, options) {
+function validateRuntimeFailure(evaluation, state, options, validation) {
   const failure = evaluation.failure;
   if (failure === undefined) return { ok: true };
   if (!isObject(failure) || failure.kind !== 'runtime' ||
@@ -350,7 +366,7 @@ function validateRuntimeFailure(evaluation, state, options) {
   }
   const definitions = options && options.definitions;
   const definition = getDefinition(definitions, component.definitionId);
-  const innerState = validateState(definition.circuit, { definitions, includeBarePins: true });
+  const innerState = validateState(definition.circuit, { definitions, includeBarePins: true }, validation);
   if (!innerState.ok) {
     return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'failure.inner.state');
   }
@@ -359,15 +375,19 @@ function validateRuntimeFailure(evaluation, state, options) {
     includeBarePins: true,
     controlState: component.controlState,
     externalInputs: externalInputsForInstance(evaluation, id, definition)
-  });
+  }, validation, true);
   if (!checked.ok) {
     return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'failure.inner.' + checked.detail);
   }
   return { ok: true };
 }
 
-function validateEvaluation(evaluation, state, built, options) {
+function validateEvaluation(evaluation, state, built, options, validation, cacheable = false) {
   if (!validateControlState(options?.controlState, state, options?.definitions)) return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, "controlState");
+  const circuit = state;
+  const cache = cacheable ? validation.evaluations : null;
+  const cacheKey = cache ? cache.key(evaluation, options) : null;
+  if (cache && cache.has(evaluation, circuit, cacheKey)) return { ok: true };
   state = applyControlState(state, options?.controlState);
   const definitions = options && options.definitions;
   const externalInputs = (options && options.externalInputs) || [];
@@ -576,7 +596,7 @@ function validateEvaluation(evaluation, state, built, options) {
       const innerState = validateState(definition.circuit, {
         definitions,
         includeBarePins: true
-      });
+      }, validation);
       if (!innerState.ok) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.state');
       }
@@ -595,7 +615,7 @@ function validateEvaluation(evaluation, state, built, options) {
         includeBarePins: true,
         controlState: entry.controlState,
         externalInputs: innerExternal
-      });
+      }, validation, true);
       if (!innerResult.ok) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.' + innerResult.detail);
       }
@@ -618,7 +638,7 @@ function validateEvaluation(evaluation, state, built, options) {
     }
   }
 
-  const failureResult = validateRuntimeFailure(evaluation, state, options);
+  const failureResult = validateRuntimeFailure(evaluation, state, options, validation);
   if (!failureResult.ok) return failureResult;
 
   if (evaluation.status === 'stable') {
@@ -650,6 +670,7 @@ function validateEvaluation(evaluation, state, built, options) {
   if (evaluation.trace !== undefined && !Array.isArray(evaluation.trace)) {
     return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'trace');
   }
+  if (cache) cache.remember(evaluation, circuit, cacheKey);
   return { ok: true };
 }
 
@@ -667,11 +688,18 @@ export function validateSnapshot(snapshot, options) {
       !hasOwn(snapshot, 'evaluation')) {
     return fail(SNAPSHOT_REASONS.INVALID_SNAPSHOT, 'snapshot');
   }
-  const stateResult = validateState(snapshot.state, options);
+  // Definition circuits repeat across independent instances. Only their read-only
+  // shape/net results are shared; every instance evaluation is still checked.
+  // This context belongs to one call, so later edits cannot reuse stale results.
+  const validation = {
+    states: new WeakMap(),
+    evaluations: prepareSnapshotValidationCache(options?.validationCache, options?.definitions, snapshot.state)
+  };
+  const stateResult = validateState(snapshot.state, options, validation);
   if (!stateResult.ok) {
     return stateResult;
   }
-  const evaluationResult = validateEvaluation(snapshot.evaluation, snapshot.state, stateResult.built, options);
+  const evaluationResult = validateEvaluation(snapshot.evaluation, snapshot.state, stateResult.built, options, validation);
   if (!evaluationResult.ok) {
     return evaluationResult;
   }

@@ -319,16 +319,22 @@ export function createSessionStore(options = {}) {
     const tabId = input && input.tabId;
     const instanceId = input && input.instanceId;
     const expectedRevision = input && input.expectedRevision;
+    const clearDefinitions = input && input.clearDefinitions === true;
     if (!isObject(input) || !isInteger(expectedRevision) || expectedRevision < 0) {
       return Promise.resolve({ ok: false, reason: 'INVALID_REVISION' });
+    }
+    if (clearDefinitions && (!isInteger(input.expectedLibraryRevision) || input.expectedLibraryRevision < 0)) {
+      return Promise.resolve({ ok: false, reason: 'INVALID_REVISION', detail: 'library' });
     }
     return write(function (store, transaction, settle) {
       let session;
       let owner;
+      let library;
       let sessionReady = false;
       let ownerReady = false;
+      let libraryReady = !clearDefinitions;
       function check() {
-        if (!sessionReady || !ownerReady) {
+        if (!sessionReady || !ownerReady || !libraryReady) {
           return;
         }
         if (!owner || owner.tabId !== tabId || owner.instanceId !== instanceId) {
@@ -342,6 +348,24 @@ export function createSessionStore(options = {}) {
           transaction.abort();
           return;
         }
+        if (clearDefinitions) {
+          if (library && library.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+            settle({ ok: false, reason: 'INCOMPATIBLE_LIBRARY' });
+            transaction.abort();
+            return;
+          }
+          if (library && (!isObject(library.definitions) || !isInteger(library.revision) || library.revision < 0)) {
+            settle({ ok: false, reason: 'CORRUPT_LIBRARY' });
+            transaction.abort();
+            return;
+          }
+          const currentLibraryRevision = library ? library.revision : 0;
+          if (currentLibraryRevision !== input.expectedLibraryRevision) {
+            settle({ ok: false, reason: 'REVISION', detail: 'library', latestRevision: currentLibraryRevision });
+            transaction.abort();
+            return;
+          }
+        }
         const next = {
           schemaVersion: SESSION_SCHEMA_VERSION,
           revision: currentRevision + 1,
@@ -353,9 +377,17 @@ export function createSessionStore(options = {}) {
           view: input.view
         };
         try {
+          const nextLibrary = clearDefinitions ? {
+            schemaVersion: LIBRARY_SCHEMA_VERSION,
+            revision: (library ? library.revision : 0) + 1,
+            definitions: {},
+            savedAt: next.savedAt
+          } : null;
           store.put(next, SESSION_KEY);
+          if (nextLibrary) store.put(nextLibrary, LIBRARY_KEY);
           store.put(Object.assign({}, owner, { expiresAt: now() + leaseMs }), OWNER_KEY);
-          settle({ ok: true, revision: next.revision, savedAt: next.savedAt });
+          settle({ ok: true, revision: next.revision, savedAt: next.savedAt,
+            ...(nextLibrary ? { library: nextLibrary, libraryRevision: nextLibrary.revision } : {}) });
         } catch (error) {
           settle({ ok: false, error: errorInfo(error) });
           try { transaction.abort(); } catch (abortError) { /* ignore */ }
@@ -381,6 +413,18 @@ export function createSessionStore(options = {}) {
         settle({ ok: false, error: errorInfo(ownerRequest.error) });
         transaction.abort();
       };
+      if (clearDefinitions) {
+        const libraryRequest = store.get(LIBRARY_KEY);
+        libraryRequest.onsuccess = function () {
+          library = libraryRequest.result;
+          libraryReady = true;
+          check();
+        };
+        libraryRequest.onerror = function () {
+          settle({ ok: false, error: errorInfo(libraryRequest.error) });
+          transaction.abort();
+        };
+      }
     });
   }
 
