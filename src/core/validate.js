@@ -7,7 +7,6 @@ import {
   pinWorld
 } from './geometry.js';
 import { buildNets } from './nets.js';
-import { addWire } from './state.js';
 import { REASONS } from './reasons.js';
 
 function ok() {
@@ -168,10 +167,6 @@ function endNetId(built, end) {
   return undefined;
 }
 
-function clone(value) {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-}
-
 // 纯拓扑判定：不涉及几何/布线。命中即按 a→e 顺序返回。
 export function checkConnect(state, endA, endB, definitionOptions = {}) {
   const ends = [endA, endB];
@@ -200,13 +195,41 @@ export function checkConnect(state, endA, endB, definitionOptions = {}) {
     return reject(REASONS.PURE_WIRE_LOOP);
   }
 
-  const draft = clone(state);
-  const probeId = addWire(draft, [], clone(endA), clone(endB));
-  const next = buildNets(draft, { definitions: definitionOptions.definitions });
-  const merged = next.nets.find(function (net) {
-    return net.wireIds.indexOf(probeId) !== -1;
-  });
-  if (merged && merged.driverPins.length >= 2) {
+  const drivers = new Set();
+  for (const end of ends) {
+    if (!end) {
+      continue;
+    }
+    if (end.kind === 'junction') {
+      const netId = current.netIdOfWire[end.wireId];
+      if (netId !== undefined) {
+        const net = current.nets.find(function (item) {
+          return item.id === netId;
+        });
+        if (net) {
+          for (const driver of net.driverPins) {
+            drivers.add(driver.componentId + ':' + driver.pinId);
+          }
+        }
+      }
+    } else if (end.kind === 'pin') {
+      const component = state.components[end.componentId];
+      if (component) {
+        const defs = componentPins(component, definitionOptions.definitions);
+        if (defs) {
+          for (const def of defs) {
+            if (def.id === end.pinId) {
+              if (def.dir === 'out') {
+                drivers.add(end.componentId + ':' + end.pinId);
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  if (drivers.size >= 2) {
     return reject(REASONS.SECOND_DRIVER);
   }
 

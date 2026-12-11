@@ -6,7 +6,6 @@ import {
   pinWorld,
   snapToWireGrid
 } from '../core/geometry.js';
-import { isPinConnected } from '../core/validate.js';
 import { frameLabelRect, frameScreenRect } from './frame.js';
 
 function scaleOf(view) {
@@ -54,8 +53,29 @@ export function hitButtonSwitch(component, world, definitionOptions = {}) {
   return hitCenterSwitch(component, world, 'BUTTON', definitionOptions);
 }
 
+export function collectConnectedPins(wires) {
+  const connected = new Set();
+  if (!wires) {
+    return connected;
+  }
+  for (const wireId of Object.keys(wires)) {
+    const wire = wires[wireId];
+    if (!wire) {
+      continue;
+    }
+    if (wire.endA && wire.endA.kind === 'pin') {
+      connected.add(wire.endA.componentId + ':' + wire.endA.pinId);
+    }
+    if (wire.endB && wire.endB.kind === 'pin') {
+      connected.add(wire.endB.componentId + ':' + wire.endB.pinId);
+    }
+  }
+  return connected;
+}
+
 function nearestPinWhere(state, view, world, wantConnected, definitionOptions = {}) {
   const tolerance = hitTolerance(view);
+  let connectedPins = definitionOptions.connectedPins || null;
   let best = null;
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
@@ -66,7 +86,10 @@ function nearestPinWhere(state, view, world, wantConnected, definitionOptions = 
       if (dist > tolerance) {
         continue;
       }
-      const connected = isPinConnected(state, componentId, def.id);
+      if (!connectedPins) {
+        connectedPins = collectConnectedPins(state.wires);
+      }
+      const connected = connectedPins.has(componentId + ':' + def.id);
       if (wantConnected !== undefined && connected !== wantConnected) {
         continue;
       }
@@ -117,7 +140,7 @@ export function nearestAnnotatable(state, view, world, definitionOptions = {}) {
 
 // 最近的引脚（不区分是否已接线），附带 connected 标记。
 export function nearestPin(state, view, world, definitionOptions = {}) {
-  const best = nearestPinWhere(state, view, world, undefined, { definitions: definitionOptions.definitions });
+  const best = nearestPinWhere(state, view, world, undefined, definitionOptions);
   if (!best) {
     return null;
   }
@@ -381,17 +404,22 @@ function nearestWireEnd(state, world, kind, tolerance, excludeWireId) {
 }
 
 // 最近的线身投影 4 单位网格点；接受内部折点，排除整根线的首尾。
-export function nearestWirePoint(state, view, world) {
+export function nearestWirePoint(state, view, world, options) {
   const tolerance = hitTolerance(view);
+  const excludeWireId = options && options.excludeWireId;
   let best = null;
   for (const wireId of Object.keys(state.wires)) {
+    if (excludeWireId !== undefined && wireId === excludeWireId) {
+      continue;
+    }
     const wire = state.wires[wireId];
     const points = wire && wire.points;
     if (!points || points.length < 2) {
       continue;
     }
 
-    for (const point of points.slice(1, -1)) {
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const point = points[i];
       const dist = distance(world, point);
       if (dist <= tolerance && (!best || dist < best.dist)) {
         best = { anchor: { kind: 'junction', wireId, point: { ...point } }, dist };
@@ -448,17 +476,47 @@ export function nearestWirePoint(state, view, world) {
 
 // 命中优先级：未接线引脚 > 线身 > 已接线引脚。
 export function resolveAnchor(state, view, world, definitionOptions = {}) {
-  const unconnected = nearestPinWhere(state, view, world, false, { definitions: definitionOptions.definitions });
-  if (unconnected) {
-    return unconnected.anchor;
+  const tolerance = hitTolerance(view);
+  let connectedPins = definitionOptions.connectedPins || null;
+  let bestUnconnected = null;
+  let bestConnected = null;
+  for (const componentId of Object.keys(state.components)) {
+    const component = state.components[componentId];
+    const defs = componentPins(component, definitionOptions.definitions) || [];
+    for (const def of defs) {
+      const point = pinWorld(component, def.id, definitionOptions.definitions);
+      const dist = distance(world, point);
+      if (dist > tolerance) {
+        continue;
+      }
+      if (!connectedPins) {
+        connectedPins = collectConnectedPins(state.wires);
+      }
+      const connected = connectedPins.has(componentId + ':' + def.id);
+      if (!connected) {
+        if (!bestUnconnected || dist < bestUnconnected.dist) {
+          bestUnconnected = {
+            anchor: { kind: 'pin', componentId, pinId: def.id, point },
+            dist
+          };
+        }
+      } else if (!bestUnconnected && (!bestConnected || dist < bestConnected.dist)) {
+        bestConnected = {
+          anchor: { kind: 'pin', componentId, pinId: def.id, point },
+          dist
+        };
+      }
+    }
+  }
+  if (bestUnconnected) {
+    return bestUnconnected.anchor;
   }
   const wire = nearestWirePoint(state, view, world);
   if (wire) {
     return wire.anchor;
   }
-  const connected = nearestPinWhere(state, view, world, true, { definitions: definitionOptions.definitions });
-  if (connected) {
-    return connected.anchor;
+  if (bestConnected) {
+    return bestConnected.anchor;
   }
   return null;
 }

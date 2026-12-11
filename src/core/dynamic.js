@@ -1,5 +1,14 @@
 import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
+import {
+  compileDefinitionTopology,
+  computeHasFeedback,
+  getDefinitionCompactSchema,
+  getDefinitionStaticTables,
+  readPortSpecValue
+} from './definition-topology.js';
 import { netConnectionSignature } from './topology-signature.js';
+import { freezeTrustedNode, isSealedEvaluation, sealEvaluation } from './readonly-evaluation.js';
+export { getDefinitionCompactSchema, getDefinitionStaticTables };
 // Breadth-first digital simulation. All pending components read one boundary
 // snapshot, then commit together; static fixed-point analysis never participates.
 //
@@ -24,6 +33,8 @@ export const DEFAULT_DYNAMIC_LIMITS = Object.freeze({
   historyBudget: 8 * 1024 * 1024
 });
 const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
+const EMPTY_OBJECT = sealEvaluation({});
+const EMPTY_ARRAY = sealEvaluation([]);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const bit = value => value === 1 ? 1 : 0;
 
@@ -66,7 +77,17 @@ function compactFailure(result) {
   return compact;
 }
 
-function outputVectorSignature(evaluation, definition, definitions) {
+const childSignatureCache = new WeakMap();
+
+function outputVectorSignature(evaluation, definition, definitions, compiled) {
+  if (compiled) {
+    let out = '';
+    const specs = compiled.outputPortSpecs;
+    for (let i = 0; i < specs.length; i += 1) {
+      out += readPortSpecValue(evaluation, specs[i]);
+    }
+    return out;
+  }
   const built = definitionBuilt(definition, definitions);
   return outputPorts(definition).map(function (port) {
     return portValue(evaluation, definition, port, built);
@@ -75,39 +96,75 @@ function outputVectorSignature(evaluation, definition, definitions) {
 
 // Semantic signature contains only logic state: outputs, pending frontier and
 // nested instance state. Stats, traces, call counts and timing are excluded.
-function semanticSignature(evaluation, state, definitions, stack) {
+function semanticSignatureWithCycle(evaluation, state, definitions, stack, compiled) {
   const seen = stack || new Set();
-  const ids = Object.keys(state.components).sort();
-  let signature = ids.map(function (id) {
+  const ids = compiled ? compiled.ids : Object.keys(state.components).sort();
+  let hitCycle = false;
+  let head = '';
+  const pendingArr = evaluation.pending || [];
+  const pendingLen = pendingArr.length;
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i];
     const component = state.components[id];
     if (isCustom(component)) {
       const entry = evaluation.internal && evaluation.internal[id];
       if (!entry || seen.has(entry.definitionId)) {
-        return 'C';
+        if (entry && seen.has(entry.definitionId)) hitCycle = true;
+        head += 'C';
+      } else {
+        const definition = getDefinition(definitions, entry.definitionId);
+        if (!definition) {
+          head += '?';
+        } else {
+          const sub = customEntrySignature(entry, definition, definitions, seen);
+          if (sub.hitCycle) hitCycle = true;
+          head += 'C' + sub.signature;
+        }
       }
-      const definition = getDefinition(definitions, entry.definitionId);
-      if (!definition) {
-        return '?';
-      }
-      const nextSeen = new Set(seen);
-      nextSeen.add(entry.definitionId);
-      return 'C' + outputVectorSignature(entry.evaluation, definition, definitions) +
-        '/' + semanticSignature(entry.evaluation, definition.circuit, definitions, nextSeen);
+    } else if (component.type === 'TOGGLE4') {
+      const pv = evaluation.pinValue;
+      head += '' + pv[id + ':out0'] + pv[id + ':out1'] + pv[id + ':out2'] + pv[id + ':out3'];
+    } else {
+      head += own(evaluation.componentOutput, id) ? evaluation.componentOutput[id] : '-';
     }
-    if (component.type === 'TOGGLE4') {
-      return componentPins(component).map(pin => evaluation.pinValue[id + ':' + pin.id]).join('');
+  }
+  let tail = '|';
+  if (pendingLen === 0) {
+    tail += '0'.repeat(ids.length);
+  } else {
+    for (let i = 0; i < ids.length; i += 1) {
+      tail += pendingArr.indexOf(ids[i]) !== -1 ? '1' : '0';
     }
-    return own(evaluation.componentOutput, id) ? evaluation.componentOutput[id] : '-';
-  }).join('');
-  signature += '|' + ids.map(function (id) {
-    return (evaluation.pending || []).indexOf(id) !== -1 ? '1' : '0';
-  }).join('');
-  return signature;
+  }
+  return { signature: head + tail, hitCycle };
 }
 
-function initialInnerEvaluation(definition) {
+function customEntrySignature(entry, definition, definitions, seen) {
+  let byDef = childSignatureCache.get(entry.evaluation);
+  if (byDef && byDef.has(definition)) {
+    return { signature: byDef.get(definition), hitCycle: false };
+  }
+  const nextSeen = new Set(seen);
+  nextSeen.add(entry.definitionId);
+  const compiled = compileDefinitionTopology(definition, definitions);
+  const inner = semanticSignatureWithCycle(entry.evaluation, definition.circuit, definitions, nextSeen, compiled);
+  const signature = outputVectorSignature(entry.evaluation, definition, definitions, compiled) + '/' + inner.signature;
+  if (!inner.hitCycle && entry.evaluation && typeof entry.evaluation === 'object') {
+    if (!byDef) {
+      byDef = new Map();
+      childSignatureCache.set(entry.evaluation, byDef);
+    }
+    byDef.set(definition, signature);
+  }
+  return { signature, hitCycle: inner.hitCycle };
+}
+
+function initialInnerEvaluation(definition, shareStaticTables) {
   if (!definition || !definition.initialEvaluation) {
     return null;
+  }
+  if (shareStaticTables && isSealedEvaluation(definition.initialEvaluation)) {
+    return definition.initialEvaluation;
   }
   return clone(definition.initialEvaluation);
 }
@@ -181,134 +238,338 @@ function oscillatingFeedback(built, lastChangedRound, startRound) {
   return { componentIds: componentIds.sort(), netIds: netIds.sort() };
 }
 
+function buildRoundSignature(
+  ids, state, componentOutput, pinValue, pending, hasToggle4,
+  hasCustom, customIds, internal, compiled, definitions, emptySeen
+) {
+  let sigHead = '';
+  if (!hasToggle4) {
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      sigHead += own(componentOutput, id) ? componentOutput[id] : '-';
+    }
+  } else {
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      if (state.components[id].type === 'TOGGLE4') {
+        sigHead += '' + pinValue[id + ':out0'] + pinValue[id + ':out1'] +
+          pinValue[id + ':out2'] + pinValue[id + ':out3'];
+      } else {
+        sigHead += own(componentOutput, id) ? componentOutput[id] : '-';
+      }
+    }
+  }
+  let sigPending = '|';
+  for (let i = 0; i < ids.length; i += 1) {
+    sigPending += pending.has(ids[i]) ? '1' : '0';
+  }
+  let signature = sigHead + sigPending;
+  if (hasCustom) {
+    let sigCustom = '|';
+    for (let i = 0; i < customIds.length; i += 1) {
+      if (i > 0) sigCustom += '|';
+      const id = customIds[i];
+      const entry = internal[id];
+      if (!entry) {
+        sigCustom += '-';
+        continue;
+      }
+      const definition = compiled
+        ? compiled.customSpecById.get(id).definition
+        : getDefinition(definitions, entry.definitionId);
+      if (!definition) {
+        sigCustom += '?';
+        continue;
+      }
+      sigCustom += customEntrySignature(entry, definition, definitions, emptySeen).signature;
+    }
+    signature += sigCustom;
+  }
+  return signature;
+}
+
+function sealStableEvaluationResult(result, hasCustom) {
+  freezeTrustedNode(result.componentOutput);
+  freezeTrustedNode(result.componentTypes);
+  freezeTrustedNode(result.pinValue);
+  freezeTrustedNode(result.netValue);
+  freezeTrustedNode(result.lampOn);
+  freezeTrustedNode(result.inputDrivers);
+  freezeTrustedNode(result.inputConnections);
+  freezeTrustedNode(result.pending);
+  freezeTrustedNode(result.stats);
+  if (hasCustom) {
+    const internal = result.internal;
+    for (const id of Object.keys(internal)) {
+      const entry = internal[id];
+      if (isSealedEvaluation(entry)) continue;
+      if (isSealedEvaluation(entry.evaluation) && entry.controlState === undefined) {
+        freezeTrustedNode(entry);
+      } else {
+        sealEvaluation(entry);
+      }
+    }
+    freezeTrustedNode(internal);
+  }
+  return freezeTrustedNode(result);
+}
+
 export function evaluateDynamic(state, previous, limits, options) {
   const opts = options || {};
   const definitions = opts.definitions;
-  if (!validateControlState(opts.controlState, state, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
+  if (!opts._controlStateValidated && !validateControlState(opts.controlState, state, definitions)) {
+    return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
+  }
+  const shareStaticTables = opts.shareStaticTables === true;
+  const sealResult = opts.sealResult === true;
+  const compiled = opts._compiledDefinition && opts.includeBarePins === true
+    ? compileDefinitionTopology(opts._compiledDefinition, definitions)
+    : null;
   state = applyControlState(state, opts.controlState);
   const includeBarePins = opts.includeBarePins === true;
-  const bounds = Object.assign({}, DEFAULT_DYNAMIC_LIMITS, limits || {});
-  for (const key of Object.keys(DEFAULT_DYNAMIC_LIMITS)) {
-    if (!Number.isFinite(bounds[key]) || bounds[key] < 0) throw new Error('Invalid dynamic budget: ' + key);
+  let bounds = DEFAULT_DYNAMIC_LIMITS;
+  if (limits) {
+    bounds = Object.assign({}, DEFAULT_DYNAMIC_LIMITS, limits);
+    for (const key of Object.keys(DEFAULT_DYNAMIC_LIMITS)) {
+      if (!Number.isFinite(bounds[key]) || bounds[key] < 0) throw new Error('Invalid dynamic budget: ' + key);
+    }
   }
-  const built = buildNets(state, { definitions, includeBarePins });
-  if (built.nets.some(net => net.driverPins.length > 1)) return { ok: false, reason: 'SECOND_DRIVER' };
-  const netsById = new Map(built.nets.map(net => [net.id, net]));
-  const ids = Object.keys(state.components).sort();
-  const gates = ids.filter(id => isGate(state.components[id]));
-  const hasCustom = ids.some(id => isCustom(state.components[id]));
-  const componentOutput = {}, componentTypes = {}, pinValue = {}, netValue = {};
-  const inputDrivers = {}, inputConnections = {}, lampOn = {};
+  const built = compiled ? compiled.built : buildNets(state, { definitions, includeBarePins });
+  if (!compiled && built.nets.some(net => net.driverPins.length > 1)) return { ok: false, reason: 'SECOND_DRIVER' };
+  const netsById = compiled ? compiled.netsById : new Map(built.nets.map(net => [net.id, net]));
+  const ids = compiled ? compiled.ids : Object.keys(state.components).sort();
+  const gates = compiled ? compiled.gates : ids.filter(id => isGate(state.components[id]));
+  const hasCustom = compiled ? compiled.hasCustom : ids.some(id => isCustom(state.components[id]));
+  const componentOutput = (sealResult && compiled && compiled.outIds.length === 0) ? EMPTY_OBJECT : {};
+  const pinValue = {};
+  const netValue = {};
+  const lampOn = (sealResult && compiled && compiled.lampIds.length === 0) ? EMPTY_OBJECT : {};
+  const componentTypes = compiled
+    ? (shareStaticTables ? compiled.staticComponentTypes : { ...compiled.staticComponentTypes })
+    : {};
+  const inputDrivers = compiled
+    ? (shareStaticTables ? compiled.staticInputDrivers : { ...compiled.staticInputDrivers })
+    : {};
+  const inputConnections = compiled
+    ? (shareStaticTables ? compiled.staticInputConnections : { ...compiled.staticInputConnections })
+    : {};
   const internal = {};
   const old = previous || {};
   const oldInternal = old.internal && typeof old.internal === 'object' ? old.internal : {};
-  const pending = new Set((old.pending || []).filter(id => state.components[id] && isGate(state.components[id])));
-  const consumers = new Map();
-  const netsByDriver = new Map();
+  const pending = new Set();
+  if (old.pending && old.pending.length > 0) {
+    for (let i = 0; i < old.pending.length; i += 1) {
+      const pid = old.pending[i];
+      if (state.components[pid] && isGate(state.components[pid])) pending.add(pid);
+    }
+  }
+  const consumers = compiled ? compiled.consumers : new Map();
+  const netsByDriver = compiled ? compiled.netsByDriver : new Map();
   const stats = { rounds: 0, gateEvals: 0, events: 0, outputChanges: 0, peakPending: 0, historyBytes: 0 };
   const tracing = opts.trace === true;
   const trace = tracing ? [] : undefined;
+  const defStack = opts._sharedDefStack || (opts.definitionStack ? opts.definitionStack.slice() : []);
 
-  for (const id of ids) {
-    const component = state.components[id];
-    const pins = componentPins(component, definitions);
-    if (!pins) {
-      return {
-        ok: false,
-        reason: isCustom(component) ? 'INVALID_DEFINITION' : 'ILLEGAL_GEOMETRY',
-        detail: isCustom(component) ? component.definitionId : component.type
-      };
+  if (compiled) {
+    const specs = compiled.componentSpecs;
+    const oldTypes = old.componentTypes;
+    const oldOut = old.componentOutput;
+    const sameTypes = oldTypes === componentTypes;
+    for (let i = 0; i < specs.length; i += 1) {
+      const spec = specs[i];
+      const id = spec.id;
+      const component = state.components[id];
+      if (spec.kind === 'custom') {
+        const definition = spec.definition;
+        const inheritedEntry = oldInternal[id];
+        const inherited = Boolean(
+          inheritedEntry &&
+          inheritedEntry.definitionId === spec.definitionId &&
+          inheritedEntry.evaluation &&
+          inheritedEntry.evaluation.ok === true &&
+          inheritedEntry.evaluation.status === 'stable' &&
+          Array.isArray(inheritedEntry.evaluation.pending) &&
+          inheritedEntry.evaluation.pending.length === 0
+        );
+        const innerEvaluation = inherited
+          ? inheritedEntry.evaluation
+          : initialInnerEvaluation(definition, shareStaticTables);
+        if (!innerEvaluation) {
+          return { ok: false, reason: 'INVALID_DEFINITION', detail: spec.definitionId + ':initialEvaluation' };
+        }
+        internal[id] = { definitionId: spec.definitionId, evaluation: innerEvaluation };
+        if (inheritedEntry && inheritedEntry.controlState !== undefined) {
+          internal[id].controlState = inheritedEntry.controlState;
+        }
+        if (component.controlState !== undefined &&
+            !validateControlState(component.controlState, definition.circuit, definitions)) {
+          return { ok: false, reason: 'INVALID_INSTANCE_CONTROL' };
+        }
+        if (!controlsEqual(component.controlState, inheritedEntry && inheritedEntry.controlState)) {
+          pending.add(id);
+        }
+        const outSpecs = spec.outPortSpecs;
+        for (let j = 0; j < outSpecs.length; j += 1) {
+          const op = outSpecs[j];
+          pinValue[op.key] = readPortSpecValue(innerEvaluation, op);
+        }
+        const inSpecs = spec.inPortSpecs;
+        for (let j = 0; j < inSpecs.length; j += 1) {
+          pinValue[inSpecs[j].key] = 0;
+        }
+        if (!inherited) pending.add(id);
+        continue;
+      }
+      if (spec.kind === 'toggle4') {
+        const outKeys = spec.outKeys;
+        const bits = component.bits;
+        pinValue[outKeys[0]] = bits[0] ? 1 : 0;
+        pinValue[outKeys[1]] = bits[1] ? 1 : 0;
+        pinValue[outKeys[2]] = bits[2] ? 1 : 0;
+        pinValue[outKeys[3]] = bits[3] ? 1 : 0;
+        continue;
+      }
+      if (spec.kind === 'lamp') {
+        pinValue[spec.inKey] = 0;
+        continue;
+      }
+      if (spec.kind === 'lamp4') {
+        const inKeys = spec.inKeys;
+        for (let j = 0; j < inKeys.length; j += 1) {
+          pinValue[inKeys[j]] = 0;
+        }
+        continue;
+      }
+      if (spec.kind === 'gate') {
+        const inherited = Boolean((sameTypes || (oldTypes && oldTypes[id] === spec.type)) && oldOut && own(oldOut, id));
+        const val = inherited ? bit(oldOut[id]) : 0;
+        componentOutput[id] = val;
+        if (!inherited) pending.add(id);
+        const inKeys = spec.inKeys;
+        for (let j = 0; j < inKeys.length; j += 1) {
+          pinValue[inKeys[j]] = 0;
+        }
+        pinValue[spec.outKey] = val;
+        continue;
+      }
+      // source: CONST1 / TOGGLE / BUTTON / CLOCK
+      const val = spec.type === 'CONST1' ? 1 : (component.on ? 1 : 0);
+      componentOutput[id] = val;
+      pinValue[spec.outKey] = val;
     }
-    componentTypes[id] = component.type;
 
-    if (isCustom(component)) {
-      const definition = getDefinition(definitions, component.definitionId);
-      if (!definition) {
-        return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId };
+    const netEntries = compiled.netEntries;
+    for (let i = 0; i < netEntries.length; i += 1) {
+      const ne = netEntries[i];
+      const value = ne.driverKey !== null ? bit(pinValue[ne.driverKey]) : 0;
+      netValue[ne.id] = value;
+      const pks = ne.pinKeys;
+      for (let j = 0; j < pks.length; j += 1) {
+        pinValue[pks[j]] = value;
       }
-      const inheritedEntry = oldInternal[id];
-      const inherited = Boolean(
-        inheritedEntry &&
-        inheritedEntry.definitionId === component.definitionId &&
-        inheritedEntry.evaluation &&
-        inheritedEntry.evaluation.ok === true &&
-        inheritedEntry.evaluation.status === 'stable' &&
-        Array.isArray(inheritedEntry.evaluation.pending) &&
-        inheritedEntry.evaluation.pending.length === 0
-      );
-      const innerEvaluation = inherited
-        ? inheritedEntry.evaluation
-        : initialInnerEvaluation(definition);
-      if (!innerEvaluation) {
-        return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId + ':initialEvaluation' };
+    }
+  } else {
+    for (const id of ids) {
+      const component = state.components[id];
+      const pins = componentPins(component, definitions);
+      if (!pins) {
+        return {
+          ok: false,
+          reason: isCustom(component) ? 'INVALID_DEFINITION' : 'ILLEGAL_GEOMETRY',
+          detail: isCustom(component) ? component.definitionId : component.type
+        };
       }
-      internal[id] = { definitionId: component.definitionId, evaluation: innerEvaluation };
-      if (inheritedEntry?.controlState !== undefined) internal[id].controlState = inheritedEntry.controlState;
-      if (!validateControlState(component.controlState, definition.circuit, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
-      if (!controlsEqual(component.controlState, inheritedEntry?.controlState)) pending.add(id);
-      const definitionNets = definitionBuilt(definition, definitions);
-      for (const port of outputPorts(definition)) {
-        pinValue[id + ':' + port.id] = portValue(innerEvaluation, definition, port, definitionNets);
+      componentTypes[id] = component.type;
+
+      if (isCustom(component)) {
+        const definition = getDefinition(definitions, component.definitionId);
+        if (!definition) {
+          return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId };
+        }
+        const inheritedEntry = oldInternal[id];
+        const inherited = Boolean(
+          inheritedEntry &&
+          inheritedEntry.definitionId === component.definitionId &&
+          inheritedEntry.evaluation &&
+          inheritedEntry.evaluation.ok === true &&
+          inheritedEntry.evaluation.status === 'stable' &&
+          Array.isArray(inheritedEntry.evaluation.pending) &&
+          inheritedEntry.evaluation.pending.length === 0
+        );
+        const innerEvaluation = inherited
+          ? inheritedEntry.evaluation
+          : initialInnerEvaluation(definition, shareStaticTables);
+        if (!innerEvaluation) {
+          return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId + ':initialEvaluation' };
+        }
+        internal[id] = { definitionId: component.definitionId, evaluation: innerEvaluation };
+        if (inheritedEntry?.controlState !== undefined) internal[id].controlState = inheritedEntry.controlState;
+        if (!validateControlState(component.controlState, definition.circuit, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
+        if (!controlsEqual(component.controlState, inheritedEntry?.controlState)) pending.add(id);
+        const definitionNets = definitionBuilt(definition, definitions);
+        for (const port of outputPorts(definition)) {
+          pinValue[id + ':' + port.id] = portValue(innerEvaluation, definition, port, definitionNets);
+        }
+        for (const port of inputPorts(definition)) {
+          const key = id + ':' + port.id;
+          pinValue[key] = 0;
+          inputDrivers[key] = null;
+          inputConnections[key] = null;
+        }
+        if (!inherited) {
+          pending.add(id);
+        }
+        continue;
       }
-      for (const port of inputPorts(definition)) {
-        const key = id + ':' + port.id;
-        pinValue[key] = 0;
-        inputDrivers[key] = null;
-        inputConnections[key] = null;
+
+      if (component.type === 'TOGGLE4') {
+        for (let index = 0; index < 4; index += 1) {
+          pinValue[id + ':out' + index] = component.bits[index] ? 1 : 0;
+        }
+        continue;
       }
-      if (!inherited) {
-        pending.add(id);
+
+      const inherited = old.componentTypes && old.componentTypes[id] === component.type &&
+        old.componentOutput && own(old.componentOutput, id);
+      if (component.type === 'CONST1') componentOutput[id] = 1;
+      else if (component.type === 'TOGGLE' || component.type === 'BUTTON' ||
+               component.type === 'CLOCK') {
+        componentOutput[id] = component.on ? 1 : 0;
+      } else if (GATES.has(component.type)) {
+        componentOutput[id] = inherited ? bit(old.componentOutput[id]) : 0;
+        if (!inherited) pending.add(id);
       }
-      continue;
+      for (const pin of pins) {
+        const key = id + ':' + pin.id;
+        pinValue[key] = pin.dir === 'out' ? componentOutput[id] : 0;
+        if (pin.dir === 'in') {
+          inputDrivers[key] = null;
+          inputConnections[key] = null;
+        }
+      }
     }
 
-    if (component.type === 'TOGGLE4') {
-      for (let index = 0; index < 4; index += 1) {
-        pinValue[id + ':out' + index] = component.bits[index] ? 1 : 0;
+    for (const net of built.nets) {
+      const driver = net.driverPins[0];
+      const driverKey = driver ? driver.componentId + ':' + driver.pinId : null;
+      const value = driver ? bit(pinValue[driverKey]) : 0;
+      netValue[net.id] = value;
+      if (driver) {
+        if (!netsByDriver.has(driverKey)) netsByDriver.set(driverKey, []);
+        netsByDriver.get(driverKey).push(net);
       }
-      continue;
-    }
-
-    const inherited = old.componentTypes && old.componentTypes[id] === component.type &&
-      old.componentOutput && own(old.componentOutput, id);
-    if (component.type === 'CONST1') componentOutput[id] = 1;
-    else if (component.type === 'TOGGLE' || component.type === 'BUTTON' ||
-             component.type === 'CLOCK') {
-      componentOutput[id] = component.on ? 1 : 0;
-    } else if (GATES.has(component.type)) {
-      componentOutput[id] = inherited ? bit(old.componentOutput[id]) : 0;
-      if (!inherited) pending.add(id);
-    }
-    for (const pin of pins) {
-      const key = id + ':' + pin.id;
-      pinValue[key] = pin.dir === 'out' ? componentOutput[id] : 0;
-      if (pin.dir === 'in') {
-        inputDrivers[key] = null;
-        inputConnections[key] = null;
-      }
-    }
-  }
-
-  for (const net of built.nets) {
-    const driver = net.driverPins[0];
-    const driverKey = driver ? driver.componentId + ':' + driver.pinId : null;
-    const value = driver ? bit(pinValue[driverKey]) : 0;
-    netValue[net.id] = value;
-    if (driver) {
-      if (!netsByDriver.has(driverKey)) netsByDriver.set(driverKey, []);
-      netsByDriver.get(driverKey).push(net);
-    }
-    // Endpoints, rather than geometry/net representative id, identify topology edits.
-    const connection = netConnectionSignature(state, net);
-    for (const pin of net.pins) {
-      const key = pin.componentId + ':' + pin.pinId;
-      pinValue[key] = value;
-      if (pin.dir === 'in') {
-        inputDrivers[key] = driverKey;
-        inputConnections[key] = connection;
-        if (driver) {
-          if (!consumers.has(driverKey)) consumers.set(driverKey, []);
-          consumers.get(driverKey).push({ key, id: pin.componentId });
+      // Endpoints, rather than geometry/net representative id, identify topology edits.
+      const connection = netConnectionSignature(state, net);
+      for (const pin of net.pins) {
+        const key = pin.componentId + ':' + pin.pinId;
+        pinValue[key] = value;
+        if (pin.dir === 'in') {
+          inputDrivers[key] = driverKey;
+          inputConnections[key] = connection;
+          if (driver) {
+            if (!consumers.has(driverKey)) consumers.set(driverKey, []);
+            consumers.get(driverKey).push({ key, id: pin.componentId });
+          }
         }
       }
     }
@@ -316,70 +577,142 @@ export function evaluateDynamic(state, previous, limits, options) {
 
   // External boundary inputs for an inner definition are applied after normal
   // nets. They may only drive nets with no internal driver.
-  for (const entry of opts.externalInputs || []) {
-    const value = bit(entry.value);
-    const netId = bindingNetId(built, entry.binding);
-    const net = netId === undefined ? null : netsById.get(netId);
-    if (entry.binding && entry.binding.kind === 'pin') {
-      const key = entry.binding.componentId + ':' + entry.binding.pinId;
-      pinValue[key] = value;
-      const pin = net && net.pins.find(function (candidate) {
-        return candidate.componentId === entry.binding.componentId &&
-          candidate.pinId === entry.binding.pinId;
-      });
-      if (pin && pin.dir === 'in') {
-        inputDrivers[key] = 'external:' + entry.portId;
-        inputConnections[key] = 'external:' + entry.portId;
+  const extInputs = opts.externalInputs;
+  if (extInputs && extInputs.length > 0) {
+    for (let i = 0; i < extInputs.length; i += 1) {
+      const entry = extInputs[i];
+      const value = bit(entry.value);
+      if (compiled) {
+        const pre = compiled.externalBindings.get(entry.portId);
+        if (pre) {
+          if (pre.pinKey !== null) pinValue[pre.pinKey] = value;
+          if (pre.netId !== undefined) {
+            netValue[pre.netId] = value;
+            const pks = pre.pinKeys;
+            for (let j = 0; j < pks.length; j += 1) {
+              pinValue[pks[j]] = value;
+            }
+          }
+          continue;
+        }
       }
-    }
-    if (netId === undefined) {
-      continue;
-    }
-    if (net && net.driverPins.length > 0) {
-      return {
-        ok: false,
-        reason: 'INVALID_DEFINITION',
-        detail: 'external input port drives a net with an internal driver: ' + entry.portId
-      };
-    }
-    netValue[netId] = value;
-    if (net) {
-      for (const pin of net.pins) {
-        const key = pin.componentId + ':' + pin.pinId;
+      const netId = bindingNetId(built, entry.binding);
+      const net = netId === undefined ? null : netsById.get(netId);
+      if (entry.binding && entry.binding.kind === 'pin') {
+        const key = entry.binding.componentId + ':' + entry.binding.pinId;
         pinValue[key] = value;
-        if (pin.dir === 'in') {
+        const pin = net && net.pins.find(function (candidate) {
+          return candidate.componentId === entry.binding.componentId &&
+            candidate.pinId === entry.binding.pinId;
+        });
+        if (pin && pin.dir === 'in') {
           inputDrivers[key] = 'external:' + entry.portId;
           inputConnections[key] = 'external:' + entry.portId;
+        }
+      }
+      if (netId === undefined) {
+        continue;
+      }
+      if (net && net.driverPins.length > 0) {
+        return {
+          ok: false,
+          reason: 'INVALID_DEFINITION',
+          detail: 'external input port drives a net with an internal driver: ' + entry.portId
+        };
+      }
+      netValue[netId] = value;
+      if (net) {
+        for (const pin of net.pins) {
+          const key = pin.componentId + ':' + pin.pinId;
+          pinValue[key] = value;
+          if (pin.dir === 'in') {
+            inputDrivers[key] = 'external:' + entry.portId;
+            inputConnections[key] = 'external:' + entry.portId;
+          }
         }
       }
     }
   }
 
-  for (const id of gates) {
-    const component = state.components[id];
-    if (isCustom(component)) {
-      const definition = getDefinition(definitions, component.definitionId);
-      if (!definition || !internal[id]) {
-        pending.add(id);
+  const oldPinValue = old.pinValue;
+  const oldInputDrivers = old.inputDrivers;
+  const oldInputConnections = old.inputConnections;
+  const sameStaticTables = Boolean(
+    oldPinValue &&
+    oldInputDrivers === inputDrivers &&
+    oldInputConnections === inputConnections
+  );
+  if (compiled) {
+    for (let i = 0; i < gates.length; i += 1) {
+      const id = gates[i];
+      if (pending.has(id)) continue;
+      const cSpec = compiled.customSpecById.get(id);
+      if (cSpec) {
+        if (!internal[id]) {
+          pending.add(id);
+          continue;
+        }
+        const inSpecs = cSpec.inPortSpecs;
+        for (let j = 0; j < inSpecs.length; j += 1) {
+          const key = inSpecs[j].key;
+          if (sameStaticTables) {
+            if (pinValue[key] !== oldPinValue[key]) {
+              pending.add(id);
+              break;
+            }
+          } else if (!oldPinValue || pinValue[key] !== oldPinValue[key] ||
+                     !oldInputDrivers || inputDrivers[key] !== oldInputDrivers[key] ||
+                     !oldInputConnections || inputConnections[key] !== oldInputConnections[key]) {
+            pending.add(id);
+            break;
+          }
+        }
         continue;
       }
-      for (const port of inputPorts(definition)) {
-        const key = id + ':' + port.id;
-        if (!old.pinValue || pinValue[key] !== old.pinValue[key] ||
-            !old.inputDrivers || inputDrivers[key] !== old.inputDrivers[key] ||
-            !old.inputConnections || inputConnections[key] !== old.inputConnections[key]) {
+      const gSpec = compiled.gateSpecById.get(id);
+      const inKeys = gSpec.inKeys;
+      for (let j = 0; j < inKeys.length; j += 1) {
+        const key = inKeys[j];
+        if (sameStaticTables) {
+          if (pinValue[key] !== oldPinValue[key]) {
+            pending.add(id);
+            break;
+          }
+        } else if (!oldPinValue || pinValue[key] !== oldPinValue[key] ||
+                   !oldInputDrivers || inputDrivers[key] !== oldInputDrivers[key] ||
+                   !oldInputConnections || inputConnections[key] !== oldInputConnections[key]) {
           pending.add(id);
           break;
         }
       }
-      continue;
     }
-    for (const pin of COMPONENT_PINS[component.type]) {
-      if (pin.dir !== 'in') continue;
-      const key = id + ':' + pin.id;
-      if (!old.pinValue || pinValue[key] !== old.pinValue[key] ||
-          !old.inputDrivers || inputDrivers[key] !== old.inputDrivers[key] ||
-          !old.inputConnections || inputConnections[key] !== old.inputConnections[key]) pending.add(id);
+  } else {
+    for (const id of gates) {
+      const component = state.components[id];
+      if (isCustom(component)) {
+        const definition = getDefinition(definitions, component.definitionId);
+        if (!definition || !internal[id]) {
+          pending.add(id);
+          continue;
+        }
+        for (const port of inputPorts(definition)) {
+          const key = id + ':' + port.id;
+          if (!oldPinValue || pinValue[key] !== oldPinValue[key] ||
+              !oldInputDrivers || inputDrivers[key] !== oldInputDrivers[key] ||
+              !oldInputConnections || inputConnections[key] !== oldInputConnections[key]) {
+            pending.add(id);
+            break;
+          }
+        }
+        continue;
+      }
+      for (const pin of COMPONENT_PINS[component.type]) {
+        if (pin.dir !== 'in') continue;
+        const key = id + ':' + pin.id;
+        if (!oldPinValue || pinValue[key] !== oldPinValue[key] ||
+            !oldInputDrivers || inputDrivers[key] !== oldInputDrivers[key] ||
+            !oldInputConnections || inputConnections[key] !== oldInputConnections[key]) pending.add(id);
+      }
     }
   }
 
@@ -390,67 +723,50 @@ export function evaluateDynamic(state, previous, limits, options) {
       trace.push(entry);
     }
   }
-  snapshot(0, Array.from(pending).sort(), []);
+  if (tracing) snapshot(0, Array.from(pending).sort(), []);
 
   // Acyclic circuits cannot repeat an event-driven state. Kahn only decides
   // whether history is necessary; it never changes round ordering or delay.
-  const indegree = new Map(gates.map(id => [id, 0]));
-  const adjacency = new Map(gates.map(id => [id, new Set()]));
-  for (const [driverKey, targets] of consumers) {
-    const split = driverKey.lastIndexOf(':');
-    const driverId = split === -1 ? driverKey : driverKey.slice(0, split);
-    if (!adjacency.has(driverId)) continue;
-    for (const target of targets) {
-      if (!indegree.has(target.id) || adjacency.get(driverId).has(target.id)) continue;
-      adjacency.get(driverId).add(target.id);
-      indegree.set(target.id, indegree.get(target.id) + 1);
-    }
-  }
-  const ready = gates.filter(id => indegree.get(id) === 0);
-  for (let index = 0; index < ready.length; index += 1) {
-    for (const target of adjacency.get(ready[index])) {
-      indegree.set(target, indegree.get(target) - 1);
-      if (indegree.get(target) === 0) ready.push(target);
-    }
-  }
-  const hasFeedback = ready.length !== gates.length;
+  const hasFeedback = compiled ? compiled.hasFeedback : computeHasFeedback(gates, consumers);
   // One entry per changing output, rather than a per-round trace/history.
   const lastChangedRound = hasFeedback ? new Map() : null;
   stats.hasFeedback = hasFeedback;
-  const seen = new Map();
+  const seen = hasFeedback ? new Map() : null;
+  const emptySeen = hasFeedback && hasCustom ? new Set() : null;
+  const customIds = hasFeedback && hasCustom
+    ? (compiled ? compiled.customIds : ids.filter(id => isCustom(state.components[id])))
+    : null;
+  const hasToggle4 = compiled ? compiled.hasToggle4 : ids.some(id => state.components[id].type === 'TOGGLE4');
   let status = 'stable', cycle = null, failure = null;
 
   function publish(driverKey, value) {
-    for (const net of netsByDriver.get(driverKey) || []) netValue[net.id] = value;
-    for (const target of consumers.get(driverKey) || []) {
-      pinValue[target.key] = value;
-      if (isGate(state.components[target.id])) pending.add(target.id);
+    const nets = netsByDriver.get(driverKey);
+    if (nets) {
+      for (let i = 0; i < nets.length; i += 1) netValue[nets[i].id] = value;
+    }
+    const targets = consumers.get(driverKey);
+    if (targets) {
+      for (let i = 0; i < targets.length; i += 1) {
+        const target = targets[i];
+        pinValue[target.key] = value;
+        if (isGate(state.components[target.id])) pending.add(target.id);
+      }
     }
   }
 
   while (pending.size) {
     stats.peakPending = Math.max(stats.peakPending, pending.size);
-    const frontier = Array.from(pending).sort();
+    const frontier = pending.size === 1
+      ? [pending.values().next().value]
+      : Array.from(pending).sort();
     // Fixed-width bit frontier avoids ID spelling/length affecting budget decisions.
     // historyBytes counts UTF-16 signature payload, excluding JS Map overhead.
-    let signature = null;
-    if (hasFeedback) {
-      signature = ids.map(id => state.components[id].type === 'TOGGLE4'
-        ? componentPins(state.components[id]).map(pin => pinValue[id + ':' + pin.id]).join('')
-        : own(componentOutput, id) ? componentOutput[id] : '-').join('') +
-        '|' + ids.map(id => pending.has(id) ? '1' : '0').join('');
-      if (hasCustom) {
-        signature += '|' + ids.filter(id => isCustom(state.components[id])).map(function (id) {
-          const entry = internal[id];
-          if (!entry) return '-';
-          const definition = getDefinition(definitions, entry.definitionId);
-          if (!definition) return '?';
-          const nextStack = new Set([entry.definitionId]);
-          return outputVectorSignature(entry.evaluation, definition, definitions) +
-            '/' + semanticSignature(entry.evaluation, definition.circuit, definitions, nextStack);
-        }).join('|');
-      }
-    }
+    const signature = hasFeedback
+      ? buildRoundSignature(
+        ids, state, componentOutput, pinValue, pending, hasToggle4,
+        hasCustom, customIds, internal, compiled, definitions, emptySeen
+      )
+      : null;
     if (hasFeedback && seen.has(signature)) {
       status = 'oscillating';
       cycle = { startRound: seen.get(signature), period: stats.rounds - seen.get(signature) };
@@ -467,32 +783,53 @@ export function evaluateDynamic(state, previous, limits, options) {
     }
 
     const changed = [];
-    const nextMeta = new Map();
-    const nextCustom = new Map();
+    let nextMetaIds = null;
+    let nextMetaVals = null;
+    let nextMetaOutKeys = null;
+    let nextCustomList = null;
     // All reads happen before any writes. No identity, position, or queue priority.
-    for (const id of frontier) {
+    for (let f = 0; f < frontier.length; f += 1) {
+      const id = frontier[f];
       const component = state.components[id];
       if (isCustom(component)) {
-        const definition = getDefinition(definitions, component.definitionId);
+        const cSpec = compiled ? compiled.customSpecById.get(id) : null;
+        const definition = cSpec ? cSpec.definition : getDefinition(definitions, component.definitionId);
         const entry = internal[id];
         if (!definition || !entry) {
           failure = { kind: 'definition', reason: 'INVALID_DEFINITION', path: (opts.instancePath || []).concat(id) };
           break;
         }
-        if ((opts.definitionStack || []).indexOf(component.definitionId) !== -1) {
+        if (defStack.indexOf(component.definitionId) !== -1) {
           failure = { kind: 'recursive', reason: 'RECURSIVE_DEFINITION', path: (opts.instancePath || []).concat(id) };
           break;
         }
+        let extList;
+        if (cSpec) {
+          const inSpecs = cSpec.inPortSpecs;
+          extList = new Array(inSpecs.length);
+          for (let j = 0; j < inSpecs.length; j += 1) {
+            const ip = inSpecs[j];
+            extList[j] = { portId: ip.portId, binding: ip.binding, value: bit(pinValue[ip.key]) };
+          }
+        } else {
+          extList = externalInputsForInstance({ pinValue }, id, definition);
+        }
+        defStack.push(component.definitionId);
         const innerResult = evaluateDynamic(definition.circuit, entry.evaluation, limits, {
           definitions,
           controlState: component.controlState,
           includeBarePins: true,
-          externalInputs: externalInputsForInstance({ pinValue }, id, definition),
+          shareStaticTables,
+          sealResult,
+          _compiledDefinition: definition,
+          _controlStateValidated: true,
+          externalInputs: extList,
           // Each level reports its own relative path; the caller prepends its
           // instance id. This keeps flattened diagnostics free of duplicates.
           instancePath: [],
-          definitionStack: (opts.definitionStack || []).concat(component.definitionId)
+          _sharedDefStack: defStack
         });
+        defStack.pop();
         const nestedPath = innerResult.failure && Array.isArray(innerResult.failure.path)
           ? innerResult.failure.path
           : [];
@@ -516,35 +853,76 @@ export function evaluateDynamic(state, previous, limits, options) {
           };
           break;
         }
-        const definitionNets = definitionBuilt(definition, definitions);
-        const outputs = {};
-        const changedPins = [];
-        for (const port of outputPorts(definition)) {
-          const value = portValue(innerResult, definition, port, definitionNets);
-          outputs[port.id] = value;
-          if (pinValue[id + ':' + port.id] !== value) changedPins.push(port.id);
+        const outKeys = [];
+        const outVals = [];
+        const changedKeys = [];
+        const changedVals = [];
+        if (cSpec) {
+          const outSpecs = cSpec.outPortSpecs;
+          for (let j = 0; j < outSpecs.length; j += 1) {
+            const op = outSpecs[j];
+            const val = readPortSpecValue(innerResult, op);
+            outKeys.push(op.key);
+            outVals.push(val);
+            if (pinValue[op.key] !== val) {
+              changedKeys.push(op.key);
+              changedVals.push(val);
+            }
+          }
+        } else {
+          const definitionNets = definitionBuilt(definition, definitions);
+          for (const port of outputPorts(definition)) {
+            const key = id + ':' + port.id;
+            const val = portValue(innerResult, definition, port, definitionNets);
+            outKeys.push(key);
+            outVals.push(val);
+            if (pinValue[key] !== val) {
+              changedKeys.push(key);
+              changedVals.push(val);
+            }
+          }
         }
-        if (changedPins.length > 0) changed.push(id);
-        nextCustom.set(id, {
+        if (changedKeys.length > 0) changed.push(id);
+        if (!nextCustomList) nextCustomList = [];
+        nextCustomList.push({
+          id,
           definitionId: component.definitionId,
           evaluation: innerResult,
           controlState: component.controlState,
-          outputs,
-          changedPins
+          outKeys,
+          outVals,
+          changedKeys,
+          changedVals
         });
         continue;
       }
 
-      const read = pin => bit(pinValue[id + ':' + pin]);
+      const gSpec = compiled ? compiled.gateSpecById.get(id) : null;
       let value;
-      switch (component.type) {
-        case 'NOT': value = 1 - read('in'); break;
-        case 'DELAY': value = read('in'); break;
-        case 'AND': value = read('a') & read('b'); break;
-        case 'OR': value = read('a') | read('b'); break;
+      if (gSpec) {
+        switch (gSpec.type) {
+          case 'NOT': value = 1 - bit(pinValue[gSpec.inA]); break;
+          case 'DELAY': value = bit(pinValue[gSpec.inA]); break;
+          case 'AND': value = bit(pinValue[gSpec.inA]) & bit(pinValue[gSpec.inB]); break;
+          case 'OR': value = bit(pinValue[gSpec.inA]) | bit(pinValue[gSpec.inB]); break;
+        }
+      } else {
+        switch (component.type) {
+          case 'NOT': value = 1 - bit(pinValue[id + ':in']); break;
+          case 'DELAY': value = bit(pinValue[id + ':in']); break;
+          case 'AND': value = bit(pinValue[id + ':a']) & bit(pinValue[id + ':b']); break;
+          case 'OR': value = bit(pinValue[id + ':a']) | bit(pinValue[id + ':b']); break;
+        }
       }
       if (value !== componentOutput[id]) {
-        nextMeta.set(id, value);
+        if (!nextMetaIds) {
+          nextMetaIds = [];
+          nextMetaVals = [];
+          nextMetaOutKeys = [];
+        }
+        nextMetaIds.push(id);
+        nextMetaVals.push(value);
+        nextMetaOutKeys.push(gSpec ? gSpec.outKey : (id + ':out'));
         changed.push(id);
       }
     }
@@ -562,28 +940,43 @@ export function evaluateDynamic(state, previous, limits, options) {
     stats.events += frontier.length;
     stats.outputChanges += changed.length;
 
-    for (const [id, value] of nextMeta) {
-      componentOutput[id] = value;
-      pinValue[id + ':out'] = value;
-    }
-    for (const [id, entry] of nextCustom) {
-      internal[id] = { definitionId: entry.definitionId, evaluation: entry.evaluation };
-      if (entry.controlState !== undefined) internal[id].controlState = clone(entry.controlState);
-      for (const portId of Object.keys(entry.outputs)) {
-        pinValue[id + ':' + portId] = entry.outputs[portId];
+    if (nextMetaIds) {
+      for (let i = 0; i < nextMetaIds.length; i += 1) {
+        componentOutput[nextMetaIds[i]] = nextMetaVals[i];
+        pinValue[nextMetaOutKeys[i]] = nextMetaVals[i];
       }
     }
-    for (const [id, value] of nextMeta) {
-      if (lastChangedRound) lastChangedRound.set(id + ':out', stats.rounds);
-      publish(id + ':out', value);
-    }
-    for (const [id, entry] of nextCustom) {
-      for (const portId of entry.changedPins) {
-        if (lastChangedRound) lastChangedRound.set(id + ':' + portId, stats.rounds);
-        publish(id + ':' + portId, entry.outputs[portId]);
+    if (nextCustomList) {
+      for (let i = 0; i < nextCustomList.length; i += 1) {
+        const entry = nextCustomList[i];
+        internal[entry.id] = { definitionId: entry.definitionId, evaluation: entry.evaluation };
+        if (entry.controlState !== undefined) internal[entry.id].controlState = clone(entry.controlState);
+        const oKeys = entry.outKeys;
+        const oVals = entry.outVals;
+        for (let j = 0; j < oKeys.length; j += 1) {
+          pinValue[oKeys[j]] = oVals[j];
+        }
       }
     }
-    snapshot(stats.rounds, frontier, changed);
+    if (nextMetaIds) {
+      for (let i = 0; i < nextMetaIds.length; i += 1) {
+        const outKey = nextMetaOutKeys[i];
+        if (lastChangedRound) lastChangedRound.set(outKey, stats.rounds);
+        publish(outKey, nextMetaVals[i]);
+      }
+    }
+    if (nextCustomList) {
+      for (let i = 0; i < nextCustomList.length; i += 1) {
+        const entry = nextCustomList[i];
+        const cKeys = entry.changedKeys;
+        const cVals = entry.changedVals;
+        for (let j = 0; j < cKeys.length; j += 1) {
+          if (lastChangedRound) lastChangedRound.set(cKeys[j], stats.rounds);
+          publish(cKeys[j], cVals[j]);
+        }
+      }
+    }
+    if (tracing) snapshot(stats.rounds, frontier, changed);
   }
 
   if (failure && failure.kind !== 'runtime') {
@@ -594,18 +987,31 @@ export function evaluateDynamic(state, previous, limits, options) {
       failure
     };
   }
-  for (const id of ids) if (state.components[id].type === 'LAMP') lampOn[id] = pinValue[id + ':in'] === 1;
+  if (!compiled) {
+    for (const id of ids) if (state.components[id].type === 'LAMP') lampOn[id] = pinValue[id + ':in'] === 1;
+  } else if (compiled.lampIds.length > 0) {
+    for (const id of compiled.lampIds) lampOn[id] = pinValue[id + ':in'] === 1;
+  }
+  const finalComponentOutput = (sealResult && componentOutput !== EMPTY_OBJECT && Object.keys(componentOutput).length === 0)
+    ? EMPTY_OBJECT
+    : componentOutput;
+  const finalLampOn = (sealResult && lampOn !== EMPTY_OBJECT && Object.keys(lampOn).length === 0)
+    ? EMPTY_OBJECT
+    : lampOn;
+  const finalPending = (sealResult && pending.size === 0)
+    ? EMPTY_ARRAY
+    : Array.from(pending).sort();
   const result = {
     ok: true,
     status,
-    componentOutput,
+    componentOutput: finalComponentOutput,
     componentTypes,
     pinValue,
     netValue,
-    lampOn,
+    lampOn: finalLampOn,
     inputDrivers,
     inputConnections,
-    pending: Array.from(pending).sort(),
+    pending: finalPending,
     stats
   };
   if (hasCustom) result.internal = internal;
@@ -617,5 +1023,11 @@ export function evaluateDynamic(state, previous, limits, options) {
       : { componentIds: failure && failure.path.length ? [failure.path[0]] : [], netIds: [] };
   }
   if (tracing) result.trace = trace;
+  if (sealResult) {
+    if (status !== 'stable' || failure || cycle || tracing || pending.size !== 0) {
+      return sealEvaluation(result);
+    }
+    return sealStableEvaluationResult(result, hasCustom);
+  }
   return result;
 }

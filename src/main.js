@@ -54,6 +54,52 @@ const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lastOscillationPaint = -Infinity;
+let simulationRafId = null;
+let renderRafId = null;
+let lastPanelRenderKey = null;
+const clockComponentCache = new WeakMap();
+
+function hasClockComponent(state) {
+  const components = state && state.components;
+  if (!components) return false;
+  let cached = clockComponentCache.get(components);
+  if (cached === undefined) {
+    cached = false;
+    for (const id of Object.keys(components)) {
+      if (components[id] && components[id].type === 'CLOCK') {
+        cached = true;
+        break;
+      }
+    }
+    clockComponentCache.set(components, cached);
+  }
+  return cached;
+}
+
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return Object.is(a, b);
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  let countA = 0;
+  for (const k in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, k) || a[k] === undefined) continue;
+    countA += 1;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k])) return false;
+  }
+  let countB = 0;
+  for (const k in b) {
+    if (Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined) countB += 1;
+  }
+  return countA === countB;
+}
 const componentsElement = document.getElementById('components');
 const componentBoxElement = document.getElementById('component-box');
 const componentBoxToggleElement = document.getElementById('component-box-toggle');
@@ -193,6 +239,7 @@ const app = {
     preview: null,
     hoverAnchor: null,
     hoverPin: null,
+    hoverPortId: null,
     dragGhost: null,
     wireStart: null,
     rubber: null,
@@ -229,7 +276,7 @@ const app = {
   setLibrary(library, change = {}) {
     const next = library && library.definitions ? library : { definitions: {} };
     if (change.mutationKind !== 'update-metadata' &&
-        JSON.stringify(this.library) !== JSON.stringify(next)) mainHistory.clear();
+        !deepEqual(this.library, next)) mainHistory.clear();
     runtimeValidationCache.clear();
     this.library = next;
     syncHistoryTools();
@@ -248,7 +295,8 @@ const app = {
     const before = captureDraftHistory(draft);
     const result = edit();
     if (result === false || (result && result.ok === false)) return false;
-    if (JSON.stringify(before) !== JSON.stringify(captureDraftHistory(draft))) {
+    const changed = Object.keys(before).some(field => !deepEqual(before[field], draft[field]));
+    if (changed) {
       draft.history.record(before);
     }
     syncHistoryTools();
@@ -311,6 +359,7 @@ const app = {
   setView(view) {
     this.view = view;
     this.overlay.hoverPin = null;
+    this.overlay.hoverPortId = null;
     hidePinTooltip();
     if (session && !this.draft) {
       session.notifyView();
@@ -333,6 +382,14 @@ const app = {
         y: height / 2 - cy * scale
       }
     });
+  },
+  setHoverPort(portId) {
+    const next = portId || null;
+    if (this.overlay.hoverPortId === next) {
+      return;
+    }
+    this.overlay.hoverPortId = next;
+    this.render();
   },
   // 悬停管脚：只读取已有 evaluation.pinValue，不触发求值。
   setHoverPin(pin, screenPoint) {
@@ -648,17 +705,17 @@ const app = {
     if (result?.ok && result.state) {
       result = { ...result, state: normalizeNetColors(result.state, this.getDefinitions()) };
     }
-    let evaluationOptions = { definitions: this.getDefinitions() };
+    let evaluationOptions = editorEvalOptions({ definitions: this.getDefinitions() });
     const preparedDraft = this.draft && result?.ok && result.state
       ? prepareDraftCommit(this.draft, result, this.getDefinitions()) : null;
     const removedPortIds = preparedDraft?.removedPortIds || [];
     if (this.draft && result?.ok && result.state && !(result.geometryOnly && this.evaluation?.status)) {
       if (result.state === this.draft.state) invalidateDraftRuntime(result.state);
-      evaluationOptions = draftRuntimeOptions({
+      evaluationOptions = editorEvalOptions(draftRuntimeOptions({
         ...this.draft,
         state: result.state,
         ports: preparedDraft.ports
-      });
+      }));
     }
     const committed = commitResult(result, this.evaluation, undefined, evaluationOptions);
     if (!committed.ok) {
@@ -669,7 +726,7 @@ const app = {
     }
     if (!(options && options.history === false) &&
         (removedPortIds.length > 0 ||
-          JSON.stringify(this.state) !== JSON.stringify(committed.state))) {
+          !deepEqual(this.state, committed.state))) {
       const history = this.getHistory();
       if (history) history.record(this.draft
         ? captureDraftHistory(this.draft)
@@ -708,11 +765,22 @@ const app = {
     return true;
   },
   render(recordCommit = false) {
+    if (renderRafId !== null) {
+      window.cancelAnimationFrame(renderRafId);
+      renderRafId = null;
+    }
     syncHistoryTools();
     operationPanelEditor?.syncSelection(app.selection);
     renderFrame();
     gifRecording?.observe(recordingIdentity(), recordCommit);
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
+  },
+  requestRender() {
+    if (renderRafId !== null) return;
+    renderRafId = window.requestAnimationFrame(() => {
+      renderRafId = null;
+      app.render();
+    });
   }
 };
 
@@ -723,10 +791,16 @@ Object.defineProperty(app, 'evaluation', {
   set(value) { appEvaluation = sealEvaluation(value); }
 });
 
+function editorEvalOptions(extra) {
+  return { ...extra, shareStaticTables: true, sealResult: true };
+}
+
 function releaseRestoredOperationButtons() {
   const result = releaseInstanceButtons(app.state, {definitions: app.getDefinitions()});
   if (!result.ok || !result.changed) return;
-  const committed = commitResult(result, app.evaluation, undefined, app.draft ? draftRuntimeOptions(app.draft) : {definitions: app.getDefinitions()});
+  const committed = commitResult(result, app.evaluation, undefined, editorEvalOptions(
+    app.draft ? draftRuntimeOptions(app.draft) : { definitions: app.getDefinitions() }
+  ));
   if (!committed.ok) return;
   app.state = committed.state;
   app.evaluation = committed.evaluation;
@@ -914,8 +988,33 @@ function updateRuntimeStatus() {
   }
 }
 
+function syncOperationPanelWindows(force = false) {
+  if (!operationPanelWindows) return;
+  const definitions = app.getDefinitions();
+  const editable = Boolean(app.canEdit());
+  const draftPanel = app.draft ? app.draft.operationPanel : null;
+  if (!force && lastPanelRenderKey &&
+      lastPanelRenderKey.state === app.state &&
+      lastPanelRenderKey.evaluation === app.evaluation &&
+      lastPanelRenderKey.draft === app.draft &&
+      lastPanelRenderKey.draftPanel === draftPanel &&
+      lastPanelRenderKey.definitions === definitions &&
+      lastPanelRenderKey.editable === editable) {
+    return;
+  }
+  lastPanelRenderKey = {
+    state: app.state,
+    evaluation: app.evaluation,
+    draft: app.draft,
+    draftPanel,
+    definitions,
+    editable
+  };
+  operationPanelWindows.render();
+}
+
 function renderFrame(timestamp = performance.now()) {
-  operationPanelWindows?.render();
+  syncOperationPanelWindows();
   render(
     ctx,
     canvas.width,
@@ -944,10 +1043,12 @@ function renderFrame(timestamp = performance.now()) {
       frameDraw: app.overlay.frameDraw,
       frameDrag: app.overlay.frameDrag,
       portAnnotations: draftPortAnnotations(app.draft),
-      selectedPortId: app.selection.kind === 'port' ? app.selection.id : null
+      selectedPortId: app.selection.kind === 'port' ? app.selection.id : null,
+      hoverPortId: app.overlay.hoverPortId
     },
     app.evaluation
   );
+  ensureSimulationLoop();
 }
 
 function updateCursor() {
@@ -1677,6 +1778,7 @@ function toggleClockSimulation() {
     session.notifyCommit();
   }
   syncSimulationToolState();
+  ensureSimulationLoop();
 }
 
 function resetClockSimulation() {
@@ -1690,58 +1792,85 @@ function resetClockSimulation() {
   const result = resetClocksCommand(app.state);
   app.commit(result, { history: false });
   app.render();
+  ensureSimulationLoop();
   return true;
 }
 
+function needsOscillationPulse() {
+  if (reducedMotion.matches || document.hidden || app.evaluation?.status !== 'oscillating') {
+    return false;
+  }
+  const definitions = app.getDefinitions();
+  const highlight = getOscillationHighlight(app.state, app.evaluation, definitions);
+  return hasVisibleOscillationHighlight(app.state, app.view, canvas.width, canvas.height, highlight, definitions);
+}
+
+function needsClockLoop() {
+  return !document.hidden &&
+    !clockRuntime.paused &&
+    !app.draft &&
+    !(session && session.getStatus().busy) &&
+    app.evaluation?.ok === true &&
+    app.evaluation.status === 'stable' &&
+    hasClockComponent(app.state);
+}
+
+function needsSimulationLoop() {
+  return needsClockLoop() || needsOscillationPulse();
+}
+
+function ensureSimulationLoop() {
+  if (simulationRafId === null && needsSimulationLoop()) {
+    simulationRafId = window.requestAnimationFrame(simulationFrame);
+  }
+}
+
 function simulationFrame(timestamp) {
-  window.requestAnimationFrame(simulationFrame);
-  syncHistoryTools();
+  simulationRafId = null;
   // 脉动只重绘画布，不求值、不创建编辑历史，也不触发Session保存。
   // 独立于时钟暂停和封装工作台；静态/屏外高亮不持续重绘。
   if (!reducedMotion.matches && !document.hidden && timestamp - lastOscillationPaint >= 1000 / 30) {
-    const definitions = app.getDefinitions();
-    const highlight = getOscillationHighlight(app.state, app.evaluation, definitions);
-    if (hasVisibleOscillationHighlight(app.state, app.view, canvas.width, canvas.height, highlight, definitions)) {
+    if (needsOscillationPulse()) {
       lastOscillationPaint = timestamp;
       renderFrame(timestamp);
     }
   }
+  if (!needsClockLoop()) {
+    lastFrameTime = null;
+    clockAccumulatorMs = 0;
+    ensureSimulationLoop();
+    return;
+  }
   if (lastFrameTime === null) {
     lastFrameTime = timestamp;
+    ensureSimulationLoop();
     return;
   }
   const elapsed = Math.max(0, timestamp - lastFrameTime);
   lastFrameTime = timestamp;
 
-  // Session 事务期间冻结状态与调度器，避免异步写入后应用旧状态却保留新相位。
-  // 与暂停/封装工作台一致：不累计等待期间的补跑时间。
-  if (clockRuntime.paused || app.draft || (session && session.getStatus().busy)) {
-    clockAccumulatorMs = 0;
-    return;
-  }
-
   clockAccumulatorMs += elapsed;
   const dueTicks = Math.floor(clockAccumulatorMs / SIMULATION_MS_PER_TICK);
-  if (dueTicks <= 0) {
-    return;
-  }
-  const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
-  clockAccumulatorMs -= processTicks * SIMULATION_MS_PER_TICK;
-  if (clockAccumulatorMs > SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME) {
-    clockAccumulatorMs = SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME;
-  }
+  if (dueTicks > 0) {
+    const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
+    clockAccumulatorMs -= processTicks * SIMULATION_MS_PER_TICK;
+    if (clockAccumulatorMs > SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME) {
+      clockAccumulatorMs = SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME;
+    }
 
-  const result = advanceClockRuntime(
-    clockRuntime,
-    app.state,
-    app.evaluation,
-    clockRuntime.time + processTicks,
-    undefined,
-    { definitions: app.getDefinitions() }
-  );
-  if (result.ok === true) {
-    applyClockAdvance(result);
+    const result = advanceClockRuntime(
+      clockRuntime,
+      app.state,
+      app.evaluation,
+      clockRuntime.time + processTicks,
+      undefined,
+      editorEvalOptions({ definitions: app.getDefinitions() })
+    );
+    if (result.ok === true) {
+      applyClockAdvance(result);
+    }
   }
+  ensureSimulationLoop();
 }
 
 componentBar = createComponentBar(componentsElement, {
@@ -1948,6 +2077,11 @@ const sessionStore = createSessionStore({ indexedDB: window.indexedDB });
 session = createSessionController({
   store: sessionStore,
   onDispose: () => runtimeValidationCache.clear(),
+  onStatusChange: () => {
+    syncHistoryTools();
+    syncOperationPanelWindows(true);
+    ensureSimulationLoop();
+  },
   captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
   validateSaveSnapshot: (snapshot, options) => validateSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache }),
   ui: sessionUi,
@@ -1984,9 +2118,9 @@ session = createSessionController({
     const state = createState();
     return {
       state,
-      evaluation: evaluateDynamic(state, undefined, undefined, {
+      evaluation: evaluateDynamic(state, undefined, undefined, editorEvalOptions({
         definitions: app.library
-      }),
+      })),
       view: { scale: 2, pan: { x: 100, y: 100 } }
     };
   },
@@ -2158,6 +2292,7 @@ document.addEventListener('visibilitychange', function () {
   if (!document.hidden) {
     lastFrameTime = null;
     clockAccumulatorMs = 0;
+    ensureSimulationLoop();
   }
 });
 window.addEventListener('pageshow', function (event) {
@@ -2165,11 +2300,14 @@ window.addEventListener('pageshow', function (event) {
     session.resume();
   }
 });
-reducedMotion.addEventListener('change', function () { renderFrame(); });
+reducedMotion.addEventListener('change', function () {
+  renderFrame();
+  ensureSimulationLoop();
+});
 window.addEventListener('resize', resize);
 resize();
 
-window.requestAnimationFrame(simulationFrame);
+ensureSimulationLoop();
 
 // 浏览器冒烟测试/调试入口；不参与产品逻辑。
 export { app };

@@ -352,10 +352,18 @@ function buildCells(container, slots, options) {
   }
 
   function setItemActive(type, active) {
+    const next = Boolean(active);
+    const hasAriaPressed = type === 'FLOATING_SIGNALS' || type === 'NET_COLORS' || type === 'GIF_RECORD';
     for (const cell of cells) {
-      if (cell.dataset.type === type) {
-        cell.classList.toggle('active', Boolean(active));
-        if (['FLOATING_SIGNALS', 'NET_COLORS', 'GIF_RECORD'].includes(type)) cell.setAttribute('aria-pressed', String(Boolean(active)));
+      if (cell.dataset.type !== type) continue;
+      if (cell.classList.contains('active') !== next) {
+        cell.classList.toggle('active', next);
+      }
+      if (hasAriaPressed) {
+        const pressed = String(next);
+        if (cell.getAttribute('aria-pressed') !== pressed) {
+          cell.setAttribute('aria-pressed', pressed);
+        }
       }
     }
   }
@@ -386,11 +394,20 @@ function buildCells(container, slots, options) {
   }
 
   function setItemDisabled(type, disabled) {
+    const next = Boolean(disabled);
+    const aria = String(next);
+    const opacity = next ? '0.35' : '';
+    const cursor = next ? 'default' : '';
     for (const cell of cells) {
       if (cell.dataset.type !== type) continue;
-      cell.setAttribute('aria-disabled', String(Boolean(disabled)));
-      cell.style.opacity = disabled ? '0.35' : '';
-      cell.style.cursor = disabled ? 'default' : '';
+      if (cell.getAttribute('aria-disabled') === aria &&
+          cell.style.opacity === opacity &&
+          cell.style.cursor === cursor) {
+        continue;
+      }
+      cell.setAttribute('aria-disabled', aria);
+      cell.style.opacity = opacity;
+      cell.style.cursor = cursor;
     }
   }
 

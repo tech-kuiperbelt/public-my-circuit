@@ -26,14 +26,34 @@ export function applyControlState(state, controls) {
   }
   return { ...state, components };
 }
-export function controlsEqual(a, b) {
-  if (a === undefined && b === undefined) return true;
-  function canonical(v) {
-    if (Array.isArray(v)) return v.map(canonical);
-    if (object(v)) return Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])]));
-    return v;
+const EMPTY_CONTROLS = Object.freeze({ sources: Object.freeze({}), children: Object.freeze({}) });
+function deepEqual(x, y) {
+  if (x === y) return true;
+  if (Array.isArray(x)) {
+    if (!Array.isArray(y) || x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i += 1) {
+      if (!deepEqual(x[i], y[i])) return false;
+    }
+    return true;
   }
-  return JSON.stringify(canonical(a || emptyControls())) === JSON.stringify(canonical(b || emptyControls()));
+  if (object(x) && object(y)) {
+    let countX = 0;
+    for (const k in x) {
+      if (!own(x, k)) continue;
+      countX += 1;
+      if (!own(y, k) || !deepEqual(x[k], y[k])) return false;
+    }
+    let countY = 0;
+    for (const k in y) {
+      if (own(y, k)) countY += 1;
+    }
+    return countX === countY;
+  }
+  return false;
+}
+export function controlsEqual(a, b) {
+  if (a === b) return true;
+  return deepEqual(a || EMPTY_CONTROLS, b || EMPTY_CONTROLS);
 }
 export function validateControlState(controls, state, definitions, stack = []) {
   if (controls === undefined) return true;

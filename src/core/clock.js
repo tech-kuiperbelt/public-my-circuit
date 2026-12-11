@@ -69,7 +69,7 @@ export function resetClockValues(state) {
 // - 已删除的 CLOCK 不再保留任何定时事件。
 export function reconcileClockRuntime(runtime, state) {
   const seen = new Set();
-  for (const id of Object.keys(state.components).sort()) {
+  for (const id of Object.keys(state.components)) {
     const component = state.components[id];
     if (!component || component.type !== 'CLOCK') {
       continue;
@@ -87,7 +87,7 @@ export function reconcileClockRuntime(runtime, state) {
       });
     }
   }
-  for (const id of Array.from(runtime.schedule.keys())) {
+  for (const id of runtime.schedule.keys()) {
     if (!seen.has(id)) {
       runtime.schedule.delete(id);
     }
@@ -169,7 +169,7 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
     }
 
     if (currentState === state) {
-      currentState = clone(state);
+      currentState = { ...state, components: { ...state.components } };
     }
 
     for (const id of due.ids) {
@@ -179,7 +179,7 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
         runtime.schedule.delete(id);
         continue;
       }
-      component.on = !component.on;
+      currentState.components[id] = { ...component, on: !component.on };
       edges += 1;
       entry.nextEdge = due.time + entry.gapAfterEdge;
       entry.gapAfterEdge = entry.period - entry.gapAfterEdge;

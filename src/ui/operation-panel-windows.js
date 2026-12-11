@@ -207,16 +207,31 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     }
   }
   function render() {
+    if (!windows.size) return;
+    const state = app.getState();
+    const evaluation = app.evaluation;
+    const draft = app.draft;
+    const definitions = app.getDefinitions();
+    const editable = Boolean(canEdit());
     for (const win of windows) {
-      const visible = win.workspace === app.draft;
-      win.element.hidden = !visible;
-      if (!visible) continue;
+      const visible = win.workspace === draft;
+      const becameVisible = visible && win.lastVisible !== true;
+      if (win.element.hidden !== !visible) {
+        win.element.hidden = !visible;
+      }
+      if (!visible) {
+        win.lastVisible = false;
+        continue;
+      }
+      win.lastVisible = true;
       const resolved = scene(win.path);
-      const items = resolved.ok ? operationPanelItems(resolved.definition, app.getDefinitions()) : [];
+      const items = resolved.ok ? operationPanelItems(resolved.definition, definitions) : [];
       if (!items.length) { close(win); continue; }
-      win.title.textContent = controlWindowTitle(app.getState(), win.path, app.getDefinitions());
-      win.element.setAttribute('aria-label', win.title.textContent + ' 操作面板');
-      const definitions = app.getDefinitions();
+      const titleText = controlWindowTitle(state, win.path, definitions);
+      if (win.title.textContent !== titleText) {
+        win.title.textContent = titleText;
+        win.element.setAttribute('aria-label', titleText + ' 操作面板');
+      }
       const signature = JSON.stringify([
         operationPanelRows(resolved.definition.operationPanel, items),
         resolved.definition.operationPanel.columns,
@@ -226,23 +241,33 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
             definition ? [definition.name, definition.icon, definition.iconBadge] : null];
         })
       ]);
+      let needsClamp = becameVisible;
       if (win.signature !== signature) {
         if (activeButton?.win === win) releaseButton();
         win.signature = signature;
         build(win, resolved, items);
+        needsClamp = true;
       }
-      win.rowLabels?.forEach((node, row) => { node.textContent = resolved.definition.operationPanel.rowLabels?.[row] || ''; });
-      const evaluation = resolved.evaluation;
-      win.status.textContent = evaluation?.status === 'stable' ? '' : evaluation?.status === 'oscillating' ? '电路振荡，显示当前运行现场' : evaluation?.status === 'budget' ? '计算预算已用尽' : '暂无可用运行状态';
-      win.status.hidden = !win.status.textContent;
+      win.rowLabels?.forEach((node, row) => {
+        const labelText = resolved.definition.operationPanel.rowLabels?.[row] || '';
+        if (node.textContent !== labelText) node.textContent = labelText;
+      });
+      const resolvedEvaluation = resolved.evaluation;
+      const statusText = resolvedEvaluation?.status === 'stable' ? '' : resolvedEvaluation?.status === 'oscillating' ? '电路振荡，显示当前运行现场' : resolvedEvaluation?.status === 'budget' ? '计算预算已用尽' : '暂无可用运行状态';
+      const statusHidden = !statusText;
+      if (win.status.textContent !== statusText) win.status.textContent = statusText;
+      if (win.status.hidden !== statusHidden) {
+        win.status.hidden = statusHidden;
+        needsClamp = true;
+      }
       win.controls.forEach((control, index) => {
         const current = items[index];
         const component = current.component;
         const source = resolved.controlState?.sources?.[current.componentId];
         const visual = operationPanelVisualComponent(component, current.rotation, source);
-        const symbolSignature = operationPanelSymbolSignature(visual, evaluation, definitions);
+        const symbolSignature = operationPanelSymbolSignature(visual, resolvedEvaluation, definitions);
         if (control.symbolSignature !== symbolSignature) {
-          drawOperationPanelSymbol(control.canvas, SLOT, SLOT, visual, evaluation, definitions);
+          drawOperationPanelSymbol(control.canvas, SLOT, SLOT, visual, resolvedEvaluation, definitions);
           control.symbolSignature = symbolSignature;
         }
         const bits = source === undefined ? component.type === 'TOGGLE4' ? component.bits : component.on : source;
@@ -254,13 +279,13 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
           const isInput = component.type === 'BUTTON' || component.type.startsWith('TOGGLE');
           if (!isInput) return;
           const high = Array.isArray(bits) ? bits[bitIndex] : bits;
-          node.disabled = !canEdit();
+          node.disabled = !editable;
           node.setAttribute('aria-pressed', String(Boolean(high)));
           node.setAttribute('aria-label', `${current.label}${control.nodes.length === 4 ? ' bit' + bitIndex : ''}`);
         });
-        updateCellLabel(control.cell, component, current.label, evaluation);
+        updateCellLabel(control.cell, component, current.label, resolvedEvaluation);
       });
-      clamp(win);
+      if (needsClamp) clamp(win);
     }
   }
   function open(path) {

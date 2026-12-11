@@ -16,6 +16,15 @@ export function isSealedEvaluation(value) {
   return object(value) && sealed.has(value);
 }
 
+// Fast-path primitive for engine-owned plain data nodes whose structure is
+// guaranteed free of accessors, prototypes, functions, and cycles.
+export function freezeTrustedNode(node) {
+  if (!object(node) || sealed.has(node)) return node;
+  Object.freeze(node);
+  sealed.add(node);
+  return node;
+}
+
 export function sealEvaluation(value) {
   if (!object(value) || sealed.has(value)) return value;
   const seen = new Set();

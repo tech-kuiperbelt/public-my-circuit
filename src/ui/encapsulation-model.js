@@ -1,5 +1,5 @@
 // 封装草稿的纯数据操作；不依赖 DOM 或应用实例。
-import { CELL, componentBounds, pinWorld, slotCount, slotOffset } from "../core/geometry.js";
+import { CELL, componentBounds, componentPins, pinOutwardSide, pinWorld, slotCount, slotOffset } from "../core/geometry.js";
 import { evaluateDynamic } from "../core/dynamic.js";
 import { buildNets } from "../core/nets.js";
 import { bindingNetId, bindingValue } from "../core/ports.js";
@@ -184,6 +184,17 @@ function resolvePortNet(draft, binding) {
   };
 }
 
+function wireEndOutwardSide(point, neighbor) {
+  if (!point || !neighbor) return 'top';
+  const vx = point.x - neighbor.x;
+  const vy = point.y - neighbor.y;
+  if (vx === 0 && vy === 0) return 'top';
+  if (Math.abs(vx) >= Math.abs(vy)) {
+    return vx < 0 ? 'left' : 'right';
+  }
+  return vy < 0 ? 'top' : 'bottom';
+}
+
 function bindingAnchor(state, library, binding) {
   if (!binding) return null;
   if (binding.kind === 'pin') {
@@ -191,9 +202,16 @@ function bindingAnchor(state, library, binding) {
     if (!component) return null;
     try {
       const bounds = componentBounds(component, library);
+      const point = pinWorld(component, binding.pinId, library);
+      const pins = componentPins(component, library) || [];
+      const pinDef = pins.find((p) => p.id === binding.pinId) || null;
       return {
-        point: pinWorld(component, binding.pinId, library),
-        center: bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : null
+        point,
+        center: bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : null,
+        side: pinOutwardSide(component, pinDef, point, bounds),
+        pinLabel: component.type === 'CUSTOM' && pinDef?.label ? pinDef.label : '',
+        componentId: binding.componentId,
+        pinId: binding.pinId
       };
     } catch (error) {
       return null;
@@ -203,11 +221,19 @@ function bindingAnchor(state, library, binding) {
     const wire = state.wires[binding.wireId];
     const points = wire && wire.points;
     if (!points || points.length === 0) return null;
-    const side = binding.end === 'A' || binding.end === 'B'
+    const end = binding.end === 'A' || binding.end === 'B'
       ? binding.end
       : (wire.endA?.kind !== 'free' && wire.endB?.kind === 'free' ? 'B' : 'A');
-    const point = side === 'B' ? points[points.length - 1] : points[0];
-    return { point, center: null };
+    const point = end === 'B' ? points[points.length - 1] : points[0];
+    const neighbor = points.length >= 2
+      ? (end === 'B' ? points[points.length - 2] : points[1])
+      : null;
+    return {
+      point,
+      center: null,
+      side: wireEndOutwardSide(point, neighbor),
+      pinLabel: ''
+    };
   }
   return null;
 }
@@ -256,7 +282,11 @@ export function draftPortAnnotations(draft) {
       name: port.name,
       direction: port.direction,
       point: anchor.point,
-      center: anchor.center
+      center: anchor.center,
+      side: anchor.side,
+      pinLabel: anchor.pinLabel || '',
+      componentId: anchor.componentId || null,
+      pinId: anchor.pinId || null
     });
   }
   return annotations;

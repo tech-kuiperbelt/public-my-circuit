@@ -1114,6 +1114,7 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
   }
 
   // 受影响的线优先“保持拐点只拉伸”；拉伸都不合法时，无 T 锚点才重新布线。
+  const moveValidation = affected.length > 0 ? wireValidation(draft, definitionOptions) : null;
   for (const item of affected) {
     const start = pinWorld(component, item.pinEnd.pinId, definitionOptions.definitions);
     const oldPoints = draft.wires[item.wireId].points;
@@ -1122,7 +1123,7 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
     });
     let chosen = null;
     for (const candidate of candidates) {
-      if (checkMovedWire(draft, item.wireId, candidate, { definitions: definitionOptions.definitions }).ok) {
+      if (checkMovedWire(draft, item.wireId, candidate, { definitions: definitionOptions.definitions }, moveValidation).ok) {
         chosen = candidate;
         break;
       }
@@ -1165,7 +1166,9 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
       chosen = item.pinIsA ? routed.points : routed.points.slice().reverse();
     }
 
-    draft.wires[item.wireId].points = JSON.parse(JSON.stringify(chosen));
+    const nextPoints = chosen.map(p => ({ x: p.x, y: p.y }));
+    draft.wires[item.wireId].points = nextPoints;
+    updateValidationWireMeta(moveValidation, item.wireId, oldPoints, nextPoints);
   }
 
   // 受影响导线已更新到新引脚位置后，再判断新引脚是否压在其它导线上。
@@ -1348,6 +1351,7 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
 
   // 未选中的导线：两端都接被移动元件就整体平移；只接一端就拉伸/重布。
   const affected = new Set();
+  let selectionValidation = null;
   for (const wireId of Object.keys(draft.wires)) {
     if (movedWires.has(wireId)) {
       continue;
@@ -1362,7 +1366,11 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
     }
     affected.add(wireId);
     if (aMoved && bMoved) {
-      wire.points = translateWirePoints(wire.points, dx, dy);
+      const oldPoints = wire.points;
+      wire.points = translateWirePoints(oldPoints, dx, dy);
+      if (selectionValidation) {
+        updateValidationWireMeta(selectionValidation, wireId, oldPoints, wire.points);
+      }
       continue;
     }
 
@@ -1370,12 +1378,16 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
     const pinEnd = pinIsA ? wire.endA : wire.endB;
     const component = draft.components[pinEnd.componentId];
     const start = pinWorld(component, pinEnd.pinId, definitionOptions.definitions);
-    const candidates = stretchWireCandidates(wire.points, pinIsA, start).map(function (candidate) {
+    const oldPoints = wire.points;
+    const candidates = stretchWireCandidates(oldPoints, pinIsA, start).map(function (candidate) {
       return escapePinEdge(component, pinEnd.pinId, candidate, pinIsA, { definitions: definitionOptions.definitions });
     });
+    if (!selectionValidation) {
+      selectionValidation = wireValidation(draft, definitionOptions);
+    }
     let chosen = null;
     for (const candidate of candidates) {
-      if (checkMovedWire(draft, wireId, candidate, { definitions: definitionOptions.definitions }).ok) {
+      if (checkMovedWire(draft, wireId, candidate, { definitions: definitionOptions.definitions }, selectionValidation).ok) {
         chosen = candidate;
         break;
       }
@@ -1418,7 +1430,9 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
       }
       chosen = pinIsA ? routed.points : routed.points.slice().reverse();
     }
-    wire.points = JSON.parse(JSON.stringify(chosen));
+    const nextPoints = chosen.map(p => ({ x: p.x, y: p.y }));
+    wire.points = nextPoints;
+    updateValidationWireMeta(selectionValidation, wireId, oldPoints, nextPoints);
   }
 
   // 移动后的引脚若正好落在未选中导线的 free 端点上，自动接上。
@@ -1443,9 +1457,10 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
   for (const id of autoAttached) {
     toCheck.add(id);
   }
+  const finalValidation = toCheck.size > 0 ? wireValidation(draft, definitionOptions) : null;
   for (const wireId of toCheck) {
     const wire = draft.wires[wireId];
-    const checkWire = checkMovedWire(draft, wireId, wire.points, { definitions: definitionOptions.definitions });
+    const checkWire = checkMovedWire(draft, wireId, wire.points, { definitions: definitionOptions.definitions }, finalValidation);
     if (!checkWire.ok) {
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
@@ -1456,7 +1471,7 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
       ];
       for (const item of ends) {
         if (item.end && item.end.kind === 'free') {
-          if (!movedEndpointValid(draft, wireId, item.end, item.point, { definitions: definitionOptions.definitions })) {
+          if (!movedEndpointValid(draft, wireId, item.end, item.point, { definitions: definitionOptions.definitions }, finalValidation)) {
             return reject(REASONS.ILLEGAL_GEOMETRY);
           }
         }
@@ -2095,6 +2110,38 @@ function wireValidation(state, definitionOptions, bounds = componentBoundsList(s
     bounds,
     pins: componentPinKeys(state, definitionOptions)
   };
+}
+
+function updateValidationWireMeta(validation, wireId, oldPoints, newPoints) {
+  if (!validation || !validation.meta) return;
+  const meta = validation.meta;
+  if (oldPoints && oldPoints.length >= 2) {
+    for (const point of polylinePoints(oldPoints)) {
+      const key = pointKeyOf(point);
+      const entries = meta.get(key);
+      if (!entries) continue;
+      let write = 0;
+      for (let i = 0; i < entries.length; i += 1) {
+        if (entries[i].wireId !== wireId) {
+          entries[write] = entries[i];
+          write += 1;
+        }
+      }
+      if (write === 0) meta.delete(key);
+      else entries.length = write;
+    }
+  }
+  if (newPoints && newPoints.length >= 2) {
+    const added = buildWireMeta({ wires: { [wireId]: { points: newPoints } } }, { includeGates: false }).meta;
+    for (const [key, list] of added) {
+      const existing = meta.get(key);
+      if (existing) {
+        for (const entry of list) existing.push(entry);
+      } else {
+        meta.set(key, list);
+      }
+    }
+  }
 }
 
 function foreignWireTooClose(meta, netIds, netId, point, allowedWireId) {

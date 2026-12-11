@@ -11,6 +11,7 @@ import {
   componentBounds,
   componentDefinition,
   componentPins,
+  pinOutwardSide,
   pinWorld,
   slotCount,
   slotOffset
@@ -56,7 +57,20 @@ const ICON_BADGE_MIN_COMPONENT = 18;
 // 最密集的管脚相隔一个布线网格；包含描边的标记直径达到间距时才显示。
 const PIN_MIN_SCALE = (PIN_RADIUS * 2 + PIN_STROKE_WIDTH) / WIRE_GRID;
 // 顺时针旋转后各边的顺序：上 -> 右 -> 下 -> 左。
-const PIN_SIDE_ORDER = ['top', 'right', 'bottom', 'left'];
+const PORT_BADGE_FONT = 'bold 10.5px system-ui, sans-serif';
+const PORT_BADGE_HEIGHT = 16;
+const PORT_BADGE_PAD_X = 6;
+const PORT_BADGE_GAP_Y = 2;
+const PORT_BADGE_GAP_X = 4;
+const PORT_BADGE_TIER_GAP = 4;
+const PORT_RING_RADIUS = 7;
+const PORT_BASE_LEAD = 10;
+const PORT_SIDE_NORMAL = {
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+  top: { x: 0, y: -1 },
+  bottom: { x: 0, y: 1 }
+};
 
 export function clampScale(scale) {
   if (!Number.isFinite(scale)) {
@@ -266,7 +280,86 @@ function traceBridge(ctx, view, group) {
   ctx.bezierCurveTo(fall1.x, fall1.y, fall2.x, fall2.y, end.x, end.y);
 }
 
-function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, showNetColors) {
+const wireBridgesCache = new WeakMap();
+const wireBoundsCache = new WeakMap();
+
+function getWireBridges(state) {
+  const wires = state && state.wires;
+  if (!wires) return new Map();
+  let cached = wireBridgesCache.get(wires);
+  if (!cached) {
+    cached = new Map();
+    for (const bridge of groupBridgeCrossings(state, findCrossings(state))) {
+      if (!cached.has(bridge.overWireId)) cached.set(bridge.overWireId, new Map());
+      const segments = cached.get(bridge.overWireId);
+      if (!segments.has(bridge.segmentIndex)) segments.set(bridge.segmentIndex, []);
+      segments.get(bridge.segmentIndex).push(bridge);
+    }
+    wireBridgesCache.set(wires, cached);
+  }
+  return cached;
+}
+
+function wireWorldBounds(points) {
+  if (!points || points.length === 0) return null;
+  let cached = wireBoundsCache.get(points);
+  if (!cached) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < points.length; i += 1) {
+      const p = points[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    cached = { minX, maxX, minY, maxY };
+    wireBoundsCache.set(points, cached);
+  }
+  return cached;
+}
+
+function viewportWorldBounds(view, width, height) {
+  if (!view || !Number.isFinite(view.scale) || view.scale <= 0 || !(width > 0) || !(height > 0)) {
+    return null;
+  }
+  const margin = 96 / view.scale;
+  const topLeft = screenToWorld({ x: 0, y: 0 }, view);
+  const bottomRight = screenToWorld({ x: width, y: height }, view);
+  return {
+    minX: topLeft.x - margin,
+    maxX: bottomRight.x + margin,
+    minY: topLeft.y - margin,
+    maxY: bottomRight.y + margin
+  };
+}
+
+function boundsVisible(bounds, viewport) {
+  if (!viewport || !bounds) return true;
+  return bounds.x + bounds.w >= viewport.minX &&
+    bounds.x <= viewport.maxX &&
+    bounds.y + bounds.h >= viewport.minY &&
+    bounds.y <= viewport.maxY;
+}
+
+function wireVisible(points, viewport) {
+  if (!viewport) return true;
+  const box = wireWorldBounds(points);
+  if (!box) return false;
+  return box.maxX >= viewport.minX &&
+    box.minX <= viewport.maxX &&
+    box.maxY >= viewport.minY &&
+    box.minY <= viewport.maxY;
+}
+
+function pointVisible(point, viewport) {
+  if (!viewport || !point) return true;
+  return point.x >= viewport.minX &&
+    point.x <= viewport.maxX &&
+    point.y >= viewport.minY &&
+    point.y <= viewport.maxY;
+}
+
+function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, showNetColors, viewport) {
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     const points = wire.points;
@@ -278,7 +371,7 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues
       { end: wire.endB, point: points[points.length - 1] }
     ];
     for (const item of ends) {
-      if (!item.end) {
+      if (!item.end || !pointVisible(item.point, viewport)) {
         continue;
       }
       if (item.end.kind === 'free') {
@@ -424,10 +517,12 @@ function isSelectedFrame(selection, frameId) {
     selection.frames.indexOf(frameId) !== -1;
 }
 
-function drawFrames(ctx, state, view, selection) {
+function drawFrames(ctx, state, view, selection, viewport) {
   const frames = state.frames || {};
   for (const id of Object.keys(frames)) {
-    drawFrame(ctx, frames[id], view, isSelectedFrame(selection, id));
+    const frame = frames[id];
+    if (viewport && !boundsVisible(frame, viewport)) continue;
+    drawFrame(ctx, frame, view, isSelectedFrame(selection, id));
   }
 }
 
@@ -859,24 +954,9 @@ function pinLabelLayout(component, def, view, definitions, textWidth) {
   };
 }
 
-// 取管脚实际显示边；有 side 时按元件旋转同步，缺失时按离矩形边最近的一侧推断。
+// 取管脚实际显示边；委托给共享几何函数保持与标注方向一致。
 function pinDisplaySide(component, def, world, bounds) {
-  const rotation = ((component.rotation || 0) % 4 + 4) % 4;
-  const baseIndex = PIN_SIDE_ORDER.indexOf(def.side);
-  if (baseIndex >= 0) {
-    return PIN_SIDE_ORDER[(baseIndex + rotation) % 4];
-  }
-  if (bounds) {
-    const distances = [
-      { side: 'top', value: Math.abs(world.y - bounds.y) },
-      { side: 'right', value: Math.abs(bounds.x + bounds.w - world.x) },
-      { side: 'bottom', value: Math.abs(bounds.y + bounds.h - world.y) },
-      { side: 'left', value: Math.abs(world.x - bounds.x) }
-    ];
-    distances.sort(function (a, b) { return a.value - b.value; });
-    return distances[0].side;
-  }
-  return 'right';
+  return pinOutwardSide(component, def, world, bounds);
 }
 
 function drawPinLabel(ctx, entry) {
@@ -924,12 +1004,15 @@ function pinLabelsOverlap(entries, width, height) {
   return false;
 }
 
-function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues) {
+function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues, viewport) {
   const labels = [];
   ctx.save();
   ctx.font = PIN_LABEL_FONT;
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
+    if (viewport && !boundsVisible(componentBounds(component, definitions), viewport)) {
+      continue;
+    }
     const defs = componentPins(component, definitions) || [];
     for (const def of defs) {
       const world = pinWorld(component, def.id, definitions);
@@ -1010,132 +1093,330 @@ function roundedRectPath(ctx, x, y, width, height, radius) {
   ctx.closePath();
 }
 
-export function portAnnotationLayout(annotation, view, ctx) {
-  const point = worldToScreen(annotation.point, view);
-  let dx = 0;
-  let dy = -1;
-  if (annotation.center) {
+function portAnnotationSide(annotation, point, view) {
+  if (annotation && PORT_SIDE_NORMAL[annotation.side]) {
+    return annotation.side;
+  }
+  if (annotation && annotation.center) {
     const center = worldToScreen(annotation.center, view);
     const vx = point.x - center.x;
     const vy = point.y - center.y;
-    const length = Math.hypot(vx, vy);
-    if (length > 0.5) {
-      dx = vx / length;
-      dy = vy / length;
+    if (Math.hypot(vx, vy) > 0.5) {
+      if (Math.abs(vx) >= Math.abs(vy)) {
+        return vx < 0 ? 'left' : 'right';
+      }
+      return vy < 0 ? 'top' : 'bottom';
     }
   }
-  const text = (annotation.direction === 'in' ? 'IN ' : 'OUT ') + annotation.name;
+  return 'top';
+}
+
+function resolveSideBadgeStack(entries) {
+  if (entries.length < 2) return;
+  const byX = entries.slice().sort(function (a, b) {
+    return a.badgeX - b.badgeX || a.point.y - b.point.y;
+  });
+  const xGroups = [];
+  for (const entry of byX) {
+    const left = entry.badgeX - 2;
+    const right = entry.badgeX + entry.badgeWidth + 2;
+    const last = xGroups[xGroups.length - 1];
+    if (last && left < last.maxRight) {
+      last.items.push(entry);
+      if (right > last.maxRight) last.maxRight = right;
+    } else {
+      xGroups.push({ items: [entry], maxRight: right });
+    }
+  }
+  const step = PORT_BADGE_HEIGHT + PORT_BADGE_GAP_Y;
+  for (const group of xGroups) {
+    if (group.items.length < 2) continue;
+    group.items.sort(function (a, b) {
+      return a.point.y - b.point.y || a.point.x - b.point.x ||
+        String(a.annotation.id || '').localeCompare(String(b.annotation.id || ''));
+    });
+    const clusters = [];
+    for (const item of group.items) {
+      clusters.push({ items: [item], sumY: item.point.y });
+      while (clusters.length >= 2) {
+        const curr = clusters[clusters.length - 1];
+        const prev = clusters[clusters.length - 2];
+        const prevBottom = prev.sumY / prev.items.length + ((prev.items.length - 1) * step) / 2;
+        const currTop = curr.sumY / curr.items.length - ((curr.items.length - 1) * step) / 2;
+        if (prevBottom + step > currTop + 1e-6) {
+          prev.items.push(...curr.items);
+          prev.sumY += curr.sumY;
+          clusters.pop();
+        } else {
+          break;
+        }
+      }
+    }
+    for (const cluster of clusters) {
+      const n = cluster.items.length;
+      const topCenter = cluster.sumY / n - ((n - 1) * step) / 2;
+      for (let i = 0; i < n; i += 1) {
+        const entry = cluster.items[i];
+        entry.badgeCenterY = topCenter + i * step;
+        entry.badgeY = entry.badgeCenterY - entry.badgeHeight / 2;
+      }
+    }
+  }
+}
+
+function resolveVerticalTierStack(entries, side) {
+  if (entries.length < 2) return;
+  const sorted = entries.slice().sort(function (a, b) {
+    return a.point.x - b.point.x || a.point.y - b.point.y ||
+      String(a.annotation.id || '').localeCompare(String(b.annotation.id || ''));
+  });
+  const placed = [];
+  const tierStep = PORT_BADGE_HEIGHT + PORT_BADGE_TIER_GAP;
+  const padX = PORT_BADGE_GAP_X / 2;
+  for (const entry of sorted) {
+    const baseY = entry.badgeY;
+    const x0 = entry.badgeX - padX;
+    const x1 = entry.badgeX + entry.badgeWidth + padX;
+    let tier = 0;
+    let y = baseY;
+    while (true) {
+      y = side === 'top' ? baseY - tier * tierStep : baseY + tier * tierStep;
+      const y0 = y - 1;
+      const y1 = y + entry.badgeHeight + 1;
+      const collides = placed.some(function (rect) {
+        return x0 < rect.x1 && x1 > rect.x0 && y0 < rect.y1 && y1 > rect.y0;
+      });
+      if (!collides) break;
+      tier += 1;
+    }
+    entry.badgeY = y;
+    entry.badgeCenterY = y + entry.badgeHeight / 2;
+    placed.push({ x0, x1, y0: y - 1, y1: y + entry.badgeHeight + 1 });
+  }
+}
+
+function buildPortLeaderPoints(entry) {
+  const { point, dx, dy, ringRadius, leadDist, badgeX, badgeY, badgeWidth, badgeHeight, badgeCenterY } = entry;
+  if (dx !== 0) {
+    const start = { x: point.x + dx * ringRadius, y: point.y };
+    const end = { x: dx < 0 ? badgeX + badgeWidth : badgeX, y: badgeCenterY };
+    if (Math.abs(badgeCenterY - point.y) <= 0.5) {
+      return [start, end];
+    }
+    const stub = Math.min(8, Math.max(4, (leadDist - ringRadius) * 0.4));
+    const elbowX = point.x + dx * (ringRadius + stub);
+    return [start, { x: elbowX, y: point.y }, end];
+  }
+  const start = { x: point.x, y: point.y + dy * ringRadius };
+  const end = { x: point.x, y: dy < 0 ? badgeY + badgeHeight : badgeY };
+  return [start, end];
+}
+
+export function layoutPortAnnotations(annotations, view, ctx) {
+  if (!annotations || annotations.length === 0) {
+    return [];
+  }
+  const showPinLabels = Boolean(view && Number.isFinite(view.scale) && view.scale >= PIN_MIN_SCALE);
+  const layouts = [];
+  const bySide = { left: [], right: [], top: [], bottom: [] };
   ctx.save();
-  ctx.font = 'bold 11px system-ui, sans-serif';
-  const textWidth = ctx.measureText(text).width;
+  for (const annotation of annotations) {
+    if (!annotation) continue;
+    const point = worldToScreen(annotation.point, view);
+    const side = portAnnotationSide(annotation, point, view);
+    const normal = PORT_SIDE_NORMAL[side];
+    const text = (annotation.direction === 'in' ? 'IN ' : 'OUT ') + annotation.name;
+    ctx.font = PORT_BADGE_FONT;
+    const textWidth = ctx.measureText(text).width;
+    let pinLabelWidth = 0;
+    if (showPinLabels && annotation.pinLabel) {
+      ctx.font = PIN_LABEL_FONT;
+      pinLabelWidth = ctx.measureText(annotation.pinLabel).width;
+    }
+    const badgeWidth = textWidth + PORT_BADGE_PAD_X * 2;
+    const badgeHeight = PORT_BADGE_HEIGHT;
+    const leadDist = Math.max(
+      PORT_RING_RADIUS + PORT_BASE_LEAD,
+      pinLabelWidth > 0 ? PIN_LABEL_GAP + pinLabelWidth + 8 : 0
+    );
+    let badgeX;
+    let badgeY;
+    if (side === 'left') {
+      badgeX = point.x - leadDist - badgeWidth;
+      badgeY = point.y - badgeHeight / 2;
+    } else if (side === 'right') {
+      badgeX = point.x + leadDist;
+      badgeY = point.y - badgeHeight / 2;
+    } else if (side === 'top') {
+      badgeX = point.x - badgeWidth / 2;
+      badgeY = point.y - leadDist - badgeHeight;
+    } else {
+      badgeX = point.x - badgeWidth / 2;
+      badgeY = point.y + leadDist;
+    }
+    const entry = {
+      annotation,
+      point,
+      side,
+      dx: normal.x,
+      dy: normal.y,
+      text,
+      color: annotation.direction === 'in' ? '#7fd1ff' : '#ffd166',
+      ringRadius: PORT_RING_RADIUS,
+      leadDist,
+      badgeWidth,
+      badgeHeight,
+      badgeX,
+      badgeY,
+      badgeCenterX: badgeX + badgeWidth / 2,
+      badgeCenterY: badgeY + badgeHeight / 2,
+      halfExtentAlongDirection: Math.abs(normal.x) * badgeWidth / 2 + Math.abs(normal.y) * badgeHeight / 2,
+      leaderPoints: null
+    };
+    layouts.push(entry);
+    bySide[side].push(entry);
+  }
   ctx.restore();
-  const badgeWidth = textWidth + 12;
-  const badgeHeight = 18;
-  const halfExtentAlongDirection =
-    Math.abs(dx) * badgeWidth / 2 + Math.abs(dy) * badgeHeight / 2;
-  const badgeCenterX = point.x + dx * (7 + 8 + halfExtentAlongDirection);
-  const badgeCenterY = point.y + dy * (7 + 8 + halfExtentAlongDirection);
-  return {
-    point,
-    dx,
-    dy,
-    text,
-    color: annotation.direction === 'in' ? '#7fd1ff' : '#ffd166',
-    ringRadius: 7,
-    badgeWidth,
-    badgeHeight,
-    badgeCenterX,
-    badgeCenterY,
-    badgeX: badgeCenterX - badgeWidth / 2,
-    badgeY: badgeCenterY - badgeHeight / 2,
-    halfExtentAlongDirection
-  };
+  resolveSideBadgeStack(bySide.left);
+  resolveSideBadgeStack(bySide.right);
+  resolveVerticalTierStack(bySide.top, 'top');
+  resolveVerticalTierStack(bySide.bottom, 'bottom');
+  for (const entry of layouts) {
+    entry.leaderPoints = buildPortLeaderPoints(entry);
+  }
+  return layouts;
+}
+
+export function portAnnotationLayout(annotation, view, ctx) {
+  return layoutPortAnnotations([annotation], view, ctx)[0] || null;
 }
 
 export function hitPortAnnotation(annotations, view, screen, ctx) {
-  if (!annotations || annotations.length === 0) {
-    return null;
-  }
-  for (let index = annotations.length - 1; index >= 0; index -= 1) {
-    const annotation = annotations[index];
-    if (!annotation) continue;
-    const layout = portAnnotationLayout(annotation, view, ctx);
+  const layouts = layoutPortAnnotations(annotations, view, ctx);
+  for (let index = layouts.length - 1; index >= 0; index -= 1) {
+    const layout = layouts[index];
     if (screen.x >= layout.badgeX - 2 &&
         screen.x <= layout.badgeX + layout.badgeWidth + 2 &&
         screen.y >= layout.badgeY - 2 &&
         screen.y <= layout.badgeY + layout.badgeHeight + 2) {
-      return annotation;
+      return layout.annotation;
     }
     const dist = Math.hypot(screen.x - layout.point.x, screen.y - layout.point.y);
     if (dist <= layout.ringRadius + 3) {
-      return annotation;
+      return layout.annotation;
     }
   }
   return null;
 }
 
 export function hitPortAnnotationLabel(annotations, view, screen, ctx) {
-  if (!annotations || annotations.length === 0) {
-    return null;
-  }
-  for (let index = annotations.length - 1; index >= 0; index -= 1) {
-    const annotation = annotations[index];
-    if (!annotation) continue;
-    const layout = portAnnotationLayout(annotation, view, ctx);
+  const layouts = layoutPortAnnotations(annotations, view, ctx);
+  for (let index = layouts.length - 1; index >= 0; index -= 1) {
+    const layout = layouts[index];
     if (screen.x >= layout.badgeX - 2 &&
         screen.x <= layout.badgeX + layout.badgeWidth + 2 &&
         screen.y >= layout.badgeY - 2 &&
         screen.y <= layout.badgeY + layout.badgeHeight + 2) {
-      return annotation;
+      return layout.annotation;
     }
   }
   return null;
 }
 
-function drawPortAnnotations(ctx, view, annotations, selectedPortId) {
-  if (!annotations || annotations.length === 0) {
+function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected) {
+  ctx.save();
+  if (emphasized) {
+    ctx.shadowColor = selected ? ACCENT : layout.color;
+    ctx.shadowBlur = 10;
+  }
+  ctx.beginPath();
+  ctx.arc(layout.point.x, layout.point.y, layout.ringRadius, 0, Math.PI * 2);
+  ctx.strokeStyle = selected ? ACCENT : layout.color;
+  ctx.lineWidth = emphasized ? 3 : 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(layout.point.x, layout.point.y, 2, 0, Math.PI * 2);
+  ctx.fillStyle = selected ? ACCENT : layout.color;
+  ctx.fill();
+
+  const pts = layout.leaderPoints;
+  if (pts && pts.length >= 2) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i += 1) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    if (emphasized) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(18,24,28,0.85)';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.strokeStyle = selected ? ACCENT : layout.color;
+    ctx.lineWidth = emphasized ? 2.25 : 1.25;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPortAnnotationBadge(ctx, layout, emphasized, selected) {
+  ctx.save();
+  if (emphasized) {
+    ctx.shadowColor = selected ? ACCENT : layout.color;
+    ctx.shadowBlur = 10;
+  }
+  roundedRectPath(ctx, layout.badgeX, layout.badgeY,
+    layout.badgeWidth, layout.badgeHeight, 4);
+  ctx.fillStyle = selected
+    ? 'rgba(80,66,30,0.96)'
+    : emphasized ? 'rgba(26,36,44,0.98)' : 'rgba(18,24,28,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = selected ? ACCENT : layout.color;
+  ctx.lineWidth = emphasized ? 2 : 1;
+  ctx.stroke();
+  ctx.fillStyle = selected ? '#fff1c1' : layout.color;
+  ctx.textAlign = 'center';
+  ctx.fillText(layout.text, layout.badgeCenterX, layout.badgeCenterY + 0.5);
+  ctx.restore();
+}
+
+function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, hoverPortId) {
+  const layouts = layoutPortAnnotations(annotations, view, ctx);
+  if (layouts.length === 0) {
     return;
   }
-  ctx.save();
-  ctx.font = 'bold 11px system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  for (const annotation of annotations) {
-    const layout = portAnnotationLayout(annotation, view, ctx);
-    const selected = Boolean(selectedPortId && annotation.id === selectedPortId);
-    ctx.save();
-    if (selected) {
-      ctx.shadowColor = ACCENT;
-      ctx.shadowBlur = 10;
+  const normal = [];
+  const emphasized = [];
+  for (const layout of layouts) {
+    const ann = layout.annotation;
+    const selected = Boolean(selectedPortId && ann.id === selectedPortId);
+    const hovered = Boolean(
+      (hoverPortId && ann.id === hoverPortId) ||
+      (hoverPin && ann.componentId && ann.pinId &&
+        hoverPin.componentId === ann.componentId && hoverPin.pinId === ann.pinId)
+    );
+    if (selected || hovered) {
+      emphasized.push({ layout, selected });
+    } else {
+      normal.push(layout);
     }
-    ctx.beginPath();
-    ctx.arc(layout.point.x, layout.point.y, layout.ringRadius, 0, Math.PI * 2);
-    ctx.strokeStyle = layout.color;
-    ctx.lineWidth = selected ? 3.5 : 2;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(layout.point.x, layout.point.y, 2, 0, Math.PI * 2);
-    ctx.fillStyle = layout.color;
-    ctx.fill();
-
-    ctx.strokeStyle = layout.color;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(layout.point.x + layout.dx * layout.ringRadius,
-      layout.point.y + layout.dy * layout.ringRadius);
-    ctx.lineTo(layout.badgeCenterX - layout.dx * (layout.halfExtentAlongDirection + 1),
-      layout.badgeCenterY - layout.dy * (layout.halfExtentAlongDirection + 1));
-    ctx.stroke();
-    roundedRectPath(ctx, layout.badgeX, layout.badgeY,
-      layout.badgeWidth, layout.badgeHeight, 4);
-    ctx.fillStyle = selected ? 'rgba(80,66,30,0.96)' : 'rgba(18,24,28,0.92)';
-    ctx.fill();
-    ctx.strokeStyle = selected ? ACCENT : layout.color;
-    ctx.lineWidth = selected ? 2 : 1;
-    ctx.stroke();
-    ctx.fillStyle = layout.color;
-    ctx.textAlign = 'center';
-    ctx.fillText(layout.text, layout.badgeCenterX, layout.badgeCenterY + 0.5);
-    ctx.restore();
+  }
+  ctx.save();
+  ctx.font = PORT_BADGE_FONT;
+  ctx.textBaseline = 'middle';
+  for (const layout of normal) {
+    drawPortAnnotationAnchorAndLeader(ctx, layout, false, false);
+  }
+  for (const layout of normal) {
+    drawPortAnnotationBadge(ctx, layout, false, false);
+  }
+  for (const item of emphasized) {
+    drawPortAnnotationAnchorAndLeader(ctx, item.layout, true, item.selected);
+    drawPortAnnotationBadge(ctx, item.layout, true, item.selected);
   }
   ctx.restore();
 }
@@ -1583,36 +1864,37 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   ctx.fillStyle = '#1b1b1b';
   ctx.fillRect(0, 0, width, height);
 
+  const viewport = viewportWorldBounds(view, width, height);
   if (overlay.showWelcomeWatermark) drawWelcomeWatermark(ctx, view);
   gridLines(ctx, view, width, height);
-  drawFrames(ctx, state, view, overlay.selection);
+  drawFrames(ctx, state, view, overlay.selection, viewport);
 
-  const wireBridges = new Map();
-  for (const bridge of groupBridgeCrossings(state, findCrossings(state))) {
-    if (!wireBridges.has(bridge.overWireId)) wireBridges.set(bridge.overWireId, new Map());
-    const segments = wireBridges.get(bridge.overWireId);
-    if (!segments.has(bridge.segmentIndex)) segments.set(bridge.segmentIndex, []);
-    segments.get(bridge.segmentIndex).push(bridge);
-  }
+  const wireBridges = getWireBridges(state);
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
+    if (!wireVisible(wire.points, viewport)) continue;
     strokePolyline(ctx, wire.points, view, overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR, 2, null, wireBridges.get(wireId));
   }
   drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges);
   for (const wireId of oscillatingWires) {
-    strokePolyline(ctx, state.wires[wireId].points, view, pulse.color, pulse.width,
+    const wire = state.wires[wireId];
+    if (!wire || !wireVisible(wire.points, viewport)) continue;
+    strokePolyline(ctx, wire.points, view, pulse.color, pulse.width,
       null, wireBridges.get(wireId));
   }
-  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, overlay.showNetColors);
+  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, overlay.showNetColors, viewport);
 
+  const defs = (ui || {}).definitions;
   for (const componentId of Object.keys(state.components)) {
-    drawComponent(ctx, state.components[componentId], view, evaluation, { definitions: (ui || {}).definitions });
+    const component = state.components[componentId];
+    if (viewport && !boundsVisible(componentBounds(component, defs), viewport)) continue;
+    drawComponent(ctx, component, view, evaluation, { definitions: defs });
   }
   if (view.scale >= PIN_MIN_SCALE) {
-    drawPins(ctx, state, view, (ui || {}).definitions, overlay.hoverPin, width, height, undefined, floatingValues);
+    drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
-  drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId);
+  drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId);
   drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 
   drawGhost(ctx, view, overlay.dragGhost, { definitions: (ui || {}).definitions });

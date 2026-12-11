@@ -68,13 +68,11 @@ function sameKeys(object, expected) {
   if (!isObject(object)) {
     return false;
   }
-  const actualKeys = Object.keys(object).sort();
-  const expectedKeys = expected.slice().sort();
-  if (actualKeys.length !== expectedKeys.length) {
+  if (Object.keys(object).length !== expected.length) {
     return false;
   }
-  for (let i = 0; i < actualKeys.length; i += 1) {
-    if (actualKeys[i] !== expectedKeys[i]) {
+  for (let i = 0; i < expected.length; i += 1) {
+    if (!hasOwn(object, expected[i])) {
       return false;
     }
   }

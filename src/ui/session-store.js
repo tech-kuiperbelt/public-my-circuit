@@ -1,6 +1,8 @@
 // 单 Session IndexedDB 存储：记录、写入版本和编辑所有权。
 // 所有权记录使用租约；Web Locks / BroadcastChannel 由 session-controller 负责，
 // 真正的旧写入防护由这里的 readwrite 事务检查 owner + revision 完成。
+import { PACKED_INTERNAL_FORMAT, dehydrateInternalEntry } from './compact-evaluation.js';
+
 export const SESSION_SCHEMA_VERSION = 3;
 export const LIBRARY_SCHEMA_VERSION = 1;
 export const SESSION_DB_NAME = 'my-circuit-session';
@@ -8,6 +10,10 @@ export const SESSION_STORE = 'session';
 export const OWNER_LEASE_MS = 6000;
 
 const SESSION_KEY = 'session';
+const SESSION_STATE_KEY = 'session_state';
+const SESSION_EVAL_ROOT_KEY = 'session_eval_root';
+const SESSION_EVAL_INTERNAL_PREFIX = 'session_eval_internal:';
+const SPLIT_LAYOUT = 'split-v1';
 const LIBRARY_KEY = 'library';
 const OWNER_KEY = 'owner';
 
@@ -168,8 +174,210 @@ export function createSessionStore(options = {}) {
     });
   }
 
+  function splitEvaluation(evaluation) {
+    if (!isObject(evaluation) || !isObject(evaluation.internal)) {
+      return { evalRoot: evaluation, internalEntries: null, internalIds: [] };
+    }
+    const { internal, ...evalRoot } = evaluation;
+    const internalIds = Object.keys(internal).sort();
+    return { evalRoot, internalEntries: internal, internalIds };
+  }
+
+  function deleteAllSessionKeys(store, meta) {
+    store.delete(SESSION_KEY);
+    store.delete(SESSION_STATE_KEY);
+    store.delete(SESSION_EVAL_ROOT_KEY);
+    if (typeof IDBKeyRange !== 'undefined' && typeof IDBKeyRange.bound === 'function') {
+      store.delete(IDBKeyRange.bound(
+        SESSION_EVAL_INTERNAL_PREFIX,
+        SESSION_EVAL_INTERNAL_PREFIX + '\uffff'
+      ));
+    } else if (meta && Array.isArray(meta.internalIds)) {
+      for (const id of meta.internalIds) {
+        store.delete(SESSION_EVAL_INTERNAL_PREFIX + id);
+      }
+    }
+  }
+
+  function isSplitRecord(record) {
+    return isObject(record) && record.storageLayout === SPLIT_LAYOUT;
+  }
+
+  function readMetaOrLegacyInTx(store, onDone, onError) {
+    const req = store.get(SESSION_KEY);
+    req.onsuccess = function () {
+      const record = req.result;
+      if (record === undefined) {
+        onDone({ meta: undefined, isLegacy: false });
+        return;
+      }
+      onDone({ meta: record, isLegacy: !isSplitRecord(record) });
+    };
+    req.onerror = function () { onError(req.error); };
+  }
+
+  function readMetaAndStateOrLegacyInTx(store, onDone, onError) {
+    const req = store.get(SESSION_KEY);
+    req.onsuccess = function () {
+      const record = req.result;
+      if (!isSplitRecord(record)) {
+        onDone({ session: record, meta: record, isLegacy: record !== undefined });
+        return;
+      }
+      const stateReq = store.get(SESSION_STATE_KEY);
+      stateReq.onsuccess = function () {
+        onDone({
+          session: Object.assign({}, record, { state: stateReq.result }),
+          meta: record,
+          isLegacy: false
+        });
+      };
+      stateReq.onerror = function () { onError(stateReq.error); };
+    };
+    req.onerror = function () { onError(req.error); };
+  }
+
+  function readFullSessionInTx(store, onDone, onError) {
+    const req = store.get(SESSION_KEY);
+    req.onsuccess = function () {
+      const record = req.result;
+      if (!isSplitRecord(record)) {
+        onDone(record);
+        return;
+      }
+      const internalIds = Array.isArray(record.internalIds) ? record.internalIds : [];
+      let state;
+      let evalRoot;
+      const internal = {};
+      let remaining = 2 + internalIds.length;
+      let failed = false;
+
+      function finish() {
+        remaining -= 1;
+        if (remaining > 0 || failed) return;
+        let evaluation = evalRoot;
+        if (isObject(evalRoot) && internalIds.length > 0) {
+          evaluation = Object.assign({}, evalRoot, { internal });
+        }
+        onDone(Object.assign({}, record, { state, evaluation }));
+      }
+      function failReq(err) {
+        if (failed) return;
+        failed = true;
+        onError(err);
+      }
+
+      const stateReq = store.get(SESSION_STATE_KEY);
+      stateReq.onsuccess = function () { state = stateReq.result; finish(); };
+      stateReq.onerror = function () { failReq(stateReq.error); };
+
+      const rootReq = store.get(SESSION_EVAL_ROOT_KEY);
+      rootReq.onsuccess = function () { evalRoot = rootReq.result; finish(); };
+      rootReq.onerror = function () { failReq(rootReq.error); };
+
+      for (const id of internalIds) {
+        const entryReq = store.get(SESSION_EVAL_INTERNAL_PREFIX + id);
+        entryReq.onsuccess = function () {
+          if (entryReq.result !== undefined) {
+            internal[id] = entryReq.result;
+          }
+          finish();
+        };
+        entryReq.onerror = function () { failReq(entryReq.error); };
+      }
+    };
+    req.onerror = function () { onError(req.error); };
+  }
+
+  function writeSplitSessionInTx(store, {
+    meta, state, evaluation, prevMeta, isLegacy, evaluationUnchanged, changedInternalIds,
+    encodeInternalEntry
+  }) {
+    const canIncremental = !isLegacy && isSplitRecord(prevMeta);
+    const prevIds = canIncremental && Array.isArray(prevMeta.internalIds) ? prevMeta.internalIds : [];
+    const prevDehydrated = canIncremental && prevMeta.staticTablesDehydrated === true;
+    const prevInternalEncoding = canIncremental ? prevMeta.internalEncoding : undefined;
+    if (canIncremental && evaluationUnchanged === true) {
+      const nextMeta = Object.assign({}, meta, {
+        storageLayout: SPLIT_LAYOUT,
+        internalIds: prevIds.slice()
+      });
+      if (prevDehydrated) nextMeta.staticTablesDehydrated = true;
+      if (prevInternalEncoding) nextMeta.internalEncoding = prevInternalEncoding;
+      store.put(nextMeta, SESSION_KEY);
+      store.put(state, SESSION_STATE_KEY);
+      return nextMeta;
+    }
+    const useEncoder = typeof encodeInternalEntry === 'function';
+    const { evalRoot, internalEntries, internalIds } = splitEvaluation(evaluation);
+    const nextMeta = Object.assign({}, meta, {
+      storageLayout: SPLIT_LAYOUT,
+      internalIds,
+      staticTablesDehydrated: true
+    });
+    if (useEncoder) {
+      nextMeta.internalEncoding = PACKED_INTERNAL_FORMAT;
+    }
+    store.put(nextMeta, SESSION_KEY);
+    store.put(state, SESSION_STATE_KEY);
+    store.put(evalRoot, SESSION_EVAL_ROOT_KEY);
+    const prevIdSet = new Set(prevIds);
+    const nextIdSet = new Set(internalIds);
+    const formatReady = prevDehydrated && (!useEncoder || prevInternalEncoding === PACKED_INTERNAL_FORMAT);
+    const selective = canIncremental && formatReady && changedInternalIds instanceof Set;
+    for (const id of internalIds) {
+      if (!selective || !prevIdSet.has(id) || changedInternalIds.has(id)) {
+        const encoded = useEncoder ? encodeInternalEntry(internalEntries[id]) : null;
+        store.put(
+          encoded || dehydrateInternalEntry(internalEntries[id]),
+          SESSION_EVAL_INTERNAL_PREFIX + id
+        );
+      }
+    }
+    for (const oldId of prevIds) {
+      if (!nextIdSet.has(oldId)) {
+        store.delete(SESSION_EVAL_INTERNAL_PREFIX + oldId);
+      }
+    }
+    return nextMeta;
+  }
+
   function readSession() {
-    return readKey(SESSION_KEY);
+    return open().then(function (opened) {
+      if (!opened.ok) {
+        return opened;
+      }
+      return new Promise(function (resolve) {
+        let transaction;
+        try {
+          transaction = db.transaction(SESSION_STORE, 'readonly');
+        } catch (error) {
+          resolve({ ok: false, error: errorInfo(error) });
+          return;
+        }
+        const store = transaction.objectStore(SESSION_STORE);
+        let value;
+        let failure = null;
+        readFullSessionInTx(
+          store,
+          function (session) { value = session; },
+          function (err) { failure = err; }
+        );
+        transaction.oncomplete = function () {
+          if (failure) {
+            resolve({ ok: false, error: errorInfo(failure) });
+          } else {
+            resolve({ ok: true, value });
+          }
+        };
+        transaction.onerror = function () {
+          resolve({ ok: false, error: errorInfo(transaction.error || failure) });
+        };
+        transaction.onabort = function () {
+          resolve({ ok: false, error: errorInfo(transaction.error || failure) });
+        };
+      });
+    });
   }
 
   function readLibrary() {
@@ -197,9 +405,11 @@ export function createSessionStore(options = {}) {
         const libraryRequest = store.get(LIBRARY_KEY);
         libraryRequest.onsuccess = function () { library = libraryRequest.result; };
         libraryRequest.onerror = function () { failure = libraryRequest.error; };
-        const sessionRequest = store.get(SESSION_KEY);
-        sessionRequest.onsuccess = function () { session = sessionRequest.result; };
-        sessionRequest.onerror = function () { failure = sessionRequest.error; };
+        readFullSessionInTx(
+          store,
+          function (loaded) { session = loaded; },
+          function (err) { failure = err; }
+        );
         transaction.oncomplete = function () {
           if (failure) {
             resolve({ ok: false, error: errorInfo(failure) });
@@ -327,7 +537,8 @@ export function createSessionStore(options = {}) {
       return Promise.resolve({ ok: false, reason: 'INVALID_REVISION', detail: 'library' });
     }
     return write(function (store, transaction, settle) {
-      let session;
+      let prevMeta;
+      let isLegacy = false;
       let owner;
       let library;
       let sessionReady = false;
@@ -342,7 +553,7 @@ export function createSessionStore(options = {}) {
           transaction.abort();
           return;
         }
-        const currentRevision = session && isInteger(session.revision) ? session.revision : 0;
+        const currentRevision = prevMeta && isInteger(prevMeta.revision) ? prevMeta.revision : 0;
         if (currentRevision !== expectedRevision) {
           settle({ ok: false, reason: 'REVISION', latestRevision: currentRevision });
           transaction.abort();
@@ -366,14 +577,13 @@ export function createSessionStore(options = {}) {
             return;
           }
         }
-        const next = {
+        const savedAt = now();
+        const nextMetaBase = {
           schemaVersion: SESSION_SCHEMA_VERSION,
           revision: currentRevision + 1,
           writerId: tabId,
           writerInstance: instanceId,
-          savedAt: now(),
-          state: input.state,
-          evaluation: input.evaluation,
+          savedAt,
           view: input.view
         };
         try {
@@ -381,28 +591,40 @@ export function createSessionStore(options = {}) {
             schemaVersion: LIBRARY_SCHEMA_VERSION,
             revision: (library ? library.revision : 0) + 1,
             definitions: {},
-            savedAt: next.savedAt
+            savedAt
           } : null;
-          store.put(next, SESSION_KEY);
+          writeSplitSessionInTx(store, {
+            meta: nextMetaBase,
+            state: input.state,
+            evaluation: input.evaluation,
+            prevMeta,
+            isLegacy,
+            evaluationUnchanged: input.evaluationUnchanged === true,
+            changedInternalIds: input.changedInternalIds,
+            encodeInternalEntry: input.encodeInternalEntry
+          });
           if (nextLibrary) store.put(nextLibrary, LIBRARY_KEY);
           store.put(Object.assign({}, owner, { expiresAt: now() + leaseMs }), OWNER_KEY);
-          settle({ ok: true, revision: next.revision, savedAt: next.savedAt,
+          settle({ ok: true, revision: nextMetaBase.revision, savedAt,
             ...(nextLibrary ? { library: nextLibrary, libraryRevision: nextLibrary.revision } : {}) });
         } catch (error) {
           settle({ ok: false, error: errorInfo(error) });
           try { transaction.abort(); } catch (abortError) { /* ignore */ }
         }
       }
-      const sessionRequest = store.get(SESSION_KEY);
-      sessionRequest.onsuccess = function () {
-        session = sessionRequest.result;
-        sessionReady = true;
-        check();
-      };
-      sessionRequest.onerror = function () {
-        settle({ ok: false, error: errorInfo(sessionRequest.error) });
-        transaction.abort();
-      };
+      readMetaOrLegacyInTx(
+        store,
+        function (loaded) {
+          prevMeta = loaded.meta;
+          isLegacy = loaded.isLegacy;
+          sessionReady = true;
+          check();
+        },
+        function (err) {
+          settle({ ok: false, error: errorInfo(err) });
+          transaction.abort();
+        }
+      );
       const ownerRequest = store.get(OWNER_KEY);
       ownerRequest.onsuccess = function () {
         owner = ownerRequest.result;
@@ -428,30 +650,91 @@ export function createSessionStore(options = {}) {
     });
   }
 
+  function saveView(input) {
+    const tabId = input && input.tabId;
+    const instanceId = input && input.instanceId;
+    const expectedRevision = input && input.expectedRevision;
+    if (!isObject(input) || !isInteger(expectedRevision) || expectedRevision < 0 || !isObject(input.view)) {
+      return Promise.resolve({ ok: false, reason: 'INVALID_REVISION' });
+    }
+    return write(function (store, transaction, settle) {
+      let meta;
+      let owner;
+      let metaReady = false;
+      let ownerReady = false;
+      function check() {
+        if (!metaReady || !ownerReady) return;
+        if (!owner || owner.tabId !== tabId || owner.instanceId !== instanceId) {
+          settle({ ok: false, reason: 'NOT_OWNER', owner: owner || null });
+          transaction.abort();
+          return;
+        }
+        if (!isObject(meta) || meta.storageLayout !== SPLIT_LAYOUT) {
+          settle({ ok: false, reason: 'NO_SPLIT_SESSION' });
+          transaction.abort();
+          return;
+        }
+        const currentRevision = isInteger(meta.revision) ? meta.revision : 0;
+        if (currentRevision !== expectedRevision) {
+          settle({ ok: false, reason: 'REVISION', latestRevision: currentRevision });
+          transaction.abort();
+          return;
+        }
+        const savedAt = now();
+        const nextMeta = Object.assign({}, meta, {
+          revision: currentRevision + 1,
+          writerId: tabId,
+          writerInstance: instanceId,
+          savedAt,
+          view: input.view
+        });
+        try {
+          store.put(nextMeta, SESSION_KEY);
+          store.put(Object.assign({}, owner, { expiresAt: now() + leaseMs }), OWNER_KEY);
+          settle({ ok: true, revision: nextMeta.revision, savedAt });
+        } catch (error) {
+          settle({ ok: false, error: errorInfo(error) });
+          try { transaction.abort(); } catch (abortError) { /* ignore */ }
+        }
+      }
+      const metaRequest = store.get(SESSION_KEY);
+      metaRequest.onsuccess = function () { meta = metaRequest.result; metaReady = true; check(); };
+      metaRequest.onerror = function () { settle({ ok: false, error: errorInfo(metaRequest.error) }); transaction.abort(); };
+      const ownerRequest = store.get(OWNER_KEY);
+      ownerRequest.onsuccess = function () { owner = ownerRequest.result; ownerReady = true; check(); };
+      ownerRequest.onerror = function () { settle({ ok: false, error: errorInfo(ownerRequest.error) }); transaction.abort(); };
+    });
+  }
+
   function clearSession(input) {
     const tabId = input && input.tabId;
     const instanceId = input && input.instanceId;
     return write(function (store, transaction, settle) {
-      const request = store.get(OWNER_KEY);
-      request.onsuccess = function () {
-        const owner = request.result;
+      let owner;
+      let meta;
+      let ownerReady = false;
+      let metaReady = false;
+      function check() {
+        if (!ownerReady || !metaReady) return;
         if (!owner || owner.tabId !== tabId || owner.instanceId !== instanceId) {
           settle({ ok: false, reason: 'NOT_OWNER', owner: owner || null });
           transaction.abort();
           return;
         }
         try {
-          store.delete(SESSION_KEY);
+          deleteAllSessionKeys(store, meta);
           settle({ ok: true });
         } catch (error) {
           settle({ ok: false, error: errorInfo(error) });
           try { transaction.abort(); } catch (abortError) { /* ignore */ }
         }
-      };
-      request.onerror = function () {
-        settle({ ok: false, error: errorInfo(request.error) });
-        transaction.abort();
-      };
+      }
+      const ownerRequest = store.get(OWNER_KEY);
+      ownerRequest.onsuccess = function () { owner = ownerRequest.result; ownerReady = true; check(); };
+      ownerRequest.onerror = function () { settle({ ok: false, error: errorInfo(ownerRequest.error) }); transaction.abort(); };
+      const metaRequest = store.get(SESSION_KEY);
+      metaRequest.onsuccess = function () { meta = metaRequest.result; metaReady = true; check(); };
+      metaRequest.onerror = function () { settle({ ok: false, error: errorInfo(metaRequest.error) }); transaction.abort(); };
     });
   }
 
@@ -568,16 +851,18 @@ export function createSessionStore(options = {}) {
         settle({ ok: false, error: errorInfo(libraryRequest.error) });
         transaction.abort();
       };
-      const sessionRequest = store.get(SESSION_KEY);
-      sessionRequest.onsuccess = function () {
-        session = sessionRequest.result;
-        sessionReady = true;
-        check();
-      };
-      sessionRequest.onerror = function () {
-        settle({ ok: false, error: errorInfo(sessionRequest.error) });
-        transaction.abort();
-      };
+      readMetaAndStateOrLegacyInTx(
+        store,
+        function (loaded) {
+          session = loaded.session;
+          sessionReady = true;
+          check();
+        },
+        function (err) {
+          settle({ ok: false, error: errorInfo(err) });
+          transaction.abort();
+        }
+      );
     });
   }
 
@@ -607,6 +892,8 @@ export function createSessionStore(options = {}) {
     return write(function (store, transaction, settle) {
       let owner;
       let session;
+      let prevMeta;
+      let isLegacy = false;
       let library;
       let ownerReady = false;
       let sessionReady = false;
@@ -668,17 +955,27 @@ export function createSessionStore(options = {}) {
             store.put(nextLibrary, LIBRARY_KEY);
           }
           if (writeSession) {
-            nextSession = {
+            const savedAt = now();
+            const nextMetaBase = {
               schemaVersion: SESSION_SCHEMA_VERSION,
               revision: currentSessionRevision + 1,
               writerId: tabId,
               writerInstance: instanceId,
-              savedAt: now(),
-              state: input.sessionState,
-              evaluation: input.sessionEvaluation,
+              savedAt,
               view: input.sessionView
             };
-            store.put(nextSession, SESSION_KEY);
+            writeSplitSessionInTx(store, {
+              meta: nextMetaBase,
+              state: input.sessionState,
+              evaluation: input.sessionEvaluation,
+              prevMeta,
+              isLegacy,
+              encodeInternalEntry: input.encodeInternalEntry
+            });
+            nextSession = Object.assign({}, nextMetaBase, {
+              state: input.sessionState,
+              evaluation: input.sessionEvaluation
+            });
           }
           store.put(Object.assign({}, owner, { expiresAt: now() + leaseMs }), OWNER_KEY);
           settle({
@@ -714,16 +1011,20 @@ export function createSessionStore(options = {}) {
         settle({ ok: false, error: errorInfo(libraryRequest.error) });
         transaction.abort();
       };
-      const sessionRequest = store.get(SESSION_KEY);
-      sessionRequest.onsuccess = function () {
-        session = sessionRequest.result;
-        sessionReady = true;
-        check();
-      };
-      sessionRequest.onerror = function () {
-        settle({ ok: false, error: errorInfo(sessionRequest.error) });
-        transaction.abort();
-      };
+      readMetaAndStateOrLegacyInTx(
+        store,
+        function (loaded) {
+          session = loaded.session;
+          prevMeta = loaded.meta;
+          isLegacy = loaded.isLegacy;
+          sessionReady = true;
+          check();
+        },
+        function (err) {
+          settle({ ok: false, error: errorInfo(err) });
+          transaction.abort();
+        }
+      );
     });
   }
 
@@ -735,9 +1036,12 @@ export function createSessionStore(options = {}) {
     const clearLibrary = Boolean(input && input.library);
     const clearSessionKey = Boolean(input && input.session);
     return write(function (store, transaction, settle) {
-      const request = store.get(OWNER_KEY);
-      request.onsuccess = function () {
-        const owner = request.result;
+      let owner;
+      let meta;
+      let ownerReady = false;
+      let metaReady = !clearSessionKey;
+      function check() {
+        if (!ownerReady || !metaReady) return;
         if (!owner || owner.tabId !== tabId || owner.instanceId !== instanceId) {
           settle({ ok: false, reason: 'NOT_OWNER', owner: owner || null });
           transaction.abort();
@@ -745,17 +1049,21 @@ export function createSessionStore(options = {}) {
         }
         try {
           if (clearLibrary) store.delete(LIBRARY_KEY);
-          if (clearSessionKey) store.delete(SESSION_KEY);
+          if (clearSessionKey) deleteAllSessionKeys(store, meta);
           settle({ ok: true });
         } catch (error) {
           settle({ ok: false, error: errorInfo(error) });
           try { transaction.abort(); } catch (abortError) { /* ignore */ }
         }
-      };
-      request.onerror = function () {
-        settle({ ok: false, error: errorInfo(request.error) });
-        transaction.abort();
-      };
+      }
+      const ownerRequest = store.get(OWNER_KEY);
+      ownerRequest.onsuccess = function () { owner = ownerRequest.result; ownerReady = true; check(); };
+      ownerRequest.onerror = function () { settle({ ok: false, error: errorInfo(ownerRequest.error) }); transaction.abort(); };
+      if (clearSessionKey) {
+        const metaRequest = store.get(SESSION_KEY);
+        metaRequest.onsuccess = function () { meta = metaRequest.result; metaReady = true; check(); };
+        metaRequest.onerror = function () { settle({ ok: false, error: errorInfo(metaRequest.error) }); transaction.abort(); };
+      }
     });
   }
 
@@ -784,6 +1092,7 @@ export function createSessionStore(options = {}) {
     renewOwnership,
     releaseOwnership,
     saveSession,
+    saveView,
     clearSession,
     mutateLibrary,
     importWorkspace,

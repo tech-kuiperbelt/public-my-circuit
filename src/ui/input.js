@@ -71,6 +71,7 @@ import {
 } from '../core/commands.js';
 import { screenToWorld, zoomAt } from './view.js';
 import {
+  collectConnectedPins,
   componentsInRect,
   freeLineEnd,
   hitToggleSwitch,
@@ -87,6 +88,19 @@ import {
   hitFrame
 } from './hit.js';
 import { normalizeFrameRect } from './frame.js';
+
+const connectedPinsCache = new WeakMap();
+function getConnectedPins(state) {
+  if (!state || !state.wires) {
+    return new Set();
+  }
+  let cached = connectedPinsCache.get(state.wires);
+  if (!cached) {
+    cached = collectConnectedPins(state.wires);
+    connectedPinsCache.set(state.wires, cached);
+  }
+  return cached;
+}
 
 function eventScreenPoint(event, canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -177,6 +191,7 @@ export function attachInput(options) {
   let armed = null;
   let hoverKey = '';
   let hoverPinKey = '';
+  let hoverPortKey = '';
   let hoverComponentKey = '';
   let lastScreen = null;
   let rubberFrame = null;
@@ -212,6 +227,17 @@ export function attachInput(options) {
     }
   }
 
+  function setPortHover(portId) {
+    const key = portId || '';
+    if (key === hoverPortKey) {
+      return;
+    }
+    hoverPortKey = key;
+    if (app.setHoverPort) {
+      app.setHoverPort(portId || null);
+    }
+  }
+
   function setComponentHover(componentId, screen) {
     const key = componentId || '';
     if (key === hoverComponentKey) {
@@ -242,9 +268,13 @@ export function attachInput(options) {
     resetCopySession();
     hoverKey = '';
     hoverPinKey = '';
+    hoverPortKey = '';
     hoverComponentKey = '';
     if (app.setHoverPin) {
       app.setHoverPin(null);
+    }
+    if (app.setHoverPort) {
+      app.setHoverPort(null);
     }
     if (app.setHoverComponent) {
       app.setHoverComponent(null);
@@ -1389,9 +1419,7 @@ export function attachInput(options) {
     }
     if (!detachPin) {
       // 排除正在拖动的线，避免其旧线身遮蔽目标宿主。
-      const wires = Object.assign({}, state.wires);
-      delete wires[drag.wireId];
-      const wireHit = nearestWirePoint({ ...state, wires }, view, world);
+      const wireHit = nearestWirePoint(state, view, world, { excludeWireId: drag.wireId });
       const anchor = wireHit?.anchor;
       // 已连接的 T 端只吸附实际落下的网格点，邻近空白点仍可断接。
       if (anchor && (!detachJunction || (anchor.point.x === point.x && anchor.point.y === point.y))) {
@@ -1520,9 +1548,14 @@ export function attachInput(options) {
 
     const world = screenToWorld(screen, app.getView());
     const offset = {
-      x: world.x - wireDrag.startWorld.x,
-      y: world.y - wireDrag.startWorld.y
+      x: snapToWireGrid(world.x - wireDrag.startWorld.x),
+      y: snapToWireGrid(world.y - wireDrag.startWorld.y)
     };
+    const offsetKey = offset.x + ',' + offset.y;
+    if (offsetKey === wireDrag.offsetKey) {
+      return;
+    }
+    wireDrag.offsetKey = offsetKey;
     const result = previewDragWireSegment(
       app.getState(),
       wireDrag.wireId,
@@ -2099,20 +2132,34 @@ export function attachInput(options) {
     const idle = !panDrag && copySession.phase !== 'placing' && !armed && !componentDrag &&
       !wireDrag && !endpointDrag && !freeDraw && !marquee &&
       !frameDraw && !frameDrag && !groupDrag && !portDrag;
+    let idleState = null;
+    let idleView = null;
+    let idleWorld = null;
+    let idleDefinitions = null;
+    let idleConnectedPins = null;
+    let idlePinHit = null;
     if (idle) {
-      const state = app.getState();
-      const view = app.getView();
-      const world = screenToWorld(screen, view);
-      const pinHit = nearestPin(state, view, world, { definitions: app.getDefinitions() });
-      if (pinHit) {
+      idleState = app.getState();
+      idleView = app.getView();
+      idleWorld = screenToWorld(screen, idleView);
+      idleDefinitions = app.getDefinitions();
+      idleConnectedPins = getConnectedPins(idleState);
+      idlePinHit = nearestPin(idleState, idleView, idleWorld, {
+        definitions: idleDefinitions,
+        connectedPins: idleConnectedPins
+      });
+      if (idlePinHit) {
         setComponentHover(null, screen);
-        setPinHover(pinHit.anchor, screen);
+        setPinHover(idlePinHit.anchor, screen);
       } else {
         setPinHover(null, screen);
-        setComponentHover(hitComponent(state, world, { definitions: app.getDefinitions() }), screen);
+        setComponentHover(hitComponent(idleState, idleWorld, { definitions: idleDefinitions }), screen);
       }
+      const hoveredPort = app.hitPort ? app.hitPort(screen, true) : null;
+      setPortHover(hoveredPort ? hoveredPort.id : null);
     } else if (!armed) {
       setPinHover(null, screen);
+      setPortHover(null);
       setComponentHover(null, screen);
     }
 
@@ -2134,6 +2181,7 @@ export function attachInput(options) {
 
     if (panDrag) {
       hoverPinKey = '';
+      hoverPortKey = '';
       hoverComponentKey = '';
       const view = app.getView();
       app.setView({
@@ -2143,7 +2191,8 @@ export function attachInput(options) {
           y: panDrag.pan.y + (screen.y - panDrag.screen.y)
         }
       });
-      app.render();
+      if (app.requestRender) app.requestRender();
+      else app.render();
       return;
     }
 
@@ -2198,8 +2247,28 @@ export function attachInput(options) {
     }
 
     if (app.getMode() === 'wire') {
-      const view = app.getView();
-      const anchor = resolveAnchor(app.getState(), view, screenToWorld(screen, view), { definitions: app.getDefinitions() });
+      const state = idleState || app.getState();
+      const view = idleView || app.getView();
+      const world = idleWorld || screenToWorld(screen, view);
+      let anchor = null;
+      if (idle) {
+        if (idlePinHit && !idlePinHit.connected) {
+          anchor = idlePinHit.anchor;
+        } else if (!idlePinHit) {
+          const wireHit = nearestWirePoint(state, view, world);
+          anchor = wireHit ? wireHit.anchor : null;
+        } else {
+          anchor = resolveAnchor(state, view, world, {
+            definitions: idleDefinitions,
+            connectedPins: idleConnectedPins
+          });
+        }
+      } else {
+        anchor = resolveAnchor(state, view, world, {
+          definitions: app.getDefinitions(),
+          connectedPins: getConnectedPins(state)
+        });
+      }
       setHover(anchor ? anchor.point : null);
     }
   }
@@ -2361,9 +2430,11 @@ export function attachInput(options) {
     const screen = eventScreenPoint(event, canvas);
     const factor = Math.exp(-event.deltaY * 0.0015);
     hoverPinKey = '';
+    hoverPortKey = '';
     setComponentHover(null, screen);
     app.setView(zoomAt(app.getView(), screen, factor));
-    app.render();
+    if (app.requestRender) app.requestRender();
+    else app.render();
   }
 
   function handleDoubleClick(event) {
@@ -2700,9 +2771,13 @@ export function attachInput(options) {
     // pointer capture 不可用且指针移出画布时，pointerup 可能收不到；在此兜底释放。
     releaseActiveButton();
     hoverPinKey = '';
+    hoverPortKey = '';
     hoverComponentKey = '';
     if (app.setHoverPin) {
       app.setHoverPin(null);
+    }
+    if (app.setHoverPort) {
+      app.setHoverPort(null);
     }
     if (app.setHoverComponent) {
       app.setHoverComponent(null);

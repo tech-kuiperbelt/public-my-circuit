@@ -3,6 +3,11 @@
 // Web Locks 用于当前页面的存活状态，BroadcastChannel 仅用于尽快通知 UI。
 import { createSnapshot, prepareSnapshotRestore, validateSnapshot } from '../core/snapshot.js';
 import { planImport } from '../core/bundle.js';
+import {
+  PACKED_INTERNAL_FORMAT,
+  packInternalEntry,
+  rehydrateEvaluation
+} from './compact-evaluation.js';
 import { MAX_SCALE, MIN_SCALE } from './view.js';
 import {
   LIBRARY_SCHEMA_VERSION,
@@ -167,6 +172,9 @@ export function createSessionController(options = {}) {
   const clearIntervalFn = options.clearInterval || clearInterval;
   const setTimeoutFn = options.setTimeout || setTimeout;
   const clearTimeoutFn = options.clearTimeout || clearTimeout;
+  const onStatusChange = typeof options.onStatusChange === 'function'
+    ? options.onStatusChange
+    : null;
 
   let owner = false;
   let ownerRecord = null;
@@ -179,6 +187,8 @@ export function createSessionController(options = {}) {
   let disposed = false;
   let started = false;
   let lastRevision = 0;
+  let lastSavedRevision = null;
+  let lastSavedEvaluation = null;
   let pending = null;
   let generation = 0;
   let writing = null;
@@ -191,6 +201,21 @@ export function createSessionController(options = {}) {
   let channel = null;
   let lockRelease = null;
   let releasePending = null;
+  let lastNotifiedStatus = { ready: false, owner: false, busy: false, blocked: false };
+
+  function notifyStatusChange() {
+    if (!onStatusChange) {
+      return;
+    }
+    if (lastNotifiedStatus.ready === ready &&
+        lastNotifiedStatus.owner === owner &&
+        lastNotifiedStatus.busy === busy &&
+        lastNotifiedStatus.blocked === blocked) {
+      return;
+    }
+    lastNotifiedStatus = { ready, owner, busy, blocked };
+    onStatusChange(getStatus());
+  }
 
   function canEdit() {
     return ready && owner && !blocked && !busy && !disposed;
@@ -345,33 +370,25 @@ export function createSessionController(options = {}) {
   }
 
   function updateBanner() {
-    if (!ui) {
-      return;
+    if (ui) {
+      if (blocked) {
+        ui.hideBanner();
+      } else if (!ready) {
+        ui.hideBanner();
+      } else if (busy) {
+        ui.showBanner('正在准备 Session…', null, null);
+      } else if (!owner) {
+        const text = notice || (ownerRecord
+          ? '另一个页面正在编辑，本页面暂时不可编辑。'
+          : '当前没有编辑者。');
+        ui.showBanner(text, '接管编辑', takeover);
+      } else if (saveError) {
+        ui.showBanner('修改尚未持久化：' + saveError, '重试保存', retrySave);
+      } else {
+        ui.hideBanner();
+      }
     }
-    if (blocked) {
-      ui.hideBanner();
-      return;
-    }
-    if (!ready) {
-      ui.hideBanner();
-      return;
-    }
-    if (busy) {
-      ui.showBanner('正在准备 Session…', null, null);
-      return;
-    }
-    if (!owner) {
-      const text = notice || (ownerRecord
-        ? '另一个页面正在编辑，本页面暂时不可编辑。'
-        : '当前没有编辑者。');
-      ui.showBanner(text, '接管编辑', takeover);
-      return;
-    }
-    if (saveError) {
-      ui.showBanner('修改尚未持久化：' + saveError, '重试保存', retrySave);
-      return;
-    }
-    ui.hideBanner();
+    notifyStatusChange();
   }
 
   function enterBlocked(title, message, discardMode) {
@@ -398,6 +415,7 @@ export function createSessionController(options = {}) {
       }
     ]);
     ui.hideBanner();
+    notifyStatusChange();
     broadcast('owner-changed');
     if (store) {
       try {
@@ -432,6 +450,7 @@ export function createSessionController(options = {}) {
       return { ok: false, reason: 'CANCELLED' };
     }
     busy = true;
+    notifyStatusChange();
 
     // enterBlocked 的所有权释放可能是异步的；先等它结束，避免它删掉刚重新取得的所有权。
     const pendingRelease = releasePending;
@@ -518,6 +537,8 @@ export function createSessionController(options = {}) {
       view
     });
     lastRevision = 0;
+    lastSavedRevision = null;
+    lastSavedEvaluation = null;
     notice = '';
     saveError = null;
   }
@@ -561,7 +582,14 @@ export function createSessionController(options = {}) {
       enterBlocked('本地 Session 数据损坏', '记录写入版本无效，原数据已保留。');
       return { ok: false, blocked: true, reason: 'CORRUPT' };
     }
-    const prepared = prepareSnapshotRestore(record, { definitions: library });
+    const shouldHydrate = (record.staticTablesDehydrated === true ||
+      record.internalEncoding === PACKED_INTERNAL_FORMAT) && isObject(record.evaluation);
+    const recordForRestore = shouldHydrate
+      ? Object.assign({}, record, {
+        evaluation: rehydrateEvaluation(record.evaluation, library)
+      })
+      : record;
+    const prepared = prepareSnapshotRestore(recordForRestore, { definitions: library });
     if (!prepared.ok) {
       enterBlocked('本地 Session 数据损坏', '快照校验失败，原数据已保留：' +
         prepared.reason + (prepared.detail ? ' / ' + prepared.detail : ''));
@@ -579,6 +607,8 @@ export function createSessionController(options = {}) {
     });
     viewDirty = false;
     lastRevision = record.revision;
+    lastSavedRevision = record.revision;
+    lastSavedEvaluation = getWorkspace()?.evaluation || null;
     notice = '';
     saveError = null;
     return { ok: true, restored: true };
@@ -780,6 +810,59 @@ export function createSessionController(options = {}) {
     return { ok: true, restored: Boolean(applied.restored), blank: Boolean(applied.blank) };
   }
 
+  function computeChangedInternalIds(prevEval, nextEval) {
+    const nextInternal = nextEval && typeof nextEval.internal === 'object' && nextEval.internal
+      ? nextEval.internal
+      : null;
+    if (!nextInternal) return null;
+    const prevInternal = prevEval && typeof prevEval.internal === 'object' && prevEval.internal
+      ? prevEval.internal
+      : null;
+    const changed = new Set();
+    for (const id of Object.keys(nextInternal)) {
+      const nextEntry = nextInternal[id];
+      const prevEntry = prevInternal ? prevInternal[id] : undefined;
+      if (!prevEntry ||
+          nextEntry.evaluation !== prevEntry.evaluation ||
+          nextEntry.definitionId !== prevEntry.definitionId ||
+          nextEntry.controlState !== prevEntry.controlState) {
+        changed.add(id);
+      }
+    }
+    return changed;
+  }
+
+  function scheduleViewSave() {
+    if (!canEdit()) {
+      return;
+    }
+    const workspace = getWorkspace();
+    const view = normalizeView(workspace.view);
+    if (!view) {
+      saveError = '画布视图无效';
+      updateBanner();
+      return;
+    }
+    const copiedView = copyView(view);
+    if (pending && pending.generation === generation && !pending.viewOnly) {
+      pending.view = copiedView;
+      viewDirty = false;
+      void drain();
+      return;
+    }
+    if (lastRevision === 0 || saveError || typeof store.saveView !== 'function') {
+      scheduleSave();
+      return;
+    }
+    pending = {
+      generation,
+      viewOnly: true,
+      view: copiedView
+    };
+    viewDirty = false;
+    void drain();
+  }
+
   function scheduleSave() {
     if (!canEdit()) {
       return;
@@ -800,6 +883,7 @@ export function createSessionController(options = {}) {
     }
     pending = {
       generation,
+      viewOnly: false,
       state: snapshot.state,
       evaluation: snapshot.evaluation,
       view: copyView(view)
@@ -816,16 +900,50 @@ export function createSessionController(options = {}) {
       while (pending && pending.generation === generation && !disposed) {
         const item = pending;
         pending = null;
-        const result = await store.saveSession({
-          tabId,
-          instanceId,
-          expectedRevision: lastRevision,
-          state: item.state,
-          evaluation: item.evaluation,
-          view: item.view
-        });
+        const expectedRevision = lastRevision;
+        let result;
+        if (item.viewOnly && typeof store.saveView === 'function') {
+          result = await store.saveView({
+            tabId,
+            instanceId,
+            expectedRevision,
+            view: item.view
+          });
+          if (!result.ok && result.reason === 'NO_SPLIT_SESSION') {
+            if (item.generation === generation && canEdit()) {
+              scheduleSave();
+            }
+            continue;
+          }
+        } else {
+          const canDiff = lastSavedRevision === expectedRevision && lastSavedEvaluation !== null;
+          const evaluationUnchanged = canDiff && item.evaluation === lastSavedEvaluation;
+          const changedInternalIds = canDiff && !evaluationUnchanged
+            ? computeChangedInternalIds(lastSavedEvaluation, item.evaluation)
+            : undefined;
+          const payload = {
+            tabId,
+            instanceId,
+            expectedRevision,
+            state: item.state,
+            evaluation: item.evaluation,
+            view: item.view,
+            encodeInternalEntry: entry => packInternalEntry(entry, library)
+          };
+          if (evaluationUnchanged) payload.evaluationUnchanged = true;
+          if (changedInternalIds) payload.changedInternalIds = changedInternalIds;
+          result = await store.saveSession(payload);
+        }
         if (result.ok) {
           lastRevision = result.revision;
+          if (item.viewOnly) {
+            if (lastSavedRevision === expectedRevision) {
+              lastSavedRevision = result.revision;
+            }
+          } else {
+            lastSavedRevision = result.revision;
+            lastSavedEvaluation = item.evaluation;
+          }
           if (item.generation === generation) {
             saveError = null;
             if (owner) {
@@ -836,6 +954,8 @@ export function createSessionController(options = {}) {
           continue;
         }
         if (result.reason === 'NOT_OWNER') {
+          lastSavedRevision = null;
+          lastSavedEvaluation = null;
           loseOwnership('编辑权已被其他页面接管，修改未保存。');
           break;
         }
@@ -858,7 +978,7 @@ export function createSessionController(options = {}) {
   async function flush() {
     cancelViewTimer();
     if (canEdit() && viewDirty) {
-      scheduleSave();
+      scheduleViewSave();
     }
     if (writing) {
       try {
@@ -975,6 +1095,8 @@ export function createSessionController(options = {}) {
         evaluation: snapshot.evaluation,
         view
       });
+      lastSavedRevision = saved.revision;
+      lastSavedEvaluation = getWorkspace()?.evaluation || null;
       viewDirty = false;
     } catch (error) {
       enterBlocked('应用新工作区失败', errorInfo(error).message);
@@ -1149,6 +1271,7 @@ export function createSessionController(options = {}) {
     busy = true;
     updateBanner();
     try {
+      const targetDefinitions = plan.definitions ? { definitions: plan.definitions } : library;
       const result = await store.importWorkspace({
         tabId,
         instanceId,
@@ -1157,7 +1280,8 @@ export function createSessionController(options = {}) {
         libraryDefinitions: plan.definitions,
         sessionState: plan.drawing ? plan.drawing.state : null,
         sessionEvaluation: plan.drawing ? plan.drawing.evaluation : null,
-        sessionView: plan.drawing ? plan.drawing.view : null
+        sessionView: plan.drawing ? plan.drawing.view : null,
+        encodeInternalEntry: plan.drawing ? (entry => packInternalEntry(entry, targetDefinitions)) : undefined
       });
       if (!result.ok) {
         if (result.reason === 'NOT_OWNER') {
@@ -1183,6 +1307,8 @@ export function createSessionController(options = {}) {
           evaluation: result.session.evaluation,
           view: result.session.view
         }, { preserveClockRuntime: true });
+        lastSavedRevision = result.session.revision;
+        lastSavedEvaluation = getWorkspace()?.evaluation || null;
         viewDirty = false;
       }
       saveError = null;
@@ -1230,7 +1356,7 @@ export function createSessionController(options = {}) {
     viewTimer = setTimeoutFn(function () {
       viewTimer = null;
       if (canEdit()) {
-        scheduleSave();
+        scheduleViewSave();
       }
     }, viewDebounceMs);
   }

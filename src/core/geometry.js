@@ -244,6 +244,28 @@ export function pinWorld(instance, pinId, definitions) {
   return { x: origin.x + rotated.x, y: origin.y + rotated.y };
 }
 
+const PIN_SIDE_ORDER = Object.freeze(['top', 'right', 'bottom', 'left']);
+
+// 管脚实际朝外边：有 side 时按元件顺时针旋转映射，缺失时按离包围盒四边最近一侧推断。
+export function pinOutwardSide(component, pinDef, world, bounds) {
+  const rotation = ((component && component.rotation || 0) % 4 + 4) % 4;
+  const baseIndex = pinDef && pinDef.side ? PIN_SIDE_ORDER.indexOf(pinDef.side) : -1;
+  if (baseIndex >= 0) {
+    return PIN_SIDE_ORDER[(baseIndex + rotation) % 4];
+  }
+  if (bounds && world) {
+    const distances = [
+      { side: 'top', value: Math.abs(world.y - bounds.y) },
+      { side: 'right', value: Math.abs(bounds.x + bounds.w - world.x) },
+      { side: 'bottom', value: Math.abs(bounds.y + bounds.h - world.y) },
+      { side: 'left', value: Math.abs(world.x - bounds.x) }
+    ];
+    distances.sort(function (a, b) { return a.value - b.value; });
+    return distances[0].side;
+  }
+  return 'right';
+}
+
 // 线段是否与元件格边界共线并发生正长度重叠。
 // 仅端点/拐点接触边角不算“贴着”；引脚法向出入也不会触发。
 export function segmentOverlapsComponentEdge(a, b, component, definitionOptions = {}) {

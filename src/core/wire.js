@@ -245,14 +245,11 @@ export function polylineVertexKeys(points) {
   return set;
 }
 
-// 两根折线的“垂直穿越”点：交点严格位于双方某段内部，且不是任一方折线的顶点。
-export function findWireCrossings(aPoints, bPoints) {
+function findWireCrossingsWithVertices(aPoints, bPoints, aVertices, bVertices) {
   const out = [];
   if (!aPoints || !bPoints) {
     return out;
   }
-  const aVertices = polylineVertexKeys(aPoints);
-  const bVertices = polylineVertexKeys(bPoints);
 
   for (let i = 0; i < aPoints.length - 1; i += 1) {
     const a1 = aPoints[i];
@@ -297,17 +294,58 @@ export function findWireCrossings(aPoints, bPoints) {
   return out;
 }
 
+// 两根折线的“垂直穿越”点：交点严格位于双方某段内部，且不是任一方折线的顶点。
+export function findWireCrossings(aPoints, bPoints) {
+  if (!aPoints || !bPoints) {
+    return [];
+  }
+  return findWireCrossingsWithVertices(
+    aPoints,
+    bPoints,
+    polylineVertexKeys(aPoints),
+    polylineVertexKeys(bPoints)
+  );
+}
+
 // 所有导线之间的交叉点；后创建（id 较大）的线画在上层。
 export function findCrossings(state) {
-  const ids = Object.keys((state && state.wires) || {}).sort();
+  const wires = (state && state.wires) || {};
+  const ids = Object.keys(wires).sort();
+  const count = ids.length;
+  if (count < 2) {
+    return [];
+  }
+  const items = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const id = ids[i];
+    const points = wires[id] && wires[id].points;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    if (points && points.length >= 2) {
+      for (let p = 0; p < points.length; p += 1) {
+        const pt = points[p];
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+    }
+    items[i] = { id, points, minX, maxX, minY, maxY, vertices: null };
+  }
   const out = [];
-  for (let i = 0; i < ids.length; i += 1) {
-    for (let j = i + 1; j < ids.length; j += 1) {
-      const a = state.wires[ids[i]];
-      const b = state.wires[ids[j]];
-      const points = findWireCrossings(a.points, b.points);
+  for (let i = 0; i < count; i += 1) {
+    const a = items[i];
+    if (!a.points || a.points.length < 2) continue;
+    for (let j = i + 1; j < count; j += 1) {
+      const b = items[j];
+      if (!b.points || b.points.length < 2) continue;
+      if (a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY) {
+        continue;
+      }
+      if (!a.vertices) a.vertices = polylineVertexKeys(a.points);
+      if (!b.vertices) b.vertices = polylineVertexKeys(b.points);
+      const points = findWireCrossingsWithVertices(a.points, b.points, a.vertices, b.vertices);
       for (const point of points) {
-        out.push({ point, underWireId: ids[i], overWireId: ids[j] });
+        out.push({ point, underWireId: a.id, overWireId: b.id });
       }
     }
   }
