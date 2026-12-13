@@ -1,6 +1,7 @@
 // 主图纸 / 自定义元件文件导入导出的纯数据层。
 // 本模块不依赖 DOM、Canvas、Session 或元件箱；主图纸求值仍复用 L2 evaluateDynamic。
 import { CELL, boundsOverlap, componentBounds } from './geometry.js';
+import { zeroExternalInputs } from './ports.js';
 import { evaluateDynamic } from './dynamic.js';
 import { validateDefinitionSave } from './definition.js';
 import { validateSnapshot } from './snapshot.js';
@@ -8,7 +9,7 @@ import { previewCopySelection } from './commands.js';
 import { copyAnchorAt, copyGrid, copySourceOrigin } from './copy-layout.js';
 
 export const BUNDLE_FORMAT = 'my-circuit.bundle';
-export const BUNDLE_VERSION = 1;
+export const BUNDLE_VERSION = 2;
 export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
 
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -177,6 +178,40 @@ export function previewExportDefinitionScope(state, library, definitionIds = [])
   return { scope, required };
 }
 
+function coldStart(definition, definitions) {
+  return evaluateDynamic(definition.circuit, undefined, undefined, {
+    definitions: { definitions },
+    includeBarePins: true,
+    externalInputs: zeroExternalInputs(definition)
+  });
+}
+
+// 只忽略求值器的诊断计数。名为 stats 的元件、net 等仍参与比较。
+function initialStateText(evaluation) {
+  return JSON.stringify(evaluation, function (key, value) {
+    if (key === 'stats' && this.ok === true && this.status === 'stable') return undefined;
+    return value;
+  });
+}
+
+const encoder = new TextEncoder();
+
+function exportDefinition(definition, definitions, savedState) {
+  const { initialEvaluation, ...fields } = definition;
+  if (initialEvaluation?.status === 'stable') {
+    try {
+      const cold = coldStart(definition, definitions);
+      if (cold.ok && cold.status === 'stable' &&
+          initialStateText(cold) === savedState) {
+        return { ...cloneValue(fields), initialMode: 'zero' };
+      }
+    } catch {
+      // 无法证明可以重建时保留原快照。
+    }
+  }
+  return cloneValue(definition);
+}
+
 export function buildExportBundle(options) {
   const opts = options || {};
   const library = opts.library || { definitions: {} };
@@ -202,8 +237,12 @@ export function buildExportBundle(options) {
   }
 
   const exportedDefinitions = {};
+  let remaining = MAX_BUNDLE_BYTES;
   for (const id of closure.ids) {
-    exportedDefinitions[id] = cloneValue(definitions[id]);
+    const savedState = initialStateText(definitions[id].initialEvaluation);
+    remaining -= encoder.encode(savedState).length;
+    if (remaining < 0) return fail('INITIAL_TOO_LARGE');
+    exportedDefinitions[id] = exportDefinition(definitions[id], definitions, savedState);
   }
   const exportAll = legacyExportAll || (requestedIds.length > 0 && new Set(requestedIds).size === allIds.length);
 
@@ -278,7 +317,7 @@ export function inspectBundle(value) {
   if (value.format !== BUNDLE_FORMAT) {
     return fail('INVALID_FORMAT', value.format);
   }
-  if (value.version !== BUNDLE_VERSION) {
+  if (value.version !== 1 && value.version !== BUNDLE_VERSION) {
     return fail('UNSUPPORTED_VERSION', value.version);
   }
   const drawing = inspectDrawing(value.drawing);
@@ -536,12 +575,53 @@ function planDrawingPlacement(options) {
   return fail('NO_FREE_AREA');
 }
 
+// 本机同结构定义可能保存了另一种锁存初态。重算父定义时优先取文件内
+// 的依赖，最终合并仍沿用本机定义。只展开实际需要的子树。
+function createInitialResolver(source, local) {
+  const restored = new Map();
+  const sizes = new Map();
+  const active = new Set();
+  let remaining = MAX_BUNDLE_BYTES;
+
+  function restore(id) {
+    if (restored.has(id)) return restored.get(id);
+    if (active.has(id)) throw new Error('RECURSIVE_DEFINITION');
+    active.add(id);
+    let definition = Object.hasOwn(source, id) ? source[id] : local[id];
+    if (Object.hasOwn(source, id) && Object.hasOwn(definition, 'initialMode')) {
+      const { initialMode, ...fields } = definition;
+      if (initialMode !== 'zero' || Object.hasOwn(fields, 'initialEvaluation')) {
+        throw new Error('INVALID_INITIAL_MODE');
+      }
+      // 在求值器复制嵌套快照前限制展开量，防止层层扇出耗尽内存。
+      let nestedBytes = 0;
+      for (const component of Object.values(fields.circuit.components)) {
+        if (component.type !== 'CUSTOM') continue;
+        const child = component.definitionId;
+        restore(child);
+        nestedBytes += sizes.get(child);
+        if (nestedBytes > remaining) throw new Error('INITIAL_TOO_LARGE');
+      }
+      definition = { ...fields, initialEvaluation: coldStart(fields, restored) };
+    }
+    const bytes = encoder.encode(initialStateText(definition.initialEvaluation)).length;
+    remaining -= bytes;
+    if (remaining < 0) throw new Error('INITIAL_TOO_LARGE');
+    sizes.set(id, bytes);
+    restored.set(id, definition);
+    active.delete(id);
+    return definition;
+  }
+  return restore;
+}
+
 function validateDefinitionsInOrder(options) {
   const bundleDefinitions = options.bundleDefinitions;
   const targetDefs = options.targetDefs;
   const toAdd = options.toAdd;
   const statusById = options.statusById;
   const validated = Object.assign({}, targetDefs);
+  const restore = createInitialResolver(bundleDefinitions, targetDefs);
   const visiting = new Set();
   const visited = new Set();
 
@@ -556,7 +636,7 @@ function validateDefinitionsInOrder(options) {
     if (visiting.has(id)) {
       return fail('RECURSIVE_DEFINITION', id);
     }
-    const definition = bundleDefinitions[id];
+    let definition = bundleDefinitions[id];
     if (!definition) {
       return missingError(id, { kind: 'definition', id });
     }
@@ -582,8 +662,10 @@ function validateDefinitionsInOrder(options) {
 
     let checked;
     try {
+      if (options.version === 2) definition = restore(id);
       checked = validateDefinitionSave(definition, { definitions: validated }, options.limits);
     } catch (error) {
+      if (error?.message === 'INITIAL_TOO_LARGE') return fail('INITIAL_TOO_LARGE');
       checked = { ok: false, reason: 'INVALID_DEFINITION', detail: String(error && error.message || error) };
     }
     visiting.delete(id);
@@ -611,7 +693,7 @@ function resolveImportDefinitions(bundle, library, rawSelection) {
   const scope = new Set();
   const required = new Set();
   const reject = error => ({ ok: false, scope, required, error });
-  if (!bundle || bundle.format !== BUNDLE_FORMAT || bundle.version !== BUNDLE_VERSION) {
+  if (!bundle || bundle.format !== BUNDLE_FORMAT || (bundle.version !== 1 && bundle.version !== BUNDLE_VERSION)) {
     return reject(fail('INVALID_BUNDLE'));
   }
   const selection = normalizeSelection(rawSelection);
@@ -710,6 +792,7 @@ export function planImport(options) {
   const { bundleDefinitions, targetDefs, toAdd, statusById, scope, drawing } = resolved;
 
   const validated = validateDefinitionsInOrder({
+    version: bundle.version,
     bundleDefinitions,
     targetDefs,
     toAdd,
