@@ -2751,9 +2751,6 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
   }
   const endKey = side === 'A' ? 'endA' : 'endB';
   const hasBranches = wireHasIncomingJunction(state, wireId);
-  if (hasBranches && end.kind === 'pin') {
-    return reject(REASONS.WIRED_OBJECT_LOCKED);
-  }
 
   const nextEnd = targetEnd || { kind: 'free' };
   if (targetEnd && targetEnd.kind === 'junction') {
@@ -2894,7 +2891,7 @@ export function moveFreeEnd(state, wireId, side, point, definitionOptions = {}) 
 }
 
 // ── 把接在引脚上的端点拖开 ──────────────────────────────────────────────────
-// 与 free 端点移动共用重布逻辑，但允许起点是 pin。目标为空白点时端点变 free；
+// 与 free 端点移动共用重布逻辑，带支线时保留 T 接点。目标为空白点时端点变 free；
 // 目标为另一个空闲 pin 时直接重接过去。目标/几何失败时零副作用。
 
 export function previewDetachPinEnd(state, wireId, side, point, targetEnd, definitionOptions = {}) {
