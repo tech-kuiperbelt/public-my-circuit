@@ -2,13 +2,14 @@
 import { buildNets } from './nets.js';
 
 export const NET_COLORS = Object.freeze([
-  ['#00e5ff', '亮青'], ['#4791ff', '亮蓝'], ['#8c9eff', '靛蓝'], ['#b967ff', '紫罗兰'],
+  ['#ff9033', '亮橙'], ['#4791ff', '亮蓝'], ['#8c9eff', '靛蓝'], ['#b967ff', '紫罗兰'],
   ['#ed55ff', '洋红'], ['#ff70c5', '玫粉'], ['#c6ff00', '青柠'], ['#f5f7ff', '亮白']
 ].map(([color, label]) => Object.freeze({ color, label })));
 
 // Legacy annotations retain their palette position and ordering on restoration.
 const LEGACY_COLORS = ['#ef7777', '#f4a261', '#e9d66b', '#78c990', '#67cbd0', '#80aaff', '#b599ed', '#e997cb'];
 function canonicalColor(color) {
+  if (color === '#00e5ff') return NET_COLORS[0].color; // 首色亮青已改作导线选中外沿。
   if (NET_COLORS.some(entry => entry.color === color)) return color;
   const index = LEGACY_COLORS.indexOf(color);
   return index < 0 ? null : NET_COLORS[index].color;

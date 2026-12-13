@@ -548,7 +548,9 @@ export function createComponentBox(options) {
       });
       cell.addEventListener('contextmenu', function (event) {
         event.preventDefault();
-        if (item.kind === 'custom' && opts.onDefinitionContextMenu) {
+        if (opts.onItemContextMenu) {
+          opts.onItemContextMenu(boxItem, event);
+        } else if (item.kind === 'custom' && opts.onDefinitionContextMenu) {
           opts.onDefinitionContextMenu(boxItem, event);
         }
       });

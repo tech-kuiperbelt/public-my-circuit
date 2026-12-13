@@ -2,6 +2,7 @@ import { NET_COLORS, netColorOfWire } from '../core/net-colors.js';
 import { setObjectLabelCommand } from '../core/labels.js';
 import { objectLabel, hitObjectLabel } from './object-labels.js';
 import { hitToggle4Switch } from './toggle4-layout.js';
+import { createComponentActions } from './component-actions.js';
 // 职责：鼠标/键盘输入 -> 编辑意图；所有修改都通过 app.commit(命令结果) 提交。
 import {
   CELL,
@@ -22,7 +23,6 @@ import {
   unionSelection
 } from './selection.js';
 import { REASONS } from '../core/reasons.js';
-import { getOscillationHighlight } from './oscillation-highlight.js';
 import { FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL } from '../core/entities.js';
 import {
   autoRouteWires,
@@ -162,6 +162,9 @@ export function attachInput(options) {
   const labelContext = canvas.getContext?.('2d');
   let labelDrag = null;
   const canEditLabels = () => !app.isDraftStructureLocked() && (!app.canEdit || app.canEdit());
+  const componentActions = createComponentActions({
+    app, toast, canEditLabels, editObjectLabel, startCopy, rotateSelection, deleteSelection
+  });
   const labelHit = screen => labelContext && hitObjectLabel(labelContext, app.getState(), app.getView(), screen, app.getDefinitions());
   function cancelLabelDrag() {
     labelDrag = null;
@@ -1724,8 +1727,24 @@ export function attachInput(options) {
     }
 
     const screen = eventScreenPoint(event, canvas);
-    if (app.isDraftStructureLocked() && app.getMode() !== 'select') {
+    if (app.isDraftStructureLocked() && app.getMode() !== 'select' && app.getMode() !== 'inspect') {
       app.setMode('select');
+    }
+
+    if (app.getMode() === 'inspect') {
+      const state = app.getState();
+      const hit = labelHit(screen);
+      const compId = hit?.target.kind === 'component'
+        ? hit.target.id
+        : hitComponent(state, screenToWorld(screen, app.getView()), { definitions: app.getDefinitions() });
+      const component = compId ? state.components[compId] : null;
+      const open = componentActions.instanceCircuit(component, compId);
+      if (open) {
+        open();
+      } else if (component) {
+        toast.show('只能查看自定义封装元件的内部电路');
+      }
+      return;
     }
 
     if (app.getMode() === 'select') {
@@ -2438,6 +2457,9 @@ export function attachInput(options) {
   }
 
   function handleDoubleClick(event) {
+    if (app.getMode() === 'inspect') {
+      return;
+    }
     const screen = eventScreenPoint(event, canvas);
     const label = app.getMode() === 'select' && labelHit(screen);
     if (label) { event.preventDefault(); void editObjectLabel(label.target); return; }
@@ -2454,28 +2476,11 @@ export function attachInput(options) {
     if (!componentId) {
       return;
     }
-    const component = state.components[componentId];
-    if (!component) {
-      return;
-    }
-    if (component.type === 'CUSTOM') {
-      if (!component.definitionId) {
-        toast.show('定义数据不完整，无法打开');
-        return;
-      }
-      app.setSelection({ kind: 'component', id: componentId });
-      app.render();
-      void app.openEncapsulationEditor(component.definitionId);
-      return;
-    }
-    if (app.isDraftStructureLocked()) return;
-    if (component.type === 'CLOCK') {
+    componentActions.doubleClick(state, componentId, (selection, redraw) => {
       event.preventDefault();
-      if (app.editClockPeriod) {
-        void app.editClockPeriod(componentId);
-      }
-      return;
-    }
+      if (selection) app.setSelection(selection);
+      if (redraw) app.render();
+    });
   }
 
   function rotateSelection(selection, steps) {
@@ -2582,17 +2587,13 @@ export function attachInput(options) {
     const items = [];
     const customDefinitionId = selectionCustomDefinitionId(state, selection);
     if (customDefinitionId) {
-      const highlight = getOscillationHighlight(state, app.evaluation, app.getDefinitions());
-      const instanceId = highlight && highlight.componentIds.includes(selection.id) ? selection.id : null;
-      if (selection?.kind === 'component' && app.canOpenOperationPanel?.([selection.id])) {
-        items.push({label: '操作面板', onSelect: () => app.openOperationPanel([selection.id])});
-      }
-      items.push({
-        label: '详细',
-        onSelect: function () {
-          void app.openEncapsulationEditor(customDefinitionId, instanceId ? { instanceId } : undefined);
-        }
-      });
+      const component = state.components[selection.id];
+      const details = componentActions.details(state, selection.id, customDefinitionId);
+      const panel = componentActions.operationPanel(component, selection.id);
+      const circuit = componentActions.instanceCircuit(component, selection.id);
+      if (panel) items.push({ label: '操作面板', onSelect: panel });
+      if (circuit) items.push({ label: '内部电路', onSelect: circuit });
+      items.push({ label: '详细', onSelect: details });
     }
     if (app.isDraftStructureLocked()) {
       if (items.length > 0) {

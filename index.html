@@ -571,6 +571,9 @@ layout: null
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
       z-index: 40;
     }
+    #instance-circuit-menu {
+      z-index: 66;
+    }
     .menu[hidden] {
       display: none;
     }
@@ -589,8 +592,22 @@ layout: null
     }
     .menu-color-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 9px; vertical-align: middle; border-radius: 3px; border: 1px solid #ffffff55; }
 
-    .menu-item:hover {
+    .menu-item:hover,
+    .menu-item-active {
       background: #3a3a3a;
+    }
+    .menu-item-has-submenu {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .menu-submenu-arrow {
+      color: #a8b3be;
+      font-size: 12px;
+    }
+    .menu-submenu {
+      z-index: 41;
     }
     .frame-form {
       position: fixed;
@@ -1911,6 +1928,7 @@ layout: null
     <div id="pin-tooltip-meta" class="pin-tooltip-meta"></div>
   </div>
   <div id="menu" class="menu" hidden></div>
+  <div id="instance-circuit-menu" class="menu" hidden></div>
   <div id="encap-icon-menu" class="icon-picker-menu" hidden></div>
   <div id="frame-form" class="frame-form" hidden>
     <form id="frame-form-element" role="dialog" aria-modal="true" aria-labelledby="frame-form-title">

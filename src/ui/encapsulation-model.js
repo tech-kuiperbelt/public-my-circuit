@@ -286,7 +286,8 @@ export function draftPortAnnotations(draft) {
       side: anchor.side,
       pinLabel: anchor.pinLabel || '',
       componentId: anchor.componentId || null,
-      pinId: anchor.pinId || null
+      pinId: anchor.pinId || null,
+      wireId: port.binding?.kind === 'wire' ? port.binding.wireId : null
     });
   }
   return annotations;

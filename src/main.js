@@ -1,9 +1,12 @@
 import { sealEvaluation, cloneReadonlySnapshot } from './core/readonly-evaluation.js';
 import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
+import { createComponentDefinitionMenu } from './ui/component-definition-menu.js';
+import { createComponentPlacement } from './ui/component-placement.js';
 import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
+import { createInstanceCircuitWindows } from './ui/instance-circuit-windows.js';
 import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
 import { setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
-let operationPanelWindows, operationPanelEditor;
+let operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
 import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
 import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
@@ -29,11 +32,10 @@ import {
 } from './core/clock.js';
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
-import { placeComponent, resetClocksCommand, setClockPeriodCommand } from './core/commands.js';
+import { resetClocksCommand, setClockPeriodCommand } from './core/commands.js';
 import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
-import { COMPONENT_SLOTS, createComponentBar, createToolBar, nextMode } from './ui/toolbar.js';
-import { resolveComponentDropTarget } from './ui/component-drop-target.js';
+import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
 import { createComponentBoxController } from './ui/component-box-controller.js';
 import { createComponentBox } from './ui/component-box.js';
 import { createToolbarLayoutStore, itemKey } from './ui/component-inventory.js';
@@ -874,6 +876,14 @@ operationPanelWindows = createOperationPanelWindows({
 app.releaseOperationButtons = () => operationPanelWindows.releaseAll();
 app.canOpenOperationPanel = path => operationPanelWindows.canOpen(path);
 app.openOperationPanel = path => operationPanelWindows.open(path);
+instanceCircuitWindows = createInstanceCircuitWindows({
+  app,
+  layer: operationPanelWindows.layer,
+  bringToFront: operationPanelWindows.bringToFront,
+  menu: createMenu(document.getElementById('instance-circuit-menu')),
+  ensureSimulationLoop
+});
+app.openInstanceCircuit = path => instanceCircuitWindows.open(path);
 
 const preview = createPreview({
   app,
@@ -893,8 +903,14 @@ const preview = createPreview({
     encapPreview.setAttribute('aria-label', description);
     encapPreview.title = description;
     updateCursor();
+    app.render();
   }
 });
+
+function effectiveSignalDisplayLevel() {
+  return app.draft && preview?.getMode() === 'test' ? 4 : app.signalDisplayLevel;
+}
+app.getEffectiveSignalDisplayLevel = effectiveSignalDisplayLevel;
 
 const controller = createController({
   resetPreviewInteraction: () => preview.resetInteraction(),
@@ -1015,6 +1031,7 @@ function syncOperationPanelWindows(force = false) {
 
 function renderFrame(timestamp = performance.now()) {
   syncOperationPanelWindows();
+  instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
   render(
     ctx,
     canvas.width,
@@ -1024,7 +1041,7 @@ function renderFrame(timestamp = performance.now()) {
     {
       definitions: app.getDefinitions(),
       labelDrag: app.overlay.labelDrag,
-      signalDisplayLevel: app.signalDisplayLevel, showNetColors: app.showNetColors,
+      signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
       showWelcomeWatermark: !app.draft,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
@@ -1052,6 +1069,12 @@ function renderFrame(timestamp = performance.now()) {
 }
 
 function updateCursor() {
+  document.body.classList.toggle('inspect-mode', app.mode === 'inspect');
+  if (app.mode === 'inspect') {
+    canvas.style.cursor = 'zoom-in';
+    if (encapPreview) encapPreview.style.cursor = 'default';
+    return;
+  }
   if (app.mode === 'annotate') {
     canvas.style.cursor = 'crosshair';
     if (encapPreview) encapPreview.style.cursor = 'default';
@@ -1496,52 +1519,6 @@ function resize() {
 let input = null;
 
 // 点击元件图标或工具按钮后的统一状态切换。
-function activateItem(type, definitionId) {
-  if (app.isDraftStructureLocked()) {
-    toast.show(app.draft && app.draft.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
-      : '只读详情不能编辑；请先点击“编辑”');
-    return;
-  }
-  const switchingCustom = type === 'CUSTOM' && app.mode === 'place' &&
-    app.tool === 'CUSTOM' && app.placeDefinitionId !== (definitionId || null);
-  const next = switchingCustom
-    ? { mode: 'place', type: 'CUSTOM' }
-    : nextMode({ mode: app.mode, type: app.tool }, type);
-  app.mode = next.mode;
-  app.placeType = next.mode === 'place' ? next.type : null;
-  app.placeDefinitionId = next.mode === 'place' && type === 'CUSTOM' ? definitionId : null;
-  app.tool = next.type;
-  const active = next.mode === 'select' ? null : next.type;
-  if (componentBar) {
-    componentBar.setActive(active, app.placeDefinitionId);
-  }
-  if (componentBox) {
-    componentBox.setActive(active, app.placeDefinitionId);
-  }
-  if (toolBar) {
-    toolBar.setActive(active);
-    syncSimulationToolState();
-  }
-  updateCursor();
-  updatePlacementHint();
-  app.overlay.preview = null;
-  app.overlay.hoverAnchor = null;
-  app.overlay.wireStart = null;
-  app.overlay.rubber = null;
-  app.overlay.wireDrag = null;
-  app.overlay.endpointDrag = null;
-  app.overlay.marquee = null;
-  app.overlay.groupDrag = null;
-  app.overlay.copyGhost = null;
-  app.overlay.frameDraw = null;
-  app.overlay.frameDrag = null;
-  if (input && input.cancelWire) {
-    input.cancelWire();
-  }
-  app.render();
-}
-
 function markNewDefinition(definition, isNew) {
   boxController.markNewDefinition(definition, isNew);
 }
@@ -1627,111 +1604,16 @@ function removeToolbarItem(type, definitionId) {
   }
 }
 
-function openCustomDefinitionMenu(item, event, { allowDelete = false } = {}) {
-  const definitionId = item.definitionId;
-  const menuItems = [
-    {
-      label: '详细',
-      onSelect: function () { openEncapsulationEditor(definitionId); }
-    }
-  ];
-  if (item.pinned !== false) {
-    menuItems.push({
-      label: '从元件栏移除',
-      onSelect: function () { removeToolbarItem(item.type, definitionId); }
-    });
-  }
-  if (allowDelete) {
-    menuItems.push({
-      label: '删除定义',
-      onSelect: function () { void controller.deleteDefinition(definitionId); }
-    });
-  }
-  menu.openAt(event.clientX, event.clientY, menuItems);
-}
+const definitionMenu = createComponentDefinitionMenu({
+  app, menu, openEncapsulationEditor, removeToolbarItem,
+  deleteDefinition: definitionId => controller.deleteDefinition(definitionId)
+});
+app.getDoubleClickAction = definitionMenu.getDoubleClickAction;
 
-function isDropOnCanvas(clientX, clientY) {
-  return resolveComponentDropTarget(document, clientX, clientY).kind === 'canvas';
-}
-
-function placeFromComponentBar(type, clientX, clientY, keepActive, definitionId) {
-  const rect = canvas.getBoundingClientRect();
-  const screen = { x: clientX - rect.left, y: clientY - rect.top };
-  const world = screenToWorld(screen, app.view);
-  const cx = Math.floor(world.x / CELL);
-  const cy = Math.floor(world.y / CELL);
-  const result = placeComponent(app.state, type, cx, cy, {
-    definitionId: definitionId || app.placeDefinitionId,
-    definitions: app.getDefinitions()
-  });
-  if (app.commit(result)) {
-    app.setSelection({ kind: 'component', id: result.id });
-    // Ctrl/Cmd 按住时保持元件栏激活，便于连续放置同一类型。
-    if (!keepActive) {
-      app.setMode('select');
-    }
-    app.render();
-    return true;
-  }
-  return false;
-}
-
-function startComponentDragFromBar(type, event, definitionId) {
-  if (app.isDraftStructureLocked()) {
-    toast.show(app.draft && app.draft.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
-      : '只读详情不能编辑；请先点击“编辑”');
-    return;
-  }
-  const pointerId = event && event.pointerId;
-  const ctrl = Boolean(event && (event.ctrlKey || event.metaKey));
-  // 左键按下元件图标即进入选中状态（高亮 + 对应光标），不等松开。
-  // 已经激活且按住 Ctrl/Cmd 时保持激活，避免再次按下同一图标被当作“取消”。
-  if (!(app.getMode() === 'place' && app.tool === type &&
-        app.placeDefinitionId === (definitionId || null) && ctrl)) {
-    activateItem(type, definitionId);
-  }
-
-  function cleanup() {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onCancel);
-    window.removeEventListener('blur', cleanup);
-  }
-
-  function onMove() {
-    // 拖动期间无需额外反馈；落点由松开位置决定。
-  }
-
-  function onUp(event) {
-    if (event.pointerId !== pointerId) return;
-    cleanup();
-    if (['box', 'cell', 'tab'].includes(resolveComponentDropTarget(document, event.clientX, event.clientY).kind)) {
-      removeToolbarItem(type, definitionId);
-      return;
-    }
-    if (isDropOnCanvas(event.clientX, event.clientY)) {
-      placeFromComponentBar(
-        type,
-        event.clientX,
-        event.clientY,
-        event.ctrlKey || event.metaKey,
-        definitionId
-      );
-    }
-    // 松开在栏内/栏外都不再切换：按下时已经进入选中状态。
-  }
-
-  function onCancel(event) {
-    if (event.pointerId !== pointerId) return;
-    cleanup();
-  }
-
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onCancel);
-  window.addEventListener('blur', cleanup);
-}
+const { activateItem, startComponentDragFromBar, isDropOnCanvas, placeFromBox } = createComponentPlacement({
+  app, canvas, toast, updateCursor, updatePlacementHint, syncSimulationToolState, removeToolbarItem,
+  getControls: () => ({ componentBar, componentBox, toolBar, input })
+});
 
 function applyClockAdvance(result) {
   if (!result || result.ok !== true || !result.changed) {
@@ -1797,9 +1679,9 @@ function resetClockSimulation() {
 }
 
 function needsOscillationPulse() {
-  if (reducedMotion.matches || document.hidden || app.evaluation?.status !== 'oscillating') {
-    return false;
-  }
+  if (reducedMotion.matches || document.hidden) return false;
+  if (instanceCircuitWindows?.needsPulse()) return true;
+  if (app.evaluation?.status !== 'oscillating') return false;
   const definitions = app.getDefinitions();
   const highlight = getOscillationHighlight(app.state, app.evaluation, definitions);
   return hasVisibleOscillationHighlight(app.state, app.view, canvas.width, canvas.height, highlight, definitions);
@@ -1883,14 +1765,7 @@ componentBar = createComponentBar(componentsElement, {
   onComponentDragStart: startComponentDragFromBar,
   onDefinitionDoubleClick: openEncapsulationEditor,
   onItemContextMenu: function (item, event) {
-    if (item.type === 'CUSTOM') {
-      openCustomDefinitionMenu(item, event);
-      return;
-    }
-    menu.openAt(event.clientX, event.clientY, [{
-      label: '从元件栏移除',
-      onSelect: function () { removeToolbarItem(item.type, item.definitionId); }
-    }]);
+    definitionMenu.openDefinitionContextMenu(item, event, { allowUnpin: true, allowDelete: false });
   }
 });
 refreshComponentSurfaces();
@@ -1917,15 +1792,7 @@ componentBox = createComponentBox({
   onActivate: function (item) {
     activateItem(item.type, item.definitionId);
   },
-  onPlace: function (item, clientX, clientY, keepActive) {
-    if (app.isDraftStructureLocked()) {
-      toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
-        : '只读详情不能编辑；请先点击“编辑”');
-      return;
-    }
-    placeFromComponentBar(item.type, clientX, clientY, keepActive, item.definitionId);
-  },
+  onPlace: placeFromBox,
   canPin: canPinToolbarItem,
   onPin: pinToolbarItem,
   onMove: moveBoxItem,
@@ -1933,8 +1800,11 @@ componentBox = createComponentBox({
   onRenameTab: renameBoxTab,
   onAddTab: addBoxTab,
   onDeleteTab: deleteBoxTab,
-  onDefinitionContextMenu: function (item, event) {
-    openCustomDefinitionMenu(item, event, { allowDelete: true });
+  onItemContextMenu: function (item, event) {
+    definitionMenu.openDefinitionContextMenu(item, event, {
+      allowUnpin: item.pinned !== false,
+      allowDelete: item.kind === 'custom'
+    });
   },
   onDefinitionDoubleClick: openEncapsulationEditor
 });
@@ -1970,7 +1840,7 @@ toolBar = createToolBar(toolsElement, {
   },
   onGifRecord: function () { gifRecording.toggle(recordingIdentity()); },
   onToggleFloatingSignals: function () {
-    app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 4;
+    app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 5;
     writeSignalDisplayLevel(browserLocalStorage(), app.signalDisplayLevel);
     syncSimulationToolState();
     app.render();
@@ -2047,6 +1917,9 @@ toolBar = createToolBar(toolsElement, {
       return;
     }
     activateItem('DELETE');
+  },
+  onInspectTool: function () {
+    activateItem('INSPECT');
   }
 });
 toolBar.setActive(null);
@@ -2127,7 +2000,10 @@ session = createSessionController({
   applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件', mutationKind } = {}) {
     boxController.syncLayout();
     app.setLibrary(library, { mutationKind });
-    if (mutationKind === 'clear') boxController.clearCustomLayout();
+    if (mutationKind === 'clear') {
+      boxController.clearCustomLayout();
+      definitionMenu.clearCustom();
+    }
     if (importedDefinitionIds?.length &&
         boxController.addImportedDefinitions(importedDefinitionIds, importTabLabel)) return;
     refreshComponentSurfaces();
@@ -2165,8 +2041,8 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window')) return;
-  if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"]')) return;
+  if (event.target.closest?.('.operation-window, .menu')) return;
+  if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
     return;
@@ -2330,7 +2206,7 @@ function captureRecordingFrame(width, height) {
   if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
   render(source.getContext('2d'), source.width, source.height, app.state, app.view, {
-    definitions: app.getDefinitions(), signalDisplayLevel: app.signalDisplayLevel, showNetColors: app.showNetColors,
+    definitions: app.getDefinitions(), signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
   }, app.evaluation);

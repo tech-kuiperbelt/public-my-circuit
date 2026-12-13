@@ -77,8 +77,8 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     releaseButton();
     dragging = null;
   }
-  function bringToFront(win) {
-    win.element.style.zIndex = String(++order);
+  function bringToFront(element) {
+    element.style.zIndex = String(++order);
   }
   function close(win) {
     if (activeButton?.win === win) releaseButton();
@@ -292,7 +292,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     if (!canOpen(path)) return false;
     const key = JSON.stringify(path);
     const existing = [...windows].find(win => win.workspace === app.draft && win.key === key);
-    if (existing) { bringToFront(existing); return true; }
+    if (existing) { bringToFront(existing.element); return true; }
     const element = document.createElement('section');
     element.className = 'operation-window operation-panel-window';
     element.setAttribute('role', 'dialog');
@@ -314,7 +314,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     const offset = windows.size % 8 * 24;
     const win = { element, header, title, grid, status, path: path.slice(), key, workspace: app.draft, x: 80 + offset, y: 100 + offset };
     closeButton.addEventListener('click', () => close(win));
-    element.addEventListener('pointerdown', event => { event.stopPropagation(); bringToFront(win); });
+    element.addEventListener('pointerdown', event => { event.stopPropagation(); bringToFront(element); });
     element.addEventListener('keydown', event => event.stopPropagation());
     header.addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.target === closeButton) return;
@@ -326,7 +326,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     element.append(header, grid, status);
     layer.appendChild(element);
     windows.add(win);
-    bringToFront(win);
+    bringToFront(element);
     render();
     const anchor = getAnchor?.(path);
     if (anchor && [anchor.left, anchor.right, anchor.top].every(Number.isFinite)) {
@@ -356,7 +356,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   window.addEventListener('blur', onBlur);
   window.addEventListener('resize', onResize);
   return {
-    canOpen, open, render, releaseAll,
+    layer, bringToFront, canOpen, open, render, releaseAll,
     destroy() {
       releaseAll();
       for (const win of [...windows]) close(win);

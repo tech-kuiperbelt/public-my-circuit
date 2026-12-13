@@ -1,8 +1,28 @@
-// 职责：上下文菜单（HTML 覆盖层）；具体菜单项由调用方按当前选择生成。
+// 职责：上下文菜单（HTML 覆盖层），支持单选标记与悬停/点击侧边展开的级联二级菜单。
 export function createMenu(element) {
   let open = false;
+  let activeSubmenuButton = null;
+
+  const submenu = document.createElement('div');
+  submenu.className = 'menu menu-submenu';
+  submenu.setAttribute('role', 'menu');
+  submenu.hidden = true;
+  if (element.parentNode) {
+    element.parentNode.insertBefore(submenu, element.nextSibling);
+  }
+
+  function closeSubmenu() {
+    if (activeSubmenuButton) {
+      activeSubmenuButton.classList.remove('menu-item-active');
+      activeSubmenuButton.setAttribute('aria-expanded', 'false');
+      activeSubmenuButton = null;
+    }
+    submenu.hidden = true;
+    submenu.textContent = '';
+  }
 
   function close() {
+    closeSubmenu();
     if (!open) {
       return;
     }
@@ -11,21 +31,49 @@ export function createMenu(element) {
     element.textContent = '';
   }
 
-  function openAt(clientX, clientY, items) {
-    element.textContent = '';
-    for (const item of items || []) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'menu-item';
+  function createMenuButton(item, isChild) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'menu-item';
+    const hasChildren = !isChild && Array.isArray(item.children) && item.children.length > 0;
+    if (hasChildren) {
+      button.classList.add('menu-item-has-submenu');
+      button.setAttribute('aria-haspopup', 'menu');
+      button.setAttribute('aria-expanded', 'false');
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = item.label;
+      const arrowSpan = document.createElement('span');
+      arrowSpan.className = 'menu-submenu-arrow';
+      arrowSpan.setAttribute('aria-hidden', 'true');
+      arrowSpan.textContent = '▸';
+      button.append(labelSpan, arrowSpan);
+    } else {
       button.textContent = item.label;
-      if (item.color) {
-        const swatch = document.createElement('span');
-        swatch.className = 'menu-color-swatch';
-        swatch.style.backgroundColor = item.color;
-        button.prepend(swatch);
-        button.setAttribute('role', 'menuitemradio');
-        button.setAttribute('aria-checked', String(Boolean(item.checked)));
-        if (item.checked) button.append(document.createTextNode(' ✓'));
+    }
+    if (item.color) {
+      const swatch = document.createElement('span');
+      swatch.className = 'menu-color-swatch';
+      swatch.style.backgroundColor = item.color;
+      button.prepend(swatch);
+    }
+    if (item.checked !== undefined) {
+      button.setAttribute('role', 'menuitemradio');
+      button.setAttribute('aria-checked', String(Boolean(item.checked)));
+      if (item.checked) button.append(document.createTextNode(' ✓'));
+    }
+    if (hasChildren) {
+      button.addEventListener('pointerenter', function () {
+        openSubmenu(button, item.children);
+      });
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        openSubmenu(button, item.children);
+      });
+    } else {
+      if (!isChild) {
+        button.addEventListener('pointerenter', function () {
+          closeSubmenu();
+        });
       }
       button.addEventListener('click', function (event) {
         event.preventDefault();
@@ -34,7 +82,55 @@ export function createMenu(element) {
           item.onSelect();
         }
       });
-      element.appendChild(button);
+    }
+    return button;
+  }
+
+  function openSubmenu(parentButton, children) {
+    if (!open || !Array.isArray(children) || children.length === 0) {
+      closeSubmenu();
+      return;
+    }
+    if (!submenu.parentNode && element.parentNode) {
+      element.parentNode.insertBefore(submenu, element.nextSibling);
+    }
+    if (activeSubmenuButton && activeSubmenuButton !== parentButton) {
+      activeSubmenuButton.classList.remove('menu-item-active');
+      activeSubmenuButton.setAttribute('aria-expanded', 'false');
+    }
+    activeSubmenuButton = parentButton;
+    parentButton.classList.add('menu-item-active');
+    parentButton.setAttribute('aria-expanded', 'true');
+
+    submenu.textContent = '';
+    for (const child of children) {
+      submenu.appendChild(createMenuButton(child, true));
+    }
+    const baseZ = Number.parseInt(window.getComputedStyle(element).zIndex, 10);
+    if (Number.isFinite(baseZ)) {
+      submenu.style.zIndex = String(baseZ + 1);
+    }
+    submenu.hidden = false;
+    submenu.style.left = '0px';
+    submenu.style.top = '0px';
+    const rect = parentButton.getBoundingClientRect();
+    const width = submenu.offsetWidth;
+    const height = submenu.offsetHeight;
+    let left = rect.right - 2;
+    if (left + width > window.innerWidth - 4) {
+      left = Math.max(4, rect.left - width + 2);
+    }
+    const maxY = Math.max(4, window.innerHeight - height - 4);
+    const top = Math.max(4, Math.min(rect.top - 4, maxY));
+    submenu.style.left = left + 'px';
+    submenu.style.top = top + 'px';
+  }
+
+  function openAt(clientX, clientY, items) {
+    closeSubmenu();
+    element.textContent = '';
+    for (const item of items || []) {
+      element.appendChild(createMenuButton(item, false));
     }
     if (element.childElementCount === 0) {
       close();
@@ -58,7 +154,7 @@ export function createMenu(element) {
       if (!open) {
         return;
       }
-      if (element.contains(event.target)) {
+      if (element.contains(event.target) || submenu.contains(event.target)) {
         return;
       }
       close();

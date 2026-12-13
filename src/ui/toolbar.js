@@ -139,6 +139,13 @@ const FRAME_ICON = `
   <rect x="13" y="12" width="8" height="5" rx="1" fill="currentColor" stroke="none"></rect>
 </svg>`.trim();
 
+const INSPECT_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <circle cx="10.5" cy="10.5" r="6.5"></circle>
+  <path d="m20 20-4.6-4.6"></path>
+</svg>`.trim();
+
 export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'NEW', label: '新建', title: '新建（清空当前工作现场）', icon: NEW_ICON }),
   Object.freeze({ type: 'COPY', label: '复制', title: '复制', icon: COPY_ICON }),
@@ -146,12 +153,13 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'SIM_PAUSE', label: '暂停', title: '暂停 / 继续仿真（双击 CLOCK 设置周期）', icon: PAUSE_ICON }),
   Object.freeze({ type: 'SIM_RESET', label: '重置', title: '重置仿真时间与所有 CLOCK 输出', icon: RESET_ICON }),
   Object.freeze({ type: 'FLOATING_SIGNALS', label: '管脚状态', title: '管脚状态：关闭（点击切换1档：悬空）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
-  Object.freeze({ type: 'NET_COLORS', label: 'Net 颜色', title: '显示 net 颜色：关闭', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="#00e5ff"/><circle cx="16" cy="12" r="2" fill="#b967ff"/><circle cx="10" cy="18" r="2" fill="#ff70c5"/></svg>' }),
+  Object.freeze({ type: 'NET_COLORS', label: 'Net 颜色', title: '显示 net 颜色：关闭', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="#ff9033"/><circle cx="16" cy="12" r="2" fill="#b967ff"/><circle cx="10" cy="18" r="2" fill="#ff70c5"/></svg>' }),
   Object.freeze({ type: 'GIF_RECORD', label: '录像', title: '开始 GIF 录像', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>' }),
   Object.freeze({ type: 'EXPORT', label: '导出', title: '导出到文件', icon: EXPORT_ICON }),
   Object.freeze({ type: 'IMPORT', label: '导入', title: '从文件导入', icon: IMPORT_ICON }),
   Object.freeze({ type: 'UNDO', label: '后退', title: '后退（Ctrl/Cmd+Z，最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
-  Object.freeze({ type: 'REDO', label: '前进', title: '前进（Ctrl/Cmd+Shift+Z 或 Ctrl/Cmd+Y）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' })
+  Object.freeze({ type: 'REDO', label: '前进', title: '前进（Ctrl/Cmd+Shift+Z 或 Ctrl/Cmd+Y）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' }),
+  Object.freeze({ type: 'INSPECT', label: '查看', title: '查看内部电路（点击自定义元件打开，Esc 退出）', icon: INSPECT_ICON })
 ]);
 
 const TOGGLE4_ICON = iconMarkupWithBadge(TOGGLE_ICON, '4');
@@ -216,6 +224,12 @@ export function nextMode(current, clicked) {
       return { mode: 'select', type: null };
     }
     return { mode: 'delete', type: 'DELETE' };
+  }
+  if (clicked === 'INSPECT') {
+    if (now.mode === 'inspect') {
+      return { mode: 'select', type: null };
+    }
+    return { mode: 'inspect', type: 'INSPECT' };
   }
   if (now.mode === 'place' && now.type === clicked) {
     return { mode: 'select', type: null };
@@ -311,6 +325,10 @@ function buildCells(container, slots, options) {
         if (handlers.onCopyTool) {
           handlers.onCopyTool();
         }
+      } else if (slot.type === 'INSPECT') {
+        if (handlers.onInspectTool) {
+          handlers.onInspectTool();
+        }
       } else if (handlers.onComponentDragStart) {
         handlers.onComponentDragStart(slot.type, event, slot.definitionId);
       }
@@ -369,12 +387,12 @@ function buildCells(container, slots, options) {
   }
 
   function setSignalDisplayLevel(level) {
-    const ranges = ['关闭', '悬空管脚与端点', '全部 OUT＋悬空', '全部管脚＋悬空'];
+    const ranges = ['关闭', '悬空管脚与端点', '全部 OUT＋悬空', '全部管脚＋悬空', '全部管脚＋悬空＋高电平导线与接点'];
     setItemActive('FLOATING_SIGNALS', level > 0);
     for (const cell of cells) {
       if (cell.dataset.type !== 'FLOATING_SIGNALS') continue;
       cell.dataset.level = String(level);
-      cell.title = `管脚状态：${level ? level + '档 · ' : ''}${ranges[level]}（点击切换${level === 3 ? '关闭' : (level + 1) + '档'}）`;
+      cell.title = `管脚状态：${level ? level + '档 · ' : ''}${ranges[level]}（点击切换${level === ranges.length - 1 ? '关闭' : (level + 1) + '档'}）`;
       cell.setAttribute('aria-label', cell.title);
       let badge = cell.querySelector('.signal-level');
       if (level) {

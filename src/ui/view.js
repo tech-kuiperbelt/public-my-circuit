@@ -110,11 +110,15 @@ export function zoomAt(view, screenPoint, factor) {
   };
 }
 
+const WIRE_WIDTH = 2;
+const WIRE_SELECTION_COLOR = '#00e5ff';
 const WIRE_COLOR = '#63b08a';
 const ACCENT = '#ffd166';
 const PREVIEW = '#7fd1ff';
 
 function gridLines(ctx, view, width, height) {
+  // 大型内部电路适应窗口时可低于主图纸最小倍率，跳过无法分辨的密集网格。
+  if (view.scale * CELL < 3) return;
   const topLeft = screenToWorld({ x: 0, y: 0 }, view);
   const bottomRight = screenToWorld({ x: width, y: height }, view);
   const minX = Math.min(topLeft.x, bottomRight.x);
@@ -359,7 +363,7 @@ function pointVisible(point, viewport) {
     point.y <= viewport.maxY;
 }
 
-function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, showNetColors, viewport) {
+function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport) {
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     const points = wire.points;
@@ -378,7 +382,7 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues
         openCircle(ctx, item.point, view, floatingValues?.wireHigh(wireId));
       } else if (item.end.kind === 'junction') {
         solidDot(ctx, item.point, view,
-          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : (showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR), 3);
+          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId), 3);
       }
     }
   }
@@ -1323,20 +1327,24 @@ export function hitPortAnnotationLabel(annotations, view, screen, ctx) {
   return null;
 }
 
-function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected) {
+function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected, high) {
+  const activeColor = selected ? ACCENT : layout.color;
   ctx.save();
   if (emphasized) {
-    ctx.shadowColor = selected ? ACCENT : layout.color;
+    ctx.shadowColor = activeColor;
     ctx.shadowBlur = 10;
+  } else if (high) {
+    ctx.shadowColor = PIN_HIGH_COLOR;
+    ctx.shadowBlur = 6;
   }
   ctx.beginPath();
   ctx.arc(layout.point.x, layout.point.y, layout.ringRadius, 0, Math.PI * 2);
-  ctx.strokeStyle = selected ? ACCENT : layout.color;
-  ctx.lineWidth = emphasized ? 3 : 2;
+  ctx.strokeStyle = activeColor;
+  ctx.lineWidth = emphasized ? 3 : high ? 2.5 : 2;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(layout.point.x, layout.point.y, 2, 0, Math.PI * 2);
-  ctx.fillStyle = selected ? ACCENT : layout.color;
+  ctx.fillStyle = selected ? ACCENT : high ? PIN_HIGH_COLOR : layout.color;
   ctx.fill();
 
   const pts = layout.leaderPoints;
@@ -1356,15 +1364,39 @@ function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected) {
       ctx.stroke();
       ctx.restore();
     }
-    ctx.strokeStyle = selected ? ACCENT : layout.color;
-    ctx.lineWidth = emphasized ? 2.25 : 1.25;
+    ctx.strokeStyle = activeColor;
+    ctx.lineWidth = emphasized ? 2.25 : high ? 1.75 : 1.25;
     ctx.stroke();
   }
   ctx.restore();
 }
 
-function drawPortAnnotationBadge(ctx, layout, emphasized, selected) {
+function drawPortAnnotationBadge(ctx, layout, emphasized, selected, high) {
+  const highBorderColor = layout.annotation.direction === 'in' ? '#38b6ff' : PIN_HIGH_COLOR;
   ctx.save();
+  if (high) {
+    // 内芯缩进 2px，与外框之间留出约 1px 透明隔缝，使蓝边/黄边都清晰可见。
+    const inset = 2;
+    ctx.shadowColor = selected ? ACCENT : PIN_HIGH_COLOR;
+    ctx.shadowBlur = emphasized ? 10 : 8;
+    roundedRectPath(ctx, layout.badgeX + inset, layout.badgeY + inset,
+      Math.max(2, layout.badgeWidth - inset * 2),
+      Math.max(2, layout.badgeHeight - inset * 2), 2.5);
+    ctx.fillStyle = PIN_HIGH_COLOR;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fill();
+    ctx.fillStyle = '#1b1608';
+    ctx.textAlign = 'center';
+    ctx.fillText(layout.text, layout.badgeCenterX, layout.badgeCenterY + 0.5);
+    roundedRectPath(ctx, layout.badgeX, layout.badgeY,
+      layout.badgeWidth, layout.badgeHeight, 4);
+    ctx.strokeStyle = selected ? '#fff4cc' : highBorderColor;
+    ctx.lineWidth = emphasized ? 2 : 1.5;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   if (emphasized) {
     ctx.shadowColor = selected ? ACCENT : layout.color;
     ctx.shadowBlur = 10;
@@ -1384,7 +1416,7 @@ function drawPortAnnotationBadge(ctx, layout, emphasized, selected) {
   ctx.restore();
 }
 
-function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, hoverPortId) {
+function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, hoverPortId, floatingValues) {
   const layouts = layoutPortAnnotations(annotations, view, ctx);
   if (layouts.length === 0) {
     return;
@@ -1393,6 +1425,7 @@ function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, h
   const emphasized = [];
   for (const layout of layouts) {
     const ann = layout.annotation;
+    const high = Boolean(floatingValues?.portHigh(ann));
     const selected = Boolean(selectedPortId && ann.id === selectedPortId);
     const hovered = Boolean(
       (hoverPortId && ann.id === hoverPortId) ||
@@ -1400,28 +1433,28 @@ function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, h
         hoverPin.componentId === ann.componentId && hoverPin.pinId === ann.pinId)
     );
     if (selected || hovered) {
-      emphasized.push({ layout, selected });
+      emphasized.push({ layout, selected, high });
     } else {
-      normal.push(layout);
+      normal.push({ layout, high });
     }
   }
   ctx.save();
   ctx.font = PORT_BADGE_FONT;
   ctx.textBaseline = 'middle';
-  for (const layout of normal) {
-    drawPortAnnotationAnchorAndLeader(ctx, layout, false, false);
+  for (const item of normal) {
+    drawPortAnnotationAnchorAndLeader(ctx, item.layout, false, false, item.high);
   }
-  for (const layout of normal) {
-    drawPortAnnotationBadge(ctx, layout, false, false);
+  for (const item of normal) {
+    drawPortAnnotationBadge(ctx, item.layout, false, false, item.high);
   }
   for (const item of emphasized) {
-    drawPortAnnotationAnchorAndLeader(ctx, item.layout, true, item.selected);
-    drawPortAnnotationBadge(ctx, item.layout, true, item.selected);
+    drawPortAnnotationAnchorAndLeader(ctx, item.layout, true, item.selected, item.high);
+    drawPortAnnotationBadge(ctx, item.layout, true, item.selected, item.high);
   }
   ctx.restore();
 }
 
-function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBridges) {
+function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBridges, pulse, viewport) {
   if (!selection) {
     return;
   }
@@ -1431,13 +1464,17 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
   } else if (selection.kind === 'multi' && Array.isArray(selection.wires)) {
     ids = selection.wires;
   }
-  for (const id of ids) {
-    const wire = state.wires[id];
-    if (wire) {
-      strokePolyline(ctx, wire.points, view, ACCENT,
-        oscillatingWires.has(id) ? 6.5 : 4.5, null, wireBridges.get(id));
+  // 先画完所有外沿，避免后一条线的外沿盖住相邻选中线的隔线。
+  function drawLayer(color, extraWidth) {
+    for (const id of ids) {
+      const wire = state.wires[id];
+      if (!wire || !wireVisible(wire.points, viewport)) continue;
+      const coreWidth = oscillatingWires.has(id) ? pulse.width : WIRE_WIDTH;
+      strokePolyline(ctx, wire.points, view, color, coreWidth + extraWidth, null, wireBridges.get(id));
     }
   }
+  drawLayer(WIRE_SELECTION_COLOR, 6);
+  drawLayer('#1b1b1b', 2);
 }
 
 function drawOscillatingComponents(ctx, state, view, highlight, pulse, definitions) {
@@ -1855,7 +1892,7 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
 
 export function render(ctx, width, height, state, view, ui, evaluation) {
   const overlay = ui || {};
-  const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 3
+  const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 4
     ? floatingSignalValues(state, evaluation, overlay.definitions, overlay.signalDisplayLevel) : null;
   const highlight = getOscillationHighlight(state, evaluation, overlay.definitions);
   const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
@@ -1865,24 +1902,29 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   ctx.fillRect(0, 0, width, height);
 
   const viewport = viewportWorldBounds(view, width, height);
-  if (overlay.showWelcomeWatermark) drawWelcomeWatermark(ctx, view);
+  if (overlay.showWelcomeWatermark) drawWelcomeWatermark(ctx, view, width, height);
   gridLines(ctx, view, width, height);
   drawFrames(ctx, state, view, overlay.selection, viewport);
 
+  function wireColor(wireId) {
+    if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return PIN_HIGH_COLOR;
+    return overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR;
+  }
   const wireBridges = getWireBridges(state);
+  // 先画全部选中外沿与隔线，避免遮盖相邻导线的线芯。
+  drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges, pulse, viewport);
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     if (!wireVisible(wire.points, viewport)) continue;
-    strokePolyline(ctx, wire.points, view, overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR, 2, null, wireBridges.get(wireId));
+    strokePolyline(ctx, wire.points, view, wireColor(wireId), WIRE_WIDTH, null, wireBridges.get(wireId));
   }
-  drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges);
   for (const wireId of oscillatingWires) {
     const wire = state.wires[wireId];
     if (!wire || !wireVisible(wire.points, viewport)) continue;
     strokePolyline(ctx, wire.points, view, pulse.color, pulse.width,
       null, wireBridges.get(wireId));
   }
-  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, overlay.showNetColors, viewport);
+  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
 
   const defs = (ui || {}).definitions;
   for (const componentId of Object.keys(state.components)) {
@@ -1894,7 +1936,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
-  drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId);
+  drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId, floatingValues);
   drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 
   drawGhost(ctx, view, overlay.dragGhost, { definitions: (ui || {}).definitions });
