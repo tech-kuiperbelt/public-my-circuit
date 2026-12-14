@@ -1,6 +1,6 @@
 import { NET_COLORS, netColorOfWire } from '../core/net-colors.js';
 import { setObjectLabelCommand } from '../core/labels.js';
-import { objectLabel, hitObjectLabel } from './object-labels.js';
+import { objectLabel, hitObjectLabel, snapLabelOffset, suggestedEndpointLabel } from './object-labels.js';
 import { hitToggle4Switch } from './toggle4-layout.js';
 import { createComponentActions } from './component-actions.js';
 // 职责：鼠标/键盘输入 -> 编辑意图；所有修改都通过 app.commit(命令结果) 提交。
@@ -174,9 +174,15 @@ export function attachInput(options) {
     if (!canEditLabels() || !options.dialog) return;
     const state = app.getState(), draft = app.draft;
     const original = objectLabel(state, target);
-    const text = await options.dialog.prompt({ title: original ? '编辑 label' : '添加 label', label: 'Label（单行，最多 64 字符；清空删除）', value: original?.text || '' });
+    const text = await options.dialog.prompt({
+      title: original ? '编辑 label' : '添加 label',
+      label: 'Label（单行，最多 64 字符；清空删除）',
+      value: original?.text ?? suggestedEndpointLabel(state, target, app.getDefinitions())
+    });
     if (text === null || app.draft !== draft || JSON.stringify(objectLabel(app.getState(), target)) !== JSON.stringify(original) || !canEditLabels()) return;
-    app.commit(setObjectLabelCommand(app.getState(), target, text, original?.offset || (target.kind === 'component' ? {x:0,y:-4} : {x:6,y:-6})));
+    const offset = original?.offset ?? snapLabelOffset(app.getState(), target, app.getDefinitions());
+    if (!offset) return;
+    app.commit(setObjectLabelCommand(app.getState(), target, text, offset));
     app.render();
   }
 
@@ -2135,7 +2141,13 @@ export function attachInput(options) {
     if (labelDrag) {
       if (event.pointerId !== labelDrag.pointerId) return;
       const p = eventScreenPoint(event, canvas), scale = app.getView().scale;
-      app.overlay.labelDrag = {target:labelDrag.target, offset:{x:labelDrag.offset.x+(p.x-labelDrag.start.x)/scale,y:labelDrag.offset.y+(p.y-labelDrag.start.y)/scale}};
+      const { target, offset, start } = labelDrag;
+      const snapped = snapLabelOffset(app.getState(), target, app.getDefinitions(), {
+        x: offset.x + (p.x - start.x) / scale,
+        y: offset.y + (p.y - start.y) / scale
+      });
+      app.overlay.labelDrag = snapped && (snapped.x !== offset.x || snapped.y !== offset.y)
+        ? { target, offset: snapped } : null;
       app.render(); return;
     }
 

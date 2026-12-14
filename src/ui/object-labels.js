@@ -1,15 +1,56 @@
 // Shared label layout for Canvas rendering and pointer hit testing.
-import { componentBounds } from '../core/geometry.js';
+import { componentBounds, componentPins, WIRE_GRID } from '../core/geometry.js';
+import { DEFAULT_COMPONENT_LABEL_OFFSET, DEFAULT_ENDPOINT_LABEL_OFFSET } from '../core/labels.js';
 
 export const OBJECT_LABEL_FONT_SIZE = 3;
+const LABEL_GRID = WIRE_GRID / 2;
+
+function snapToLabelGrid(value) {
+  return Math.round(value / LABEL_GRID) * LABEL_GRID;
+}
+
+function labelAnchor(state, target, definitions) {
+  if (target.kind === 'component') {
+    const bounds = componentBounds(state.components[target.id], definitions);
+    return bounds && { x: bounds.x + bounds.w / 2, y: bounds.y };
+  }
+  const points = state.wires[target.id]?.points;
+  return target.side === 'A' ? points?.[0] : points?.at(-1);
+}
+
+// 按半个布线格吸附文字定位点，再换回相对偏移。
+export function snapLabelOffset(state, target, definitions, offset) {
+  const anchor = labelAnchor(state, target, definitions);
+  if (!anchor) return null;
+  const raw = offset ?? (target.kind === 'component' ? DEFAULT_COMPONENT_LABEL_OFFSET : DEFAULT_ENDPOINT_LABEL_OFFSET);
+  return {
+    x: snapToLabelGrid(anchor.x + raw.x) - anchor.x,
+    y: snapToLabelGrid(anchor.y + raw.y) - anchor.y
+  };
+}
+
 export function objectLabel(state, target) {
   const owner = target.kind === 'component' ? state.components[target.id]
     : state.wires[target.id]?.[target.side === 'A' ? 'endA' : 'endB'];
   return owner?.label;
 }
+
+// 只看同一根线的另一端，不沿 T 接点猜测名称。
+export function suggestedEndpointLabel(state, target, definitions) {
+  if (target.kind !== 'endpoint') return '';
+  const wire = state.wires[target.id];
+  const other = target.side === 'A' ? wire?.endB : wire?.endA;
+  if (other?.kind !== 'pin') return '';
+  const pins = componentPins(state.components[other.componentId], definitions);
+  const pin = pins?.find(item => item.id === other.pinId);
+  return pin?.label || pin?.id || '';
+}
+
 export function objectLabelLayouts(ctx, state, view, definitions, preview) {
   const entries = [];
-  function add(target, label, anchor, centered) {
+  function add(target, label) {
+    const anchor = labelAnchor(state, target, definitions);
+    const centered = target.kind === 'component';
     if (!label || !anchor) return;
     if (preview && JSON.stringify(preview.target) === JSON.stringify(target)) label = { ...label, offset: preview.offset };
     const scale = view.scale;
@@ -22,13 +63,12 @@ export function objectLabelLayouts(ctx, state, view, definitions, preview) {
   ctx.save();
   for (const c of Object.values(state.components)) {
     if (!c.label) continue;
-    const b = componentBounds(c, definitions);
-    add({kind:'component',id:c.id}, c.label, {x:b.x+b.w/2,y:b.y}, true);
+    add({kind:'component',id:c.id}, c.label);
   }
   for (const w of Object.values(state.wires)) {
     for (const side of ['A','B']) {
       const end = w[side === 'A' ? 'endA' : 'endB'];
-      if (end?.kind === 'free') add({kind:'endpoint',id:w.id,side},end.label,side === 'A' ? w.points[0] : w.points[w.points.length-1],false);
+      if (end?.kind === 'free' && end.label) add({kind:'endpoint',id:w.id,side},end.label);
     }
   }
   ctx.restore();
