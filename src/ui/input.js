@@ -11,6 +11,7 @@ import {
   snapToWireGrid
 } from '../core/geometry.js';
 import { copyAnchorAt } from '../core/copy-layout.js';
+import { extendsWireEnd } from '../core/wire.js';
 import { isPinConnected, pinWireEnd } from '../core/validate.js';
 import {
   canAutoRouteSelection,
@@ -1403,19 +1404,22 @@ export function attachInput(options) {
         }
       }
     }
+    // 沿末段延长时，缩小视图下相邻网格的锚点也可能落在 10px 吸附范围内。
+    const extending = drag.sourceKind === 'free' && extendsWireEnd(state.wires[drag.wireId]?.points, drag.side, point);
+    const accepts = anchor => !(extending || detachJunction) || (anchor.x === point.x && anchor.y === point.y);
     const pinHit = detachJunction ? null : nearestPin(state, view, world, { definitions: app.getDefinitions() });
     const freeHit = drag.sourceKind === 'free'
       ? nearestFreeEnd(state, view, world, { excludeWireId: drag.wireId })
       : null;
     // 只有悬空端拖动可以直接和另一悬空端合并。
-    if (freeHit) {
+    if (freeHit && accepts(freeHit.point)) {
       return {
         kind: 'merge', point: freeHit.point, hover: freeHit.point, pinAnchor: null,
         signature: 'freeend:' + freeHit.wireId + ':' + freeHit.side,
         args: [freeHit.wireId, freeHit.side]
       };
     }
-    if (pinHit) {
+    if (pinHit && accepts(pinHit.anchor.point)) {
       const anchor = pinHit.anchor;
       const kind = pinHit.connected ? 'used' : 'pin';
       return {
@@ -1431,7 +1435,7 @@ export function attachInput(options) {
       const wireHit = nearestWirePoint(state, view, world, { excludeWireId: drag.wireId });
       const anchor = wireHit?.anchor;
       // 已连接的 T 端只吸附实际落下的网格点，邻近空白点仍可断接。
-      if (anchor && (!detachJunction || (anchor.point.x === point.x && anchor.point.y === point.y))) {
+      if (anchor && accepts(anchor.point)) {
         return {
           kind: 'junction', point: anchor.point, hover: anchor.point, pinAnchor: null,
           signature: 'junction:' + anchor.wireId + ':' + anchor.point.x + ',' + anchor.point.y,

@@ -16,6 +16,13 @@ export function pointOnSegmentInterior(p, a, b) {
   return false;
 }
 
+// 旧端点严格落在相邻折点与目标之间时，才是沿末段向外延长。
+export function extendsWireEnd(points, side, target) {
+  if (!points || points.length < 2 || (side !== 'A' && side !== 'B')) return false;
+  const start = side === 'A';
+  return pointOnSegmentInterior(start ? points[0] : points.at(-1), start ? points[1] : points.at(-2), target);
+}
+
 export function pointOnPolylineInterior(points, p) {
   for (let i = 0; i < points.length - 1; i += 1) {
     if (pointOnSegmentInterior(p, points[i], points[i + 1])) {

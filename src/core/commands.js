@@ -22,6 +22,7 @@ import {
 import { buildNets } from './nets.js';
 import { preferredNetColor, remapCopiedNetColors, isValidNetColor, netColorOfWire } from './net-colors.js';
 import {
+  extendsWireEnd,
   pointOnPolylineInterior,
   pointOnSegmentInterior,
   polylinePoints,
@@ -2250,9 +2251,10 @@ function checkMovedWire(state, wireId, points, definitionOptions = {}, validatio
   const nearby = boundsList.filter(bounds => bounds &&
     envelope.x <= bounds.x + bounds.w && envelope.x + envelope.w >= bounds.x &&
     envelope.y <= bounds.y + bounds.h && envelope.y + envelope.h >= bounds.y);
-  for (let i = 1; i < points.length; i += 1) {
+  const edgePoints = validation?.edgePoints || points;
+  for (let i = 1; i < edgePoints.length; i += 1) {
     for (const bounds of nearby) {
-      if (segmentOverlapsBoundsEdge(points[i - 1], points[i], bounds)) {
+      if (segmentOverlapsBoundsEdge(edgePoints[i - 1], edgePoints[i], bounds)) {
         return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
       }
     }
@@ -2875,8 +2877,19 @@ export function attachFreeEnd(state, wireId, side, anchor, definitionOptions = {
 }
 
 function planMoveFreeEnd(state, wireId, side, point, definitionOptions) {
-  return planCollapseMovedFreeEnd(state, wireId, side, point, definitionOptions) ??
-    planWireEndMove(state, wireId, side, point, null, definitionOptions);
+  const collapse = planCollapseMovedFreeEnd(state, wireId, side, point, definitionOptions);
+  if (collapse) return collapse;
+  const source = freeSideInfo(state, wireId, side);
+  if (source && isWireGridPoint(point) && extendsWireEnd(source.wire.points, side, point)) {
+    // 只替换末点。旧路径可能已贴着元件边缘，禁止新增贴边，其余约束仍校验整线。
+    const points = source.wire.points.slice();
+    points[side === 'A' ? 0 : points.length - 1] = point;
+    const checked = validateWirePath(state, wireId, points, definitionOptions, {
+      ...wireValidation(state, definitionOptions), edgePoints: [source.point, point]
+    });
+    if (checked.ok) return checked;
+  }
+  return planWireEndMove(state, wireId, side, point, null, definitionOptions);
 }
 
 export function previewMoveFreeEnd(state, wireId, side, point, definitionOptions = {}) {
