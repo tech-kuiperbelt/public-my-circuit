@@ -1205,7 +1205,7 @@ function changeDraftSize(rows, cols) {
 async function addPortFromPick(binding) {
   const draft = app.draft;
   if (!canEditDraftStructure(draft)) return;
-  const { direction, reason } = checkPortPick(draft, binding);
+  const { direction, reason, targetName } = checkPortPick(draft, binding);
   if (reason) {
     toast.show(reason);
     return;
@@ -1214,7 +1214,7 @@ async function addPortFromPick(binding) {
     title: '标注管脚',
     message: '输入管脚名称',
     label: '名称',
-    value: suggestPortName(draft.ports, direction),
+    value: suggestPortName(draft.ports, direction, targetName),
     maxLength: PORT_NAME_MAX_LENGTH,
     confirmLabel: '确定',
     cancelLabel: '取消'

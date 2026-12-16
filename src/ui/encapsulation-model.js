@@ -209,6 +209,7 @@ function bindingAnchor(state, library, binding) {
         point,
         center: bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : null,
         side: pinOutwardSide(component, pinDef, point, bounds),
+        targetName: pinDef?.label,
         pinLabel: component.type === 'CUSTOM' && pinDef?.label ? pinDef.label : '',
         componentId: binding.componentId,
         pinId: binding.pinId
@@ -225,6 +226,7 @@ function bindingAnchor(state, library, binding) {
       ? binding.end
       : (wire.endA?.kind !== 'free' && wire.endB?.kind === 'free' ? 'B' : 'A');
     const point = end === 'B' ? points[points.length - 1] : points[0];
+    const endpoint = end === 'B' ? wire.endB : wire.endA;
     const neighbor = points.length >= 2
       ? (end === 'B' ? points[points.length - 2] : points[1])
       : null;
@@ -232,6 +234,7 @@ function bindingAnchor(state, library, binding) {
       point,
       center: null,
       side: wireEndOutwardSide(point, neighbor),
+      targetName: endpoint?.kind === 'free' ? endpoint.label?.text : undefined,
       pinLabel: ''
     };
   }
@@ -295,7 +298,7 @@ export function draftPortAnnotations(draft) {
 
 export const PORT_NAME_MAX_LENGTH = 40;
 
-export function suggestPortName(ports, direction) {
+export function suggestPortName(ports, direction, targetName) {
   for (let index = ports.length - 1; index >= 0; index -= 1) {
     const port = ports[index];
     if (port.direction !== direction) continue;
@@ -309,12 +312,14 @@ export function suggestPortName(ports, direction) {
     }
     break;
   }
-  return (direction === 'in' ? 'IN' : 'OUT') + (ports.length + 1);
+  // 与输入框 maxLength 一致，截断时避免留下半个 Unicode 代理对。
+  const name = targetName?.trim().slice(0, PORT_NAME_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return name || (direction === 'in' ? 'IN' : 'OUT') + (ports.length + 1);
 }
 
 export function checkPortPick(draft, binding) {
   const resolved = resolvePortNet(draft, binding);
-  const point = draftPortAnchor(draft, binding)?.point;
+  const { point, targetName } = draftPortAnchor(draft, binding) || {};
   if (!resolved.net || !point) {
     return { reason: '无法解析该连接点的内部 Net' };
   }
@@ -332,7 +337,7 @@ export function checkPortPick(draft, binding) {
       return { reason: '同一个内部 Net 只能标注一个输入管脚' };
     }
   }
-  return { direction };
+  return { direction, targetName };
 }
 
 export function addDraftPort(draft, binding, name, direction, slot) {
