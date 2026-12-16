@@ -1,7 +1,9 @@
 // 职责：编辑命令管线（命令 → 校验 → 应用 → 重算 → 渲染）。
 // 每个命令先深拷贝 state，在副本上修改并校验；失败只返回原因，绝不触碰入参。
 import { addComponent, removeComponent, addWire, addFrame } from './state.js';
-import { FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidToggle4Bits } from './entities.js';
+import {
+  FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
+} from './entities.js';
 import { normalizeClockPeriod, resetClockValues } from './clock.js';
 import { REASONS } from './reasons.js';
 import { copyGrid, copySourceOrigin } from './copy-layout.js';
@@ -270,7 +272,9 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       on: item.on,
       bits: item.bits && item.bits.slice(),
       label: item.label && clone(item.label),
-      period: item.period
+      period: item.period,
+      mode: item.mode,
+      runCycles: item.runCycles
     };
   });
 
@@ -333,7 +337,9 @@ function addCopiedComponents(draft, targets) {
       on: target.on,
       bits: target.bits,
       label: target.label,
-      period: target.period
+      period: target.period,
+      mode: target.mode,
+      runCycles: target.runCycles
     });
     if (target.type === 'CUSTOM') {
       draft.components[id].definitionId = target.definitionId;
@@ -692,6 +698,19 @@ export function setClockPeriodCommand(state, id, period) {
   const draft = clone(state);
   draft.components[id].period = normalized;
   return { ok: true, state: draft };
+}
+
+export function setClockConfigCommand(state, id, config) {
+  const component = state.components[id];
+  if (component?.type !== 'CLOCK' || !isValidClockMode(config?.mode) ||
+      !isValidClockRunCycles(config.runCycles)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const draft = clone(state);
+  draft.components[id].mode = config.mode;
+  draft.components[id].runCycles = config.runCycles;
+  // 只改调度配置，当前输出和求值现场保持不变。
+  return { ok: true, state: draft, geometryOnly: true };
 }
 
 export function resetClocksCommand(state) {

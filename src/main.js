@@ -2,14 +2,16 @@ import { sealEvaluation, cloneReadonlySnapshot } from './core/readonly-evaluatio
 import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
 import { createComponentDefinitionMenu } from './ui/component-definition-menu.js';
 import { createComponentPlacement } from './ui/component-placement.js';
+import { createClockWindows } from './ui/clock-windows.js';
 import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
 import { createInstanceCircuitWindows } from './ui/instance-circuit-windows.js';
 import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
 import { setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
-let operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
+let clockWindows, operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
 import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
 import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
+import { GIF_QUEUE_LIMIT } from './ui/gif-encoder.js';
 let gifRecording;
 import { readSignalDisplayLevel, writeSignalDisplayLevel } from './ui/floating-signals-preference.js';
 import { createController } from "./ui/encapsulation-controller.js";
@@ -27,12 +29,15 @@ import { createEditHistory, captureDraftHistory, restoreDraftHistory } from './u
 import {
   advanceClockRuntime,
   createClockRuntime,
+  hasRunningClock,
+  reconcileClockRuntime,
+  startManualClock,
   normalizeClockPeriod,
   resetClockRuntime
 } from './core/clock.js';
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
-import { resetClocksCommand, setClockPeriodCommand } from './core/commands.js';
+import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand } from './core/commands.js';
 import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
 import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
@@ -59,24 +64,7 @@ let lastOscillationPaint = -Infinity;
 let simulationRafId = null;
 let renderRafId = null;
 let lastPanelRenderKey = null;
-const clockComponentCache = new WeakMap();
-
-function hasClockComponent(state) {
-  const components = state && state.components;
-  if (!components) return false;
-  let cached = clockComponentCache.get(components);
-  if (cached === undefined) {
-    cached = false;
-    for (const id of Object.keys(components)) {
-      if (components[id] && components[id].type === 'CLOCK') {
-        cached = true;
-        break;
-      }
-    }
-    clockComponentCache.set(components, cached);
-  }
-  return cached;
-}
+let scheduledComponents = null;
 
 function deepEqual(a, b) {
   if (a === b) return true;
@@ -222,6 +210,7 @@ let historyOwner = null;
 const SIMULATION_MS_PER_TICK = 50;
 const SIMULATION_MAX_TICKS_PER_FRAME = 200;
 const clockRuntime = createClockRuntime();
+const clockPulseCount = id => clockRuntime.schedule.get(id)?.pulseCount ?? 0;
 let clockAccumulatorMs = 0;
 let lastFrameTime = null;
 
@@ -262,6 +251,26 @@ const app = {
   },
   getDefinitions() {
     return this.draft ? this.draft.library : this.library;
+  },
+  getClockStatus(id) {
+    const entry = clockRuntime.schedule.get(id);
+    return {
+      pulseCount: clockPulseCount(id),
+      remainingCycles: Math.ceil((entry?.remainingEdges ?? 0) / 2),
+      blocked: app.evaluation?.status !== 'stable' || !app.evaluation.ok
+    };
+  },
+  setClockMode(id, mode) {
+    const clock = this.state.components[id];
+    if (!updateClockConfig(id, mode, clock?.runCycles ?? 1)) return false;
+    if (mode === 'manual') {
+      const bounds = componentBounds(clock);
+      const point = worldToScreen({x: bounds.x + bounds.w, y: bounds.y}, this.view);
+      const rect = canvas.getBoundingClientRect();
+      clockWindows.open(id, {x: rect.left + point.x + 10, y: rect.top + point.y});
+      syncClockWindows();
+    }
+    return true;
   },
   editClockPeriod(componentId) {
     return editClockPeriod(componentId);
@@ -641,8 +650,10 @@ const app = {
       return;
     }
     // 导入是结构合并，不应把现有主图纸的 CLOCK 相位和暂停状态一起重置。
-    if (!(options && options.preserveClockRuntime)) {
+    if (!options?.preserveClockRuntime) {
+      clockWindows?.closeAll();
       resetClockRuntime(clockRuntime);
+      scheduledComponents = null;
       clockRuntime.paused = false;
     }
     clockAccumulatorMs = 0;
@@ -859,6 +870,39 @@ const panel = createPanel({
 
 operationPanelEditor = createOperationPanelEditor({app, onChange: () => { syncDraftPanel(); app.render(); }});
 document.getElementById('encap-operation-section').appendChild(operationPanelEditor.element);
+function updateClockConfig(id, mode, runCycles) {
+  const clock = app.state.components[id];
+  if (app.draft || !app.canEdit() || clock?.type !== 'CLOCK') return false;
+  if ((clock.mode ?? 'auto') === mode && (clock.runCycles ?? 1) === runCycles) return true;
+  return app.commit(setClockConfigCommand(app.state, id, {mode, runCycles}));
+}
+
+function saveManualCycles(id, cycles) {
+  return app.state.components[id]?.mode === 'manual' &&
+    !app.getClockStatus(id).remainingCycles && updateClockConfig(id, 'manual', cycles);
+}
+
+clockWindows = createClockWindows({
+  onCycles: saveManualCycles,
+  onRun(id, cycles) {
+    if (app.getClockStatus(id).blocked || !saveManualCycles(id, cycles)) return false;
+    if (!startManualClock(clockRuntime, app.state, id)) return false;
+    app.render();
+    return true;
+  },
+  onReset(id) {
+    const entry = clockRuntime.schedule.get(id);
+    if (app.draft || !app.canEdit() || !entry?.manual) return false;
+    entry.pulseCount = 0;
+    app.render();
+    return true;
+  }
+});
+
+function syncClockWindows() {
+  clockWindows?.sync(app.draft ? null : app.state, app.getClockStatus, app.canEdit());
+}
+
 operationPanelWindows = createOperationPanelWindows({
   app,
   getAnchor: path => {
@@ -1030,6 +1074,12 @@ function syncOperationPanelWindows(force = false) {
 }
 
 function renderFrame(timestamp = performance.now()) {
+  // 即使全部时钟暂停或手动待机，编辑、删除与导入后也要同步调度表。
+  if (!app.draft && scheduledComponents !== app.state.components) {
+    reconcileClockRuntime(clockRuntime, app.state);
+    scheduledComponents = app.state.components;
+  }
+  syncClockWindows();
   syncOperationPanelWindows();
   instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
   render(
@@ -1040,6 +1090,7 @@ function renderFrame(timestamp = performance.now()) {
     app.view,
     {
       definitions: app.getDefinitions(),
+      clockPulseCount,
       labelDrag: app.overlay.labelDrag,
       signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
       showWelcomeWatermark: !app.draft,
@@ -1620,6 +1671,7 @@ function applyClockAdvance(result) {
     return false;
   }
   app.state = result.state;
+  scheduledComponents = result.state.components;
   app.evaluation = result.evaluation;
   if (app.draft) {
     app.draft.state = result.state;
@@ -1689,20 +1741,20 @@ function needsOscillationPulse() {
 
 function needsClockLoop() {
   return !document.hidden &&
-    !clockRuntime.paused &&
     !app.draft &&
     !(session && session.getStatus().busy) &&
     app.evaluation?.ok === true &&
     app.evaluation.status === 'stable' &&
-    hasClockComponent(app.state);
-}
-
-function needsSimulationLoop() {
-  return needsClockLoop() || needsOscillationPulse();
+    hasRunningClock(clockRuntime);
 }
 
 function ensureSimulationLoop() {
-  if (simulationRafId === null && needsSimulationLoop()) {
+  const running = needsClockLoop();
+  if (!running) {
+    lastFrameTime = null;
+    clockAccumulatorMs = 0;
+  }
+  if (simulationRafId === null && (running || needsOscillationPulse())) {
     simulationRafId = window.requestAnimationFrame(simulationFrame);
   }
 }
@@ -1718,8 +1770,6 @@ function simulationFrame(timestamp) {
     }
   }
   if (!needsClockLoop()) {
-    lastFrameTime = null;
-    clockAccumulatorMs = 0;
     ensureSimulationLoop();
     return;
   }
@@ -1953,6 +2003,7 @@ session = createSessionController({
   onStatusChange: () => {
     syncHistoryTools();
     syncOperationPanelWindows(true);
+    syncClockWindows();
     ensureSimulationLoop();
   },
   captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
@@ -2204,19 +2255,30 @@ function captureRecordingFrame(width, height) {
   const x = Math.max(boardRect.left, area.left), y = Math.max(boardRect.top, area.top);
   const w = Math.min(boardRect.right, area.right) - x, h = Math.min(boardRect.bottom, area.bottom) - y;
   if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
+  // 将可见区域对齐到画布像素。同尺寸帧直接取像素，避免缩放和亚像素插值。
+  const scaleX = canvas.width / boardRect.width, scaleY = canvas.height / boardRect.height;
+  const sx = Math.round((x - boardRect.left) * scaleX);
+  const sy = Math.round((y - boardRect.top) * scaleY);
+  const sw = Math.max(1, Math.round(w * scaleX)), sh = Math.max(1, Math.round(h * scaleY));
+  const outputWidth = width || sw, outputHeight = height || sh;
+  if (outputWidth * outputHeight * 4 > GIF_QUEUE_LIMIT) {
+    throw new Error('单帧超过 64 MiB，请缩小浏览器窗口后重新录制');
+  }
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
-  render(source.getContext('2d'), source.width, source.height, app.state, app.view, {
+  const ctx = source.getContext('2d');
+  render(ctx, source.width, source.height, app.state, app.view, {
     definitions: app.getDefinitions(), signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
+    clockPulseCount,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
   }, app.evaluation);
-  const ratio = Math.min(1, 1280 / Math.max(w,h));
-  const output = document.createElement('canvas'); output.width = width || Math.max(1,Math.round(w*ratio)); output.height = height || Math.max(1,Math.round(h*ratio));
-  const out = output.getContext('2d'), fit = Math.min(output.width/w, output.height/h);
+  if (outputWidth === sw && outputHeight === sh) return ctx.getImageData(sx, sy, sw, sh);
+  // 录制中切换工作区域或调整窗口时，仍按首帧尺寸等比居中。
+  const output = document.createElement('canvas'); output.width = outputWidth; output.height = outputHeight;
+  const out = output.getContext('2d'), fit = Math.min(output.width/sw, output.height/sh);
   out.fillStyle = '#1b1b1b'; out.fillRect(0,0,output.width,output.height);
-  out.drawImage(source, (x-boardRect.left)*canvas.width/boardRect.width, (y-boardRect.top)*canvas.height/boardRect.height,
-    w*canvas.width/boardRect.width,h*canvas.height/boardRect.height,
-    (output.width-w*fit)/2,(output.height-h*fit)/2,w*fit,h*fit);
+  out.drawImage(source, sx, sy, sw, sh,
+    (output.width-sw*fit)/2,(output.height-sh*fit)/2,sw*fit,sh*fit);
   return out.getImageData(0,0,output.width,output.height);
 }
 gifRecording = createGifRecording({capture:captureRecordingFrame,dialog,toast,onChange({phase,frames}) {

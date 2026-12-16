@@ -1,8 +1,8 @@
-const MEMORY_LIMIT = 64 * 1024 * 1024;
+export const GIF_QUEUE_LIMIT = 64 * 1024 * 1024;
 
 export function createGifEncoder({ onError = () => {}, onLimit = () => {},
   workerFactory = () => new Worker(new URL('./gif-encoder-worker.js', import.meta.url), { type: 'module' }),
-  queueLimit = MEMORY_LIMIT } = {}) {
+  queueLimit = GIF_QUEUE_LIMIT } = {}) {
   const worker = workerFactory();
   let pendingBytes = 0;
   let finishing = false;

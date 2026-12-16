@@ -803,6 +803,8 @@ export function attachInput(options) {
         rotation: component.rotation || 0,
         on: component.on,
         period: component.period,
+        mode: component.mode,
+        runCycles: component.runCycles,
         label: component.label ? JSON.parse(JSON.stringify(component.label)) : undefined
       });
     }
@@ -2657,6 +2659,13 @@ export function attachInput(options) {
       const single = selection && selection.kind === 'component'
         ? state.components[selection.id]
         : null;
+      if (single?.type === 'CLOCK' && app.setClockMode && (!app.canEdit || app.canEdit())) {
+        const manual = single.mode === 'manual';
+        items.push(
+          { label: '手动', checked: manual, onSelect: () => app.setClockMode(single.id, 'manual') },
+          { label: '自动', checked: !manual, onSelect: () => app.setClockMode(single.id, 'auto') }
+        );
+      }
       if (single && single.type === 'CLOCK' && app.editClockPeriod) {
         items.push({
           label: '设置周期…',

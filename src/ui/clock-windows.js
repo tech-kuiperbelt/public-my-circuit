@@ -1,0 +1,164 @@
+import { CLOCK_MAX_RUN_CYCLES } from '../core/entities.js';
+
+const STYLE = `
+.clock-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
+.clock-window{position:absolute;pointer-events:auto;width:248px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:14px sans-serif}
+.clock-window header,.clock-window label,.clock-window div,.clock-window footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 14px}
+.clock-window header{padding:8px 12px;background:#293746;cursor:move;touch-action:none;user-select:none;margin-bottom:6px}
+.clock-window strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clock-window input,.clock-window button{font:inherit;color:inherit;border-radius:5px;border:1px solid #586674;background:#293746}
+.clock-window input{width:106px;padding:5px 6px;text-align:right;background:#101820}
+.clock-window input::-webkit-inner-spin-button{margin-left:10px}
+.clock-window input:invalid{border-color:#f7be80}
+.clock-window output{color:#d2e6ff;font:bold 15px monospace}
+.clock-window footer{padding:8px 14px 14px}
+.clock-window button{cursor:pointer;flex:1;padding:6px}
+.clock-window button:hover:enabled{filter:brightness(1.25)}
+.clock-window header button{background:transparent;border:0;font-size:20px;flex:none;padding:0 4px}
+.clock-window .clock-run{background:#226854;border-color:#459f81;color:white}
+.clock-window :disabled{opacity:.55;cursor:default}
+.clock-window small{display:block;color:#f7be80;padding:0 14px 6px}
+.clock-window small:empty{display:none}
+`;
+
+function setText(node, value) {
+  if (node.textContent !== String(value)) node.textContent = value;
+}
+
+export function createClockWindows({ onCycles, onRun, onReset }) {
+  const layer = document.createElement('div');
+  layer.className = 'clock-windows';
+  const style = document.createElement('style');
+  style.textContent = STYLE;
+  document.head.appendChild(style);
+  document.body.appendChild(layer);
+  const windows = new Map();
+  let dragging = null;
+  let order = 0;
+
+  function place(win, x, y) {
+    win.x = Math.max(8, Math.min(x, window.innerWidth - win.element.offsetWidth - 8));
+    win.y = Math.max(8, Math.min(y, window.innerHeight - win.element.offsetHeight - 8));
+    win.element.style.left = win.x + 'px';
+    win.element.style.top = win.y + 'px';
+  }
+  function close(id) {
+    const win = windows.get(id);
+    if (dragging?.win === win) dragging = null;
+    windows.delete(id);
+    win.element.remove();
+  }
+  function closeAll() {
+    for (const id of windows.keys()) close(id);
+  }
+  function updateControls(win) {
+    const invalid = !win.input.validity.valid;
+    win.input.toggleAttribute('disabled', !win.editable || win.running);
+    win.run.toggleAttribute('disabled', win.input.disabled || win.blocked || invalid);
+    win.reset.toggleAttribute('disabled', !win.editable);
+    setText(win.message, invalid ? `请输入 1 到 ${CLOCK_MAX_RUN_CYCLES} 的整数`
+      : win.blocked ? '仿真暂时无法推进' : '');
+  }
+  function open(id, point) {
+    const existing = windows.get(id);
+    if (existing) {
+      existing.element.style.zIndex = String(++order);
+      return;
+    }
+    const element = document.createElement('section');
+    element.className = 'clock-window';
+    element.dataset.clockId = id;
+    element.setAttribute('role', 'dialog');
+    element.setAttribute('aria-modal', 'false');
+    element.innerHTML = `
+      <header><strong></strong><button type="button" aria-label="关闭">×</button></header>
+      <label>运行周期数<input type="number" required min="1" max="${CLOCK_MAX_RUN_CYCLES}" step="1" value="1"></label>
+      <div>累计脉冲数<output class="clock-pulses">0</output></div>
+      <div>剩余周期数<output class="clock-remaining">0</output></div>
+      <small role="status"></small>
+      <footer><button type="button" class="clock-run">运行</button><button type="button" class="clock-reset">重置计数</button></footer>`;
+    const find = selector => element.querySelector(selector);
+    const input = find('input');
+    const win = {
+      element, input, title: find('strong'), run: find('.clock-run'), reset: find('.clock-reset'),
+      pulses: find('.clock-pulses'), remaining: find('.clock-remaining'), message: find('small')
+    };
+    find('header button').addEventListener('click', () => close(id));
+    element.addEventListener('pointerdown', event => {
+      event.stopPropagation();
+      element.style.zIndex = String(++order);
+    });
+    find('header').addEventListener('pointerdown', event => {
+      if (event.button !== 0 || event.target.closest('button')) return;
+      event.preventDefault();
+      dragging = { win, pointerId: event.pointerId, dx: event.clientX - win.x, dy: event.clientY - win.y };
+    });
+    element.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.target === input && event.key === 'Enter') {
+        event.preventDefault();
+        if (input.reportValidity()) input.blur();
+      }
+    });
+    input.addEventListener('input', () => updateControls(win));
+    function commitCycles() {
+      if (!windows.has(id) || layer.hidden || input.disabled || !input.validity.valid) return;
+      const cycles = input.valueAsNumber;
+      if (cycles !== win.cycles && !onCycles(id, cycles)) input.value = String(win.cycles);
+    }
+    input.addEventListener('change', commitCycles);
+    input.addEventListener('blur', commitCycles);
+    win.run.addEventListener('click', () => {
+      if (input.reportValidity()) onRun(id, input.valueAsNumber);
+    });
+    win.reset.addEventListener('click', () => onReset(id));
+    windows.set(id, win);
+    layer.appendChild(element);
+    element.style.zIndex = String(++order);
+    const x = point.x + element.offsetWidth + 8 > window.innerWidth ? point.x - element.offsetWidth - 12 : point.x;
+    place(win, x, point.y);
+  }
+
+  function sync(state, getStatus, editable) {
+    const wasHidden = layer.hidden;
+    if (wasHidden !== !state) layer.hidden = !state;
+    if (!state) { dragging = null; return; }
+    for (const [id, win] of windows) {
+      const clock = state.components[id];
+      if (clock?.type !== 'CLOCK' || clock.mode !== 'manual') { close(id); continue; }
+      const title = `手动运行 · ${clock.label?.text || id}`;
+      if (win.title.textContent !== title) {
+        win.title.textContent = title;
+        win.element.setAttribute('aria-label', title);
+      }
+      const { pulseCount, remainingCycles, blocked } = getStatus(id);
+      setText(win.pulses, pulseCount);
+      setText(win.remaining, remainingCycles);
+      const cycles = clock.runCycles ?? 1;
+      if (cycles !== win.cycles) {
+        win.cycles = cycles;
+        win.input.value = String(cycles);
+      }
+      win.editable = editable;
+      win.running = remainingCycles > 0;
+      win.blocked = blocked;
+      updateControls(win);
+      if (wasHidden) place(win, win.x, win.y);
+    }
+  }
+  window.addEventListener('pointermove', event => {
+    if (dragging?.pointerId === event.pointerId) {
+      place(dragging.win, event.clientX - dragging.dx, event.clientY - dragging.dy);
+    }
+  });
+  function endDrag(event) {
+    if (dragging?.pointerId === event.pointerId) dragging = null;
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  window.addEventListener('blur', () => { dragging = null; });
+  window.addEventListener('resize', () => {
+    for (const win of windows.values()) place(win, win.x, win.y);
+  });
+  return { open, closeAll, sync };
+}

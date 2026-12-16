@@ -25,6 +25,15 @@ export function isValidToggle4Bits(bits) {
 export const CLOCK_DEFAULT_PERIOD = 20;
 export const CLOCK_MIN_PERIOD = 2;
 export const CLOCK_MAX_PERIOD = 1000000;
+export const CLOCK_MAX_RUN_CYCLES = 1000000;
+
+export function isValidClockMode(mode) {
+  return mode === 'auto' || mode === 'manual';
+}
+
+export function isValidClockRunCycles(value) {
+  return Number.isInteger(value) && value >= 1 && value <= CLOCK_MAX_RUN_CYCLES;
+}
 
 // 分组框是画布上的注释对象，不参与 net/求值。
 export const FRAME_DEFAULT_COLOR = '#8a8a8a';

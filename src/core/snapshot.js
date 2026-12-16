@@ -7,7 +7,9 @@ export { createSnapshotValidationCache } from './snapshot-validation-cache.js';
 // L2 运行状态快照：完整 state + evaluation 的构造与只读验证。
 // M6 后续持久化记录（schemaVersion/view）由 L3 负责；这里不引入第二个版本号，
 // 也不调用 evaluateDynamic，避免验证本身推进引擎或产生额外时钟边沿。
-import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidToggle4Bits } from './entities.js';
+import {
+  CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
+} from './entities.js';
 import { COMPONENT_PINS, componentPins, isWireGridPoint } from './geometry.js';
 import { buildNets } from './nets.js';
 import {
@@ -188,6 +190,12 @@ function validateStateShape(state, options) {
       if (!Number.isInteger(component.period) ||
           component.period < CLOCK_MIN_PERIOD || component.period > CLOCK_MAX_PERIOD) {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.period');
+      }
+      if (hasOwn(component, 'mode') && !isValidClockMode(component.mode)) {
+        return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.mode');
+      }
+      if (hasOwn(component, 'runCycles') && !isValidClockRunCycles(component.runCycles)) {
+        return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.runCycles');
       }
     }
     const match = GENERATED_ID.exec(id);

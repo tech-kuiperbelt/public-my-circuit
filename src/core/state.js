@@ -3,6 +3,7 @@ import {
   CLOCK_DEFAULT_PERIOD,
   CLOCK_MAX_PERIOD,
   CLOCK_MIN_PERIOD,
+  isValidClockRunCycles,
   FRAME_DEFAULT_COLOR,
   FRAME_DEFAULT_LABEL
 } from './entities.js';
@@ -48,6 +49,8 @@ export function addComponent(state, type, cx, cy, opts) {
   if (type === 'CLOCK') {
     component.on = Boolean(options.on);
     component.period = normalizeClockPeriod(options.period);
+    component.mode = options.mode === 'manual' ? 'manual' : 'auto';
+    component.runCycles = isValidClockRunCycles(options.runCycles) ? options.runCycles : 1;
   }
   if (options.label) component.label = JSON.parse(JSON.stringify(options.label));
   state.components[id] = component;

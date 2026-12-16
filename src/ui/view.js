@@ -785,10 +785,10 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.fillText(on ? '1' : '0', centerX, innerY);
   } else if (component.type === 'CLOCK') {
     const on = Boolean(component.on);
-    const amplitude = size * 0.2;
+    const amplitude = size * 0.15;
     const left = centerX - size * 0.28;
     const right = centerX + size * 0.28;
-    const mid = centerY;
+    const mid = centerY + size * 0.035;
     ctx.save();
     ctx.strokeStyle = on ? '#ffd54f' : '#9aa9b8';
     ctx.lineWidth = Math.max(1, size * 0.06);
@@ -809,6 +809,11 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('CLK', centerX, centerY + size * 0.32);
+    ctx.fillStyle = '#d2e6ff';
+    ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.27)) + 'px monospace';
+    ctx.textAlign = 'right';
+    const count = definitionOptions.clockPulseCount?.(component.id) ?? 0;
+    ctx.fillText(String(count), rect.x + rect.width - size * 0.06, rect.y + size * 0.18, size * 0.88);
     ctx.restore();
   } else if (component.type === 'LAMP4') {
     for (const item of LAMP4_LIGHTS) {
@@ -1930,7 +1935,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
     if (viewport && !boundsVisible(componentBounds(component, defs), viewport)) continue;
-    drawComponent(ctx, component, view, evaluation, { definitions: defs });
+    drawComponent(ctx, component, view, evaluation, { definitions: defs, clockPulseCount: overlay.clockPulseCount });
   }
   if (view.scale >= PIN_MIN_SCALE) {
     drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport);
