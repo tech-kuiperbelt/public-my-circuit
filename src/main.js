@@ -31,6 +31,7 @@ import {
   createClockRuntime,
   hasRunningClock,
   reconcileClockRuntime,
+  resetClockPulseCount,
   startManualClock,
   normalizeClockPeriod,
   resetClockRuntime
@@ -260,16 +261,14 @@ const app = {
       blocked: app.evaluation?.status !== 'stable' || !app.evaluation.ok
     };
   },
-  setClockMode(id, mode) {
+  openClockWindow(id) {
     const clock = this.state.components[id];
-    if (!updateClockConfig(id, mode, clock?.runCycles ?? 1)) return false;
-    if (mode === 'manual') {
-      const bounds = componentBounds(clock);
-      const point = worldToScreen({x: bounds.x + bounds.w, y: bounds.y}, this.view);
-      const rect = canvas.getBoundingClientRect();
-      clockWindows.open(id, {x: rect.left + point.x + 10, y: rect.top + point.y});
-      syncClockWindows();
-    }
+    if (this.draft || !this.canEdit() || clock?.type !== 'CLOCK') return false;
+    const bounds = componentBounds(clock);
+    const point = worldToScreen({x: bounds.x + bounds.w, y: bounds.y}, this.view);
+    const rect = canvas.getBoundingClientRect();
+    clockWindows.open(id, {x: rect.left + point.x + 10, y: rect.top + point.y});
+    syncClockWindows();
     return true;
   },
   editClockPeriod(componentId) {
@@ -883,6 +882,7 @@ function saveManualCycles(id, cycles) {
 }
 
 clockWindows = createClockWindows({
+  onMode: (id, mode) => updateClockConfig(id, mode, app.state.components[id]?.runCycles ?? 1),
   onCycles: saveManualCycles,
   onRun(id, cycles) {
     if (app.getClockStatus(id).blocked || !saveManualCycles(id, cycles)) return false;
@@ -891,9 +891,7 @@ clockWindows = createClockWindows({
     return true;
   },
   onReset(id) {
-    const entry = clockRuntime.schedule.get(id);
-    if (app.draft || !app.canEdit() || !entry?.manual) return false;
-    entry.pulseCount = 0;
+    if (app.draft || !app.canEdit() || !resetClockPulseCount(clockRuntime, id)) return false;
     app.render();
     return true;
   }

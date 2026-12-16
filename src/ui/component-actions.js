@@ -56,6 +56,12 @@ export function createComponentActions({
     }
 
     if (app.isDraftStructureLocked()) return;
+    if (component.type === 'CLOCK' && action === 'clock-mode' && app.openClockWindow) {
+      if (app.canEdit && !app.canEdit()) return;
+      accept();
+      app.openClockWindow(id);
+      return;
+    }
     if (action === 'clock-period' && component.type === 'CLOCK' && app.editClockPeriod) {
       accept();
       void app.editClockPeriod(id);

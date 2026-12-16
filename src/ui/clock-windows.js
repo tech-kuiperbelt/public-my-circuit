@@ -15,6 +15,10 @@ const STYLE = `
 .clock-window button{cursor:pointer;flex:1;padding:6px}
 .clock-window button:hover:enabled{filter:brightness(1.25)}
 .clock-window header button{background:transparent;border:0;font-size:20px;flex:none;padding:0 4px}
+.clock-window .clock-modes{gap:0}
+.clock-modes button:first-child{border-radius:5px 0 0 5px}
+.clock-modes button:last-child{border-radius:0 5px 5px 0}
+.clock-modes button[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:white}
 .clock-window .clock-run{background:#226854;border-color:#459f81;color:white}
 .clock-window :disabled{opacity:.55;cursor:default}
 .clock-window small{display:block;color:#f7be80;padding:0 14px 6px}
@@ -25,7 +29,7 @@ function setText(node, value) {
   if (node.textContent !== String(value)) node.textContent = value;
 }
 
-export function createClockWindows({ onCycles, onRun, onReset }) {
+export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
   const layer = document.createElement('div');
   layer.className = 'clock-windows';
   const style = document.createElement('style');
@@ -53,7 +57,7 @@ export function createClockWindows({ onCycles, onRun, onReset }) {
   }
   function updateControls(win) {
     const invalid = !win.input.validity.valid;
-    win.input.toggleAttribute('disabled', !win.editable || win.running);
+    win.input.toggleAttribute('disabled', !win.editable || !win.manual || win.running);
     win.run.toggleAttribute('disabled', win.input.disabled || win.blocked || invalid);
     win.reset.toggleAttribute('disabled', !win.editable);
     setText(win.message, invalid ? `请输入 1 到 ${CLOCK_MAX_RUN_CYCLES} 的整数`
@@ -72,6 +76,10 @@ export function createClockWindows({ onCycles, onRun, onReset }) {
     element.setAttribute('aria-modal', 'false');
     element.innerHTML = `
       <header><strong></strong><button type="button" aria-label="关闭">×</button></header>
+      <div class="clock-modes" role="group" aria-label="运行模式">
+        <button type="button" data-mode="auto">自动</button>
+        <button type="button" data-mode="manual">手动</button>
+      </div>
       <label>运行周期数<input type="number" required min="1" max="${CLOCK_MAX_RUN_CYCLES}" step="1" value="1"></label>
       <div>累计脉冲数<output class="clock-pulses">0</output></div>
       <div>剩余周期数<output class="clock-remaining">0</output></div>
@@ -80,9 +88,12 @@ export function createClockWindows({ onCycles, onRun, onReset }) {
     const find = selector => element.querySelector(selector);
     const input = find('input');
     const win = {
-      element, input, title: find('strong'), run: find('.clock-run'), reset: find('.clock-reset'),
+      element, input, modes: element.querySelectorAll('[data-mode]'), title: find('strong'), run: find('.clock-run'), reset: find('.clock-reset'),
       pulses: find('.clock-pulses'), remaining: find('.clock-remaining'), message: find('small')
     };
+    for (const button of win.modes) {
+      button.addEventListener('click', () => onMode(id, button.dataset.mode));
+    }
     find('header button').addEventListener('click', () => close(id));
     element.addEventListener('pointerdown', event => {
       event.stopPropagation();
@@ -125,8 +136,8 @@ export function createClockWindows({ onCycles, onRun, onReset }) {
     if (!state) { dragging = null; return; }
     for (const [id, win] of windows) {
       const clock = state.components[id];
-      if (clock?.type !== 'CLOCK' || clock.mode !== 'manual') { close(id); continue; }
-      const title = `手动运行 · ${clock.label?.text || id}`;
+      if (clock?.type !== 'CLOCK') { close(id); continue; }
+      const title = `时钟 · ${clock.label?.text || id}`;
       if (win.title.textContent !== title) {
         win.title.textContent = title;
         win.element.setAttribute('aria-label', title);
@@ -138,6 +149,11 @@ export function createClockWindows({ onCycles, onRun, onReset }) {
       if (cycles !== win.cycles) {
         win.cycles = cycles;
         win.input.value = String(cycles);
+      }
+      win.manual = clock.mode === 'manual';
+      for (const button of win.modes) {
+        button.disabled = !editable;
+        button.setAttribute('aria-pressed', String(button.dataset.mode === (clock.mode ?? 'auto')));
       }
       win.editable = editable;
       win.running = remainingCycles > 0;

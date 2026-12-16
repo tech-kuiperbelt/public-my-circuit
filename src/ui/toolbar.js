@@ -169,7 +169,7 @@ export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'CONST1', label: '1', title: '常量 1', icon: CONST1_ICON }),
   Object.freeze({ type: 'TOGGLE', label: 'T', title: 'toggle', icon: TOGGLE_ICON }),
   Object.freeze({ type: 'BUTTON', label: 'B', title: 'button（按住为 1，松开为 0）', icon: BUTTON_ICON }),
-  Object.freeze({ type: 'CLOCK', label: 'CLK', title: '时钟（右键切换手动或自动，双击设置周期）', icon: CLOCK_ICON }),
+  Object.freeze({ type: 'CLOCK', label: 'CLK', title: '时钟（右键打开自动/手动，双击默认设置周期）', icon: CLOCK_ICON }),
   Object.freeze({ type: 'NOT', label: 'NOT', title: 'NOT', icon: NOT_ICON }),
   Object.freeze({ type: 'AND', label: 'AND', title: 'AND', icon: AND_ICON }),
   Object.freeze({ type: 'OR', label: 'OR', title: 'OR', icon: OR_ICON }),

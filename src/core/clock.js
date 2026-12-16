@@ -116,6 +116,17 @@ export function startManualClock(runtime, state, id) {
   return true;
 }
 
+export function resetClockPulseCount(runtime, id) {
+  const entry = runtime.schedule.get(id);
+  if (!entry) return false;
+  if (entry.manual) {
+    entry.nextEdge = null;
+    entry.remainingEdges = 0;
+  }
+  entry.pulseCount = 0;
+  return true;
+}
+
 function active(runtime, entry) {
   return entry.nextEdge !== null && (!runtime.paused || entry.manual);
 }

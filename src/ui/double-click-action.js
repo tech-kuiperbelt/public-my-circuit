@@ -16,6 +16,7 @@ const KNOWN_ACTIONS = new Set([
   'operation-panel',
   'instance-circuit',
   'details',
+  'clock-mode',
   'clock-period',
   'edit-label',
   'copy',
@@ -46,6 +47,7 @@ export function doubleClickActionOptions(type, options) {
     list.push({ id: 'instance-circuit', label: '内部电路' });
     list.push({ id: 'details', label: '详细' });
   } else if (type === 'CLOCK') {
+    list.push({ id: 'clock-mode', label: '自动/手动' });
     list.push({ id: 'clock-period', label: '设置周期…' });
   }
   for (const item of COMMON_ACTION_OPTIONS) {
@@ -75,6 +77,10 @@ function normalizeActionsMap(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
   for (const [key, value] of Object.entries(raw)) {
     if (typeof key !== 'string' || !key) continue;
+    if (key === 'system:CLOCK' && (value === 'clock-manual' || value === 'clock-auto')) {
+      result[key] = 'clock-mode';
+      continue;
+    }
     if (typeof value !== 'string' || !KNOWN_ACTIONS.has(value)) continue;
     result[key] = value;
   }

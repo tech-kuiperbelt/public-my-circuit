@@ -2659,12 +2659,8 @@ export function attachInput(options) {
       const single = selection && selection.kind === 'component'
         ? state.components[selection.id]
         : null;
-      if (single?.type === 'CLOCK' && app.setClockMode && (!app.canEdit || app.canEdit())) {
-        const manual = single.mode === 'manual';
-        items.push(
-          { label: '手动', checked: manual, onSelect: () => app.setClockMode(single.id, 'manual') },
-          { label: '自动', checked: !manual, onSelect: () => app.setClockMode(single.id, 'auto') }
-        );
+      if (single?.type === 'CLOCK' && app.openClockWindow && (!app.canEdit || app.canEdit())) {
+        items.push({ label: '自动/手动', onSelect: () => app.openClockWindow(single.id) });
       }
       if (single && single.type === 'CLOCK' && app.editClockPeriod) {
         items.push({
