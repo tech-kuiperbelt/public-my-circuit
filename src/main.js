@@ -18,7 +18,7 @@ import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
 import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
 import { createPanel } from "./ui/encapsulation-panel.js";
-import { cloneValue, rootDraftOf, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
+import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import { createState } from './core/state.js';
@@ -1900,6 +1900,8 @@ toolBar = createToolBar(toolsElement, {
       toast.show('Session 尚未就绪');
       return;
     }
+    // 工具栏在 pointerdown 阻止默认失焦，先让工作台输入框提交 change。
+    if (app.draft && encapWorkbench.contains(document.activeElement)) document.activeElement.blur();
     void bundleController.exportBundle();
   },
   onImport: function () {
@@ -2027,12 +2029,7 @@ session = createSessionController({
     });
     return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
-  getWorkspace: function () {
-    if (app.draft) {
-      return rootDraftOf(app.draft).previous;
-    }
-    return { state: app.state, evaluation: app.evaluation, view: app.view };
-  },
+  getWorkspace: () => mainWorkspace(app),
   applyWorkspace: function (workspace) {
     app.applyWorkspace(workspace);
   },
@@ -2074,6 +2071,7 @@ try {
 bundleController = createBundleController({
   app,
   session,
+  isDraftSaving: () => encapSave.disabled,
   dialog,
   toast,
   fileInput: bundleFileInput
@@ -2090,7 +2088,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window, .menu')) return;
+  if (event.target.closest?.('.operation-window, .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
   if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {

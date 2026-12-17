@@ -10,6 +10,7 @@ import {
   previewExportDefinitionScope
 } from '../core/bundle.js';
 import { createBundleDefinitionSelection } from './bundle-definition-options.js';
+import { draftDisplayName, draftHasChanges, mainWorkspace } from './encapsulation-model.js';
 import { LIBRARY_SCHEMA_VERSION, SESSION_SCHEMA_VERSION } from './session-store.js';
 
 const EXPORT_SUFFIX = '.json';
@@ -150,13 +151,19 @@ export function createBundleController(options) {
       toast.show('Session 尚未就绪');
       return;
     }
-    if (app.draft) {
-      toast.show(app.draft.readOnly ? '请先关闭封装详情' : '请先保存或取消封装编辑');
+    if (app.draft && options.isDraftSaving()) {
+      toast.show('正在保存，请稍后再试');
+      return;
+    }
+    for (let draft = app.draft; draft; draft = draft.parent) {
+      if (!draftHasChanges(draft)) continue;
+      toast.show(draft === app.draft ? '请先保存当前元件' : '请先保存父级元件「' + draftDisplayName(draft) + '」');
       return;
     }
     const library = session.getLibrary();
     const definitions = library && library.definitions ? library.definitions : {};
-    const drawingCounts = countState(app.state);
+    const state = mainWorkspace(app).state;
+    const drawingCounts = countState(state);
     const drawingTotal = drawingCounts.components + drawingCounts.wires + drawingCounts.frames;
     const definitionCount = Object.keys(definitions).length;
     if (drawingTotal === 0 && definitionCount === 0) {
@@ -164,7 +171,6 @@ export function createBundleController(options) {
       return;
     }
     const defaultFilename = timestampName();
-    const state = app.state;
     const exportDefinitions = createBundleDefinitionSelection({
       mode: 'export',
       definitions,
@@ -201,7 +207,7 @@ export function createBundleController(options) {
     const includeDrawing = selected.indexOf('drawing') !== -1;
     const built = buildExportBundle({
       library,
-      state: app.state,
+      state: mainWorkspace(app).state,
       includeDrawing,
       definitionIds: exportDefinitions.getSelectedIds(),
       now: function () { return new Date().toISOString(); },

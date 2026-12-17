@@ -133,6 +133,12 @@ export function rootDraftOf(draft) {
   return root;
 }
 
+// 嵌套工作台的 previous 是父级草稿，只有最外层保留主图纸。
+export function mainWorkspace(app) {
+  if (app.draft) return rootDraftOf(app.draft).previous;
+  return { state: app.state, evaluation: app.evaluation, view: app.view };
+}
+
 export function draftChainOf(draft) {
   const chain = [];
   let current = draft;
