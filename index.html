@@ -592,7 +592,8 @@ layout: null
     }
     .menu-color-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 9px; vertical-align: middle; border-radius: 3px; border: 1px solid #ffffff55; }
 
-    .menu-item:hover,
+    .menu-item:disabled { color: #999; cursor: not-allowed; }
+    .menu-item:hover:not(:disabled),
     .menu-item-active {
       background: #3a3a3a;
     }

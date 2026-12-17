@@ -1886,7 +1886,7 @@ toolBar = createToolBar(toolsElement, {
     syncSimulationToolState();
     app.render();
   },
-  onGifRecord: function () { gifRecording.toggle(recordingIdentity()); },
+  onGifRecord: chooseGifMode,
   onToggleFloatingSignals: function () {
     app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 5;
     writeSignalDisplayLevel(browserLocalStorage(), app.signalDisplayLevel);
@@ -2235,8 +2235,25 @@ ensureSimulationLoop();
 // 浏览器冒烟测试/调试入口；不参与产品逻辑。
 export { app };
 
+function chooseGifMode() {
+  if (gifRecording.status().phase !== 'idle') {
+    void gifRecording.toggle();
+    return;
+  }
+  const button = toolsElement.querySelector('[data-type="GIF_RECORD"]');
+  const rect = button.getBoundingClientRect();
+  const supported = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  menu.openAt(rect.left, rect.bottom + 4, [
+    { label: '录图纸', data: { gifMode: 'drawing' }, onSelect: () => gifRecording.toggle(recordingIdentity) },
+    { label: supported ? '录屏' : '录屏（当前浏览器或页面不支持）', disabled: !supported,
+      data: { gifMode: 'screen' }, onSelect: () => gifRecording.toggle(recordingIdentity, 'screen') }
+  ]);
+}
+
 function recordingIdentity() {
-  return [app.state, app.evaluation, app.draft, app.draft?.ports, app.draft?.inputs, app.isWorkbenchExpanded()];
+  const identity = [app.state, app.evaluation, app.draft, app.draft?.ports, app.draft?.inputs, app.isWorkbenchExpanded()];
+  if (gifRecording.status().screen) identity.push(preview.getMode(), app.draft?.evaluation);
+  return identity;
 }
 function captureRecordingFrame(width, height) {
   const boardRect = canvas.getBoundingClientRect();
@@ -2277,16 +2294,30 @@ function captureRecordingFrame(width, height) {
     (output.width-sw*fit)/2,(output.height-sh*fit)/2,sw*fit,sh*fit);
   return out.getImageData(0,0,output.width,output.height);
 }
-gifRecording = createGifRecording({capture:captureRecordingFrame,dialog,toast,onChange({phase,frames}) {
+gifRecording = createGifRecording({
+  capture: captureRecordingFrame, dialog, toast,
+  onChange: updateGifButton,
+  waitForLayout() {
+    const slides = encapWorkbench.getAnimations().filter(animation => animation.transitionProperty === 'transform');
+    if (slides.length) return Promise.allSettled(slides.map(animation => animation.finished));
+  }
+});
+
+function updateGifButton({phase, frames}) {
   const button = toolsElement.querySelector('[data-type="GIF_RECORD"]');
   toolBar.setItemActive('GIF_RECORD',phase === 'recording');
   toolBar.setItemDisabled('GIF_RECORD',phase !== 'idle' && phase !== 'recording');
   button.style.color = phase === 'recording' ? '#ff5a5a' : '';
-  button.title = phase === 'recording' ? `停止 GIF 录像（${frames}/300帧）` : phase === 'encoding' ? '正在生成 GIF…' : '开始 GIF 录像';
+  const titles = {
+    recording: `停止 GIF 录像（${frames}/300帧）`,
+    requesting: '正在等待共享授权…',
+    encoding: '正在生成 GIF…'
+  };
+  button.title = titles[phase] || '开始 GIF 录像';
   button.setAttribute('aria-label',button.title);
   let count = button.querySelector('.gif-frame-count');
   if (phase === 'recording') {
     if (!count) { count = document.createElement('span'); count.className='gif-frame-count'; button.append(count); }
     count.textContent=String(frames);
   } else count?.remove();
-}});
+}

@@ -35,6 +35,8 @@ export function createMenu(element) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'menu-item';
+    if (item.data) Object.assign(button.dataset, item.data);
+    if (item.disabled) button.disabled = true;
     const hasChildren = !isChild && Array.isArray(item.children) && item.children.length > 0;
     if (hasChildren) {
       button.classList.add('menu-item-has-submenu');
