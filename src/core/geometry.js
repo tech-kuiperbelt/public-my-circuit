@@ -290,6 +290,20 @@ export function segmentOverlapsBoundsEdge(a, b, bounds) {
   return false;
 }
 
+// 正交线段与元件实心区域或边线有正长度的重合才冲突。允许法向接入和仅碰角。
+export function wireObstructsBounds(wire, bounds) {
+  const points = wire.points || [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (segmentOverlapsBoundsEdge(a, b, bounds)) return true;
+    if (a.y === b.y && a.y > bounds.y && a.y < bounds.y + bounds.h &&
+        Math.max(a.x, b.x) > bounds.x && Math.min(a.x, b.x) < bounds.x + bounds.w) return true;
+    if (a.x === b.x && a.x > bounds.x && a.x < bounds.x + bounds.w &&
+        Math.max(a.y, b.y) > bounds.y && Math.min(a.y, b.y) < bounds.y + bounds.h) return true;
+  }
+  return false;
+}
+
 export function polylineOverlapsComponentEdge(points, components, definitionOptions = {}) {
   if (!Array.isArray(points) || points.length < 2) {
     return false;

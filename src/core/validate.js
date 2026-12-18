@@ -4,6 +4,7 @@ import {
   boundsOverlap,
   componentBounds,
   componentPins,
+  wireObstructsBounds,
   pinWorld
 } from './geometry.js';
 import { buildNets } from './nets.js';
@@ -98,6 +99,10 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const probeBounds = componentBounds(probe, definitionOptions.definitions);
+  // 移动和旋转会在后续步骤重布已有连线，此处只检查新放置。
+  if (ignoreId === null && Object.values(state.wires).some(wire => wireObstructsBounds(wire, probeBounds))) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
 
   for (const id of ids) {
     if (id === ignoreId) {

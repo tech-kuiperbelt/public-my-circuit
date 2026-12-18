@@ -1,5 +1,5 @@
 // 职责：选择上下文的能力判断（右键菜单等 UI 共用），纯函数。
-// 复制：元件、导线、分组框单选/多选均可；纯导线复制时端点由复制命令脱开为 free。
+// 复制：元件、导线、分组框单选/多选均可；快照将指向选区外的端点脱开为 free。
 export function canCopySelection(state, selection) {
   if (!selection) {
     return false;

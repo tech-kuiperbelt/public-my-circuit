@@ -1,6 +1,6 @@
 // 主图纸 / 自定义元件文件导入导出的纯数据层。
 // 本模块不依赖 DOM、Canvas、Session 或元件箱；主图纸求值仍复用 L2 evaluateDynamic。
-import { CELL, boundsOverlap, componentBounds } from './geometry.js';
+import { CELL, boundsOverlap, componentBounds, wireObstructsBounds } from './geometry.js';
 import { zeroExternalInputs } from './ports.js';
 import { evaluateDynamic } from './dynamic.js';
 import { validateDefinitionSave } from './definition.js';
@@ -503,6 +503,19 @@ function snapshotFromState(state) {
   };
 }
 
+function sourceWireConflict(snapshot, definitions) {
+  for (const component of snapshot.components) {
+    const bounds = componentBounds(component, definitions);
+    const conflicts = snapshot.wires.filter(wire => wireObstructsBounds(wire, bounds));
+    if (!conflicts.length) continue;
+    const ids = conflicts.slice(0, 3).map(wire => wire.id).join('、');
+    const wires = conflicts.length > 3 ? ids + ' 等 ' + conflicts.length + ' 条' : ids;
+    return fail('DRAWING_INVALID',
+      `文件中的元件 ${component.id}（${component.type}，格坐标 ${component.cx}, ${component.cy}）与导线 ${wires} 重叠，请移开元件或调整导线后重新导出。`);
+  }
+  return null;
+}
+
 function planDrawingPlacement(options) {
   const currentState = options.currentState;
   const importedSnapshot = options.importedSnapshot;
@@ -544,6 +557,11 @@ function planDrawingPlacement(options) {
       definitions
     });
     if (!preview.ok) {
+      // 平移整图无法消除源图内部冲突。只在首次预览失败时诊断，正常导入不重复扫描。
+      if (anchor === anchors[0]) {
+        const conflict = sourceWireConflict(importedSnapshot, definitions);
+        if (conflict) return conflict;
+      }
       continue;
     }
     let evaluation;

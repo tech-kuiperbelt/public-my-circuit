@@ -808,19 +808,24 @@ export function attachInput(options) {
         label: component.label ? JSON.parse(JSON.stringify(component.label)) : undefined
       });
     }
+    // 只在复制快照里断开选区外的连接。先收集全部宿主线，避免分支排在宿主前时误断。
+    const copiedComponents = new Set(components.map(component => component.id));
+    const copiedWires = new Set(wireIds.filter(id => state.wires[id]));
+    function copyEnd(end) {
+      if (end?.kind === 'pin' && !copiedComponents.has(end.componentId)) return { kind: 'free' };
+      if (end?.kind === 'junction' && !copiedWires.has(end.wireId)) return { kind: 'free' };
+      return end ? JSON.parse(JSON.stringify(end)) : null;
+    }
     const wires = [];
-    for (const id of wireIds) {
+    for (const id of copiedWires) {
       const wire = state.wires[id];
-      if (!wire) {
-        continue;
-      }
       wires.push({
         id,
         points: (wire.points || []).map(function (point) {
           return { x: point.x, y: point.y };
         }),
-        endA: wire.endA ? JSON.parse(JSON.stringify(wire.endA)) : null,
-        endB: wire.endB ? JSON.parse(JSON.stringify(wire.endB)) : null
+        endA: copyEnd(wire.endA),
+        endB: copyEnd(wire.endB)
       });
     }
     const frames = [];
