@@ -43,7 +43,7 @@ function formatError(result) {
     case 'INVALID_FORMAT':
       return '文件格式不正确，不是 my-circuit 导出文件。';
     case 'UNSUPPORTED_VERSION':
-      return '文件版本不兼容：' + (result.detail || '未知') + '（当前支持 1、2）。';
+      return '文件版本不兼容：' + (result.detail || '未知') + '（当前支持 1、2、3）。';
     case 'INITIAL_TOO_LARGE':
       return '所选元件展开后的初态超过 100 MiB，请减少所选元件。';
     case 'INVALID_DRAWING':

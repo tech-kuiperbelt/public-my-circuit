@@ -7,7 +7,14 @@ import { isValidNetColor } from './net-colors.js';
 // whose stable relation is queried recursively. It never inlines child gates
 // into the parent propagation graph. SAT_ALL is an existence proof over every
 // definition input; resource exhaustion is reported as UNDECIDED.
-import { componentPins, isWireGridPoint } from './geometry.js';
+import { componentPins, isPassivePin, isWireGridPoint } from './geometry.js';
+import {
+  isBandLatticePoint,
+  isValidWireWidthValue,
+  pinWidth,
+  validateBandGeometry,
+  wireWidth
+} from './band.js';
 import { buildNets } from './nets.js';
 import {
   bindingNetId,
@@ -32,7 +39,7 @@ export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
 });
 
 const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
-const ALL_TYPES = new Set(['CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'LAMP', 'LAMP4', 'CUSTOM']);
+const ALL_TYPES = new Set(['CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'LAMP', 'LAMP4', 'PLUG4', 'CUSTOM']);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 function isObject(value) {
@@ -138,15 +145,25 @@ function validateCircuitShape(circuit, library) {
     if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.netColor' };
     }
+    if (!isValidWireWidthValue(wire.width)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.width' };
+    }
+    const width = wireWidth(wire);
     if (!Array.isArray(wire.points) || wire.points.length < 2) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.points' };
     }
     for (let i = 0; i < wire.points.length; i += 1) {
       const point = wire.points[i];
       if (!isObject(point) || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
-          !isWireGridPoint(point)) {
+          !(width === 4 ? isBandLatticePoint(point) : isWireGridPoint(point))) {
         return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.points.' + i };
       }
+    }
+    function definitionPinWidth(end) {
+      const component = circuit.components[end.componentId];
+      const pins = component ? componentPins(component, library) || [] : [];
+      const pin = pins.find(candidate => candidate.id === end.pinId);
+      return pin ? pinWidth(pin) : 0;
     }
     for (const end of [wire.endA, wire.endB]) {
       if (end && Object.hasOwn(end, 'label') && (end.kind !== 'free' || !isValidLabel(end.label))) {
@@ -155,16 +172,15 @@ function validateCircuitShape(circuit, library) {
       if (!end || end.kind === 'free') continue;
       if (end.kind === 'pin') {
         const component = circuit.components[end.componentId];
-        if (!component || !isId(end.pinId)) {
-          return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.pin' };
-        }
-        const pins = componentPins(component, library) || [];
-        if (!pins.some(pin => pin.id === end.pinId)) {
+        if (!component || !isId(end.pinId) ||
+            definitionPinWidth(end) !== width) {
           return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.pin' };
         }
       } else if (end.kind === 'junction') {
-        if (!isId(end.wireId) || !hasOwn(circuit.wires, end.wireId) ||
-            !isObject(end.point) || !isWireGridPoint(end.point)) {
+        const host = isId(end.wireId) ? circuit.wires[end.wireId] : null;
+        if (!host || wireWidth(host) !== width ||
+            !isObject(end.point) ||
+            !(width === 4 ? isBandLatticePoint(end.point) : isWireGridPoint(end.point))) {
           return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.junction' };
         }
       } else {
@@ -176,6 +192,10 @@ function validateCircuitShape(circuit, library) {
     if (!isId(id) || !isObject(frame) || frame.id !== id) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'frames.' + id };
     }
+  }
+  const band = validateBandGeometry(circuit, { definitions: library });
+  if (!band.ok) {
+    return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'band.' + band.reason };
   }
   return { ok: true };
 }
@@ -227,6 +247,19 @@ export function validateDefinitionStructure(candidate, library) {
         (port.binding.kind !== 'pin' && port.binding.kind !== 'wire')) {
       return { ok: false, reason: 'INVALID_PORTS', detail: 'binding:' + port.id };
     }
+    if (port.binding.kind === 'pin') {
+      const boundComponent = candidate.circuit.components[port.binding.componentId];
+      const boundPins = boundComponent ? componentPins(boundComponent, library) || [] : [];
+      const boundPin = boundPins.find(item => item.id === port.binding.pinId);
+      if (boundPin && (isPassivePin(boundPin) || pinWidth(boundPin) === 4)) {
+        return { ok: false, reason: 'INVALID_PORTS', detail: 'width:' + port.id };
+      }
+    } else {
+      const boundWire = candidate.circuit.wires[port.binding.wireId];
+      if (boundWire && wireWidth(boundWire) === 4) {
+        return { ok: false, reason: 'INVALID_PORTS', detail: 'width:' + port.id };
+      }
+    }
   }
 
   let built;
@@ -251,6 +284,9 @@ export function validateDefinitionStructure(candidate, library) {
     const net = netsById.get(netId);
     if (!net) {
       return { ok: false, reason: 'PORT_UNBOUND', detail: port.id };
+    }
+    if (net.width === 4) {
+      return { ok: false, reason: 'INVALID_PORTS', detail: 'width:' + port.id };
     }
     if (port.direction === 'in') {
       if (net.driverPins.length !== 0) {

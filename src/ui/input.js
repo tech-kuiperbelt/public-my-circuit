@@ -12,6 +12,14 @@ import {
 } from '../core/geometry.js';
 import { copyAnchorAt } from '../core/copy-layout.js';
 import { extendsWireEnd } from '../core/wire.js';
+import {
+  bandCellRect,
+  bandCellsForPoints,
+  isBandWire,
+  snapPointByWidth,
+  snapToWireGridByWidth,
+  wireWidth
+} from '../core/band.js';
 import { isPinConnected, pinWireEnd } from '../core/validate.js';
 import {
   canAutoRouteSelection,
@@ -38,6 +46,7 @@ import {
   copySelectionCommand,
   moveSelectionCommand,
   deleteWire,
+  cutWire,
   toggleComponent,
   toggleComponentBit,
   setButtonPressed,
@@ -144,10 +153,20 @@ function hitWire(state, view, screen) {
     if (!points || points.length < 2) {
       continue;
     }
+    let insideBand = false;
+    if (isBandWire(wire)) {
+      const cells = bandCellsForPoints(points) || [];
+      insideBand = cells.some(cell => {
+        const rect = bandCellRect(cell);
+        return world.x >= rect.x && world.x <= rect.x + rect.w &&
+          world.y >= rect.y && world.y <= rect.y + rect.h;
+      });
+    }
     for (let i = 0; i < points.length - 1; i += 1) {
       const dist = distanceToSegment(world, points[i], points[i + 1]);
-      if (dist <= tolerance && (!best || dist < best.dist)) {
-        best = { id: wireId, index: i, dist };
+      const effective = insideBand ? 0 : dist;
+      if ((insideBand || dist <= tolerance) && (!best || effective < best.dist)) {
+        best = { id: wireId, index: i, dist: effective };
       }
     }
   }
@@ -355,13 +374,31 @@ export function attachInput(options) {
     }
   }
 
+  function activeWireWidth() {
+    return app.mode === 'wire' && app.tool === 'WIRE4' ? 4 : 1;
+  }
+
+  function snapActiveWirePoint(point, width = activeWireWidth()) {
+    return snapPointByWidth(point, width);
+  }
+
+  function hasIncompatibleWireTarget(state, view, world, width, definitions) {
+    const other = width === 4 ? 1 : 4;
+    if (nearestPin(state, view, world, { definitions, width: other })) return true;
+    if (nearestWirePoint(state, view, world, { width: other })) return true;
+    if (nearestFreeEnd(state, view, world, { width: other })) return true;
+    if (nearestJunctionEnd(state, view, world, { width: other })) return true;
+    return false;
+  }
+
   // 起笔接线的目标与端点拖动对称：free 端须在邻近线身之前参与比较。
   function armedTarget(state, view, world) {
     const definitions = app.getDefinitions();
-    const pin = nearestPin(state, view, world, { definitions });
+    const width = activeWireWidth();
+    const pin = nearestPin(state, view, world, { definitions, width });
     if (pin) return pin.anchor;
-    const end = nearestFreeEnd(state, view, world);
-    const body = nearestWirePoint(state, view, world);
+    const end = nearestFreeEnd(state, view, world, { width });
+    const body = nearestWirePoint(state, view, world, { width });
     if (end && (!body || end.dist <= body.dist)) {
       return { kind: 'free', wireId: end.wireId, side: end.side, point: end.point };
     }
@@ -370,13 +407,14 @@ export function attachInput(options) {
 
   function armedConnect(state, start, target, preview) {
     const definitions = app.getDefinitions();
+    const width = activeWireWidth();
     if (target.kind === 'free') {
       const command = preview ? previewConnectFreeEnd : connectFreeEnd;
       const result = command(state, target.wireId, target.side, start, { definitions });
       return { ...result, id: target.wireId };
     }
     const command = preview ? previewConnect : connect;
-    return command(state, start, target, { definitions });
+    return command(state, start, target, { definitions, width });
   }
 
   function updateRubber(screen) {
@@ -400,8 +438,11 @@ export function attachInput(options) {
       setPinHover(target.kind === 'pin' ? target : null, screen);
     } else {
       // 从管脚/线身拖向空白处：按真实布线结果预览，松手后创建悬空线。
-      const freePoint = snapToWireGridPoint(cursor);
-      const preview = previewCreateAnchoredFreeWire(state, armed.start, freePoint, { definitions: app.getDefinitions() });
+      const freePoint = snapActiveWirePoint(cursor);
+      const preview = previewCreateAnchoredFreeWire(state, armed.start, freePoint, {
+        definitions: app.getDefinitions(),
+        width: activeWireWidth()
+      });
       rubber = preview.ok
         ? { points: preview.points, status: 'valid' }
         : { points: rubberPoints(armed.start.point, cursor), status: 'free' };
@@ -466,15 +507,17 @@ export function attachInput(options) {
     }
   }
 
-  function snapToWireGridPoint(point) {
-    return { x: snapToWireGrid(point.x), y: snapToWireGrid(point.y) };
+  function snapToWireGridPoint(point, width = activeWireWidth()) {
+    return snapPointByWidth(point, width);
   }
 
   function commitAnchoredFreeWire(start, screen, keepActive) {
+    const width = activeWireWidth();
     const world = screenToWorld(screen, app.getView());
-    const point = snapToWireGridPoint(world);
+    const point = snapToWireGridPoint(world, width);
     const result = createAnchoredFreeWire(app.getState(), start, point, {
-      definitions: app.getDefinitions()
+      definitions: app.getDefinitions(),
+      width
     });
     if (app.commit(result)) {
       app.setSelection({ kind: 'wire', id: result.id });
@@ -489,6 +532,8 @@ export function attachInput(options) {
     const state = app.getState();
     const view = app.getView();
     const world = screenToWorld(screen, view);
+    const width = activeWireWidth();
+    const definitions = app.getDefinitions();
 
     if (armed) {
       const anchor = armedTarget(state, view, world);
@@ -503,10 +548,16 @@ export function attachInput(options) {
       return;
     }
 
-    const anchor = resolveAnchor(state, view, world, { definitions: app.getDefinitions() });
+    const anchor = resolveAnchor(state, view, world, { definitions, width });
     if (!anchor) {
+      if (hasIncompatibleWireTarget(state, view, world, width, definitions)) {
+        toast.show(REASONS.WIRE_WIDTH_MISMATCH);
+        setHover(null);
+        return;
+      }
+      const start = snapToWireGridPoint(world, width);
       freeDraw = {
-        start: { x: snapToWireGrid(world.x), y: snapToWireGrid(world.y) },
+        start: { x: start.x, y: start.y },
         startScreen: { x: screen.x, y: screen.y },
         moved: false,
         signature: null
@@ -574,10 +625,11 @@ export function attachInput(options) {
   function freeDrawTarget(state, start, screen, definitions) {
     const view = app.getView();
     const world = screenToWorld(screen, view);
-    const end = nearestFreeEnd(state, view, world);
-    const body = nearestWirePoint(state, view, world);
+    const width = activeWireWidth();
+    const end = nearestFreeEnd(state, view, world, { width });
+    const body = nearestWirePoint(state, view, world, { width });
     if (end || body) {
-      const pin = nearestPin(state, view, world, { definitions });
+      const pin = nearestPin(state, view, world, { definitions, width });
       const hit = end && (!body || end.dist <= body.dist) ? end : body;
       if (!pin || hit.dist < pin.dist) {
         if (hit === end) {
@@ -586,20 +638,21 @@ export function attachInput(options) {
         return { kind: 'junction', point: body.anchor.point, wireId: body.anchor.wireId, anchor: body.anchor };
       }
     }
-    return { kind: 'free', point: freeLineEnd(start, world) };
+    return { kind: 'free', point: freeLineEnd(start, world, width) };
   }
 
   function freeDrawCommand(state, start, target, definitions, preview) {
+    const width = activeWireWidth();
     if (target.kind === 'end') {
       const command = preview ? previewExtendFreeWire : extendFreeWire;
       return command(state, target.wireId, target.side, start, { definitions });
     }
     if (target.kind === 'junction') {
       const command = preview ? previewCreateAnchoredFreeWire : createAnchoredFreeWire;
-      return command(state, target.anchor, start, { definitions });
+      return command(state, target.anchor, start, { definitions, width });
     }
     const command = preview ? previewCreateFreeWire : createFreeWire;
-    return command(state, start, target.point, { definitions });
+    return command(state, start, target.point, { definitions, width });
   }
 
   function updateFreeDraw(screen) {
@@ -748,7 +801,15 @@ export function attachInput(options) {
       if (!wire) {
         continue;
       }
-      wires.push({ points: translatePoints(wire.points, dx, dy) });
+      const copied = { points: translatePoints(wire.points, dx, dy) };
+      if (wire.width === 4) {
+        copied.width = 4;
+        copied.laneSide = wire.laneSide === 'right' ? 'right' : 'left';
+        if (Array.isArray(wire.twists) && wire.twists.length > 0) {
+          copied.twists = wire.twists.map(point => ({ x: point.x + dx, y: point.y + dy }));
+        }
+      }
+      wires.push(copied);
     }
     const frames = [];
     for (const id of groupDrag.selection.frames) {
@@ -819,14 +880,22 @@ export function attachInput(options) {
     const wires = [];
     for (const id of copiedWires) {
       const wire = state.wires[id];
-      wires.push({
+      const copiedWire = {
         id,
         points: (wire.points || []).map(function (point) {
           return { x: point.x, y: point.y };
         }),
         endA: copyEnd(wire.endA),
         endB: copyEnd(wire.endB)
-      });
+      };
+      if (wire.width === 4) {
+        copiedWire.width = 4;
+        copiedWire.laneSide = wire.laneSide === 'right' ? 'right' : 'left';
+        if (Array.isArray(wire.twists) && wire.twists.length > 0) {
+          copiedWire.twists = wire.twists.map(point => ({ x: point.x, y: point.y }));
+        }
+      }
+      wires.push(copiedWire);
     }
     const frames = [];
     for (const id of frameIds) {
@@ -1394,11 +1463,12 @@ export function attachInput(options) {
     const world = screenToWorld(screen, view);
     const detachPin = drag.sourceKind === 'pin';
     const detachJunction = drag.sourceKind === 'junction';
-    const point = snapToWireGridPoint(world);
+    const width = wireWidth(state.wires[drag.wireId]);
+    const point = snapToWireGridPoint(world, width);
     if (!detachPin) {
       const hit = detachJunction
-        ? nearestFreeEnd(state, view, point, { excludeWireId: drag.wireId })
-        : nearestJunctionEnd(state, view, point);
+        ? nearestFreeEnd(state, view, point, { excludeWireId: drag.wireId, width })
+        : nearestJunctionEnd(state, view, point, { width });
       if (hit && hit.point.x === point.x && hit.point.y === point.y) {
         const branchHit = detachJunction ? drag : hit;
         const hostHit = detachJunction ? hit : drag;
@@ -1414,9 +1484,12 @@ export function attachInput(options) {
     // 沿末段延长时，缩小视图下相邻网格的锚点也可能落在 10px 吸附范围内。
     const extending = drag.sourceKind === 'free' && extendsWireEnd(state.wires[drag.wireId]?.points, drag.side, point);
     const accepts = anchor => !(extending || detachJunction) || (anchor.x === point.x && anchor.y === point.y);
-    const pinHit = detachJunction ? null : nearestPin(state, view, world, { definitions: app.getDefinitions() });
+    const pinHit = detachJunction ? null : nearestPin(state, view, world, {
+      definitions: app.getDefinitions(),
+      width
+    });
     const freeHit = drag.sourceKind === 'free'
-      ? nearestFreeEnd(state, view, world, { excludeWireId: drag.wireId })
+      ? nearestFreeEnd(state, view, world, { excludeWireId: drag.wireId, width })
       : null;
     // 只有悬空端拖动可以直接和另一悬空端合并。
     if (freeHit && accepts(freeHit.point)) {
@@ -1439,7 +1512,7 @@ export function attachInput(options) {
     }
     if (!detachPin) {
       // 排除正在拖动的线，避免其旧线身遮蔽目标宿主。
-      const wireHit = nearestWirePoint(state, view, world, { excludeWireId: drag.wireId });
+      const wireHit = nearestWirePoint(state, view, world, { excludeWireId: drag.wireId, width });
       const anchor = wireHit?.anchor;
       // 已连接的 T 端只吸附实际落下的网格点，邻近空白点仍可断接。
       if (anchor && accepts(anchor.point)) {
@@ -1477,7 +1550,10 @@ export function attachInput(options) {
       // free→空白的预览保留橡皮筋，只在提交时执行移动命令。
       command = moveFreeEnd;
     }
-    return command(state, drag.wireId, drag.side, ...target.args, { definitions: app.getDefinitions() });
+    return command(state, drag.wireId, drag.side, ...target.args, {
+      definitions: app.getDefinitions(),
+      allowTwist: true
+    });
   }
 
   function updateEndpointDrag(screen) {
@@ -1495,13 +1571,30 @@ export function attachInput(options) {
     let overlay = null;
     if (target.kind !== 'used') {
       const points = fixed ? rubberPoints(fixed, target.point) : null;
+      const sourceWire = state.wires[endpointDrag.wireId];
+      const bandPreview = wireWidth(sourceWire) === 4 &&
+        (target.kind === 'merge' || target.kind === 'pin');
       if (endpointDrag.sourceKind === 'free' && target.kind === 'free') {
         overlay = fixed ? { points, status: 'free' } : null;
       } else {
         const preview = endpointDragCommand(state, endpointDrag, target, true);
         overlay = preview.ok
-          ? { points: preview.points, status: 'valid' }
-          : (fixed || target.kind !== 'free' ? { points, status: 'invalid' } : null);
+          ? {
+            points: preview.points,
+            status: 'valid',
+            ...(bandPreview ? {
+              band: true,
+              laneSide: preview.laneSide || (sourceWire && sourceWire.laneSide) || 'left',
+              twists: preview.twists || [],
+              crossing: preview.crossing === true,
+              twist: preview.twist || null
+            } : {})
+          }
+          : (fixed || target.kind !== 'free' ? {
+            points,
+            status: 'invalid',
+            ...(bandPreview ? { band: true } : {})
+          } : null);
       }
     }
     app.overlay.endpointDrag = overlay;
@@ -1810,7 +1903,7 @@ export function attachInput(options) {
 
     if (app.getMode() === 'place') {
       const type = app.placeType || app.tool;
-      if (!type || type === 'WIRE') {
+      if (!type || type === 'WIRE' || type === 'WIRE4') {
         return;
       }
       const world = screenToWorld(screen, app.getView());
@@ -1874,6 +1967,25 @@ export function attachInput(options) {
         canvas.setPointerCapture(event.pointerId);
       } catch (err) {
         // 忽略。
+      }
+      return;
+    }
+
+    if (app.getMode() === 'cut') {
+      if (app.isDraftStructureLocked()) return;
+      const state = app.getState();
+      const view = app.getView();
+      const wireHit = hitWire(state, view, screen);
+      if (wireHit) {
+        const world = screenToWorld(screen, view);
+        const result = cutWire(state, wireHit.id, world, {
+          definitions: app.getDefinitions()
+        });
+        if (app.commit(result)) {
+          app.setSelection({ kind: null, id: null });
+          app.setMode('select');
+          app.render();
+        }
       }
       return;
     }
@@ -2186,9 +2298,11 @@ export function attachInput(options) {
       idleWorld = screenToWorld(screen, idleView);
       idleDefinitions = app.getDefinitions();
       idleConnectedPins = getConnectedPins(idleState);
+      const hoverWidth = app.getMode() === 'wire' ? activeWireWidth() : undefined;
       idlePinHit = nearestPin(idleState, idleView, idleWorld, {
         definitions: idleDefinitions,
-        connectedPins: idleConnectedPins
+        connectedPins: idleConnectedPins,
+        width: hoverWidth
       });
       if (idlePinHit) {
         setComponentHover(null, screen);
@@ -2292,23 +2406,26 @@ export function attachInput(options) {
       const state = idleState || app.getState();
       const view = idleView || app.getView();
       const world = idleWorld || screenToWorld(screen, view);
+      const width = activeWireWidth();
       let anchor = null;
       if (idle) {
         if (idlePinHit && !idlePinHit.connected) {
           anchor = idlePinHit.anchor;
         } else if (!idlePinHit) {
-          const wireHit = nearestWirePoint(state, view, world);
+          const wireHit = nearestWirePoint(state, view, world, { width });
           anchor = wireHit ? wireHit.anchor : null;
         } else {
           anchor = resolveAnchor(state, view, world, {
             definitions: idleDefinitions,
-            connectedPins: idleConnectedPins
+            connectedPins: idleConnectedPins,
+            width
           });
         }
       } else {
         anchor = resolveAnchor(state, view, world, {
           definitions: app.getDefinitions(),
-          connectedPins: getConnectedPins(state)
+          connectedPins: getConnectedPins(state),
+          width
         });
       }
       setHover(anchor ? anchor.point : null);

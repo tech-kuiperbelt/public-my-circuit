@@ -1,6 +1,6 @@
 // Immutable definition static topology compiler and WeakMap cache.
 // Pure L2 module: no DOM, no L3 imports, no runtime simulation state.
-import { componentPins } from './geometry.js';
+import { PLUG4_TYPE, componentPins, isPassivePin } from './geometry.js';
 import { buildNets } from './nets.js';
 import {
   bindingNetId,
@@ -97,8 +97,12 @@ export function compileDefinitionTopology(definition, definitions) {
     const pins = componentPins(component, definitions);
     if (!pins) return null;
     staticComponentTypes[id] = component.type;
-    for (const pin of pins) {
+    const logicalPins = pins.filter(pin => !isPassivePin(pin));
+    for (const pin of logicalPins) {
       pinKeys.push(id + ':' + pin.id);
+    }
+    if (component.type === PLUG4_TYPE) {
+      continue;
     }
     if (isCustom(component)) {
       const childDef = getDefinition(definitions, component.definitionId);
@@ -150,7 +154,7 @@ export function compileDefinitionTopology(definition, definitions) {
     }
     const inKeys = [];
     let outKey = null;
-    for (const pin of pins) {
+    for (const pin of logicalPins) {
       const key = id + ':' + pin.id;
       if (pin.dir === 'in') {
         staticInputDrivers[key] = null;

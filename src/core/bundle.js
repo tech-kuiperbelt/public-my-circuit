@@ -9,7 +9,10 @@ import { previewCopySelection } from './commands.js';
 import { copyAnchorAt, copyGrid, copySourceOrigin } from './copy-layout.js';
 
 export const BUNDLE_FORMAT = 'my-circuit.bundle';
-export const BUNDLE_VERSION = 2;
+export const BUNDLE_VERSION = 3;
+export function isSupportedBundleVersion(version) {
+  return version === 1 || version === 2 || version === BUNDLE_VERSION;
+}
 export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
 
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -317,7 +320,7 @@ export function inspectBundle(value) {
   if (value.format !== BUNDLE_FORMAT) {
     return fail('INVALID_FORMAT', value.format);
   }
-  if (value.version !== 1 && value.version !== BUNDLE_VERSION) {
+  if (!isSupportedBundleVersion(value.version)) {
     return fail('UNSUPPORTED_VERSION', value.version);
   }
   const drawing = inspectDrawing(value.drawing);
@@ -680,7 +683,7 @@ function validateDefinitionsInOrder(options) {
 
     let checked;
     try {
-      if (options.version === 2) definition = restore(id);
+      if (options.version >= 2) definition = restore(id);
       checked = validateDefinitionSave(definition, { definitions: validated }, options.limits);
     } catch (error) {
       if (error?.message === 'INITIAL_TOO_LARGE') return fail('INITIAL_TOO_LARGE');
@@ -711,7 +714,7 @@ function resolveImportDefinitions(bundle, library, rawSelection) {
   const scope = new Set();
   const required = new Set();
   const reject = error => ({ ok: false, scope, required, error });
-  if (!bundle || bundle.format !== BUNDLE_FORMAT || (bundle.version !== 1 && bundle.version !== BUNDLE_VERSION)) {
+  if (!bundle || bundle.format !== BUNDLE_FORMAT || !isSupportedBundleVersion(bundle.version)) {
     return reject(fail('INVALID_BUNDLE'));
   }
   const selection = normalizeSelection(rawSelection);

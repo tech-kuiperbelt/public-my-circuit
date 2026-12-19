@@ -12,7 +12,9 @@ import { MAX_SCALE, MIN_SCALE } from './view.js';
 import {
   LIBRARY_SCHEMA_VERSION,
   OWNER_LEASE_MS,
-  SESSION_SCHEMA_VERSION
+  SESSION_SCHEMA_VERSION,
+  isSupportedLibrarySchemaVersion,
+  isSupportedSessionSchemaVersion
 } from './session-store.js';
 import {
   applyLibraryMutation,
@@ -255,7 +257,7 @@ export function createSessionController(options = {}) {
     if (!isObject(record) || !Number.isInteger(record.schemaVersion)) {
       return { ok: false, reason: 'LIBRARY_CORRUPT' };
     }
-    if (record.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+    if (!isSupportedLibrarySchemaVersion(record.schemaVersion)) {
       return { ok: false, reason: 'LIBRARY_INCOMPATIBLE' };
     }
     if (!Number.isInteger(record.revision) || record.revision < 0) {
@@ -556,7 +558,7 @@ export function createSessionController(options = {}) {
       enterBlocked('本地 Session 数据损坏', '记录版本字段无效，原数据已保留。');
       return { ok: false, blocked: true, reason: 'CORRUPT' };
     }
-    if (record.schemaVersion !== SESSION_SCHEMA_VERSION) {
+    if (!isSupportedSessionSchemaVersion(record.schemaVersion)) {
       if (!owner) {
         notice = '本地 Session 版本不兼容；接管编辑后可处理。';
         return { ok: false, blocked: false, reason: 'INCOMPATIBLE_READONLY' };

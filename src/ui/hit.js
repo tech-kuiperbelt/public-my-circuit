@@ -6,6 +6,14 @@ import {
   pinWorld,
   snapToWireGrid
 } from '../core/geometry.js';
+import {
+  bandCellRect,
+  bandCellsForPoints,
+  isBandWire,
+  pinWidth,
+  snapToWireGridByWidth,
+  wireWidth
+} from '../core/band.js';
 import { frameLabelRect, frameScreenRect } from './frame.js';
 
 function scaleOf(view) {
@@ -81,6 +89,9 @@ function nearestPinWhere(state, view, world, wantConnected, definitionOptions = 
     const component = state.components[componentId];
     const defs = componentPins(component, definitionOptions.definitions) || [];
     for (const def of defs) {
+      if (definitionOptions.width !== undefined && pinWidth(def) !== definitionOptions.width) {
+        continue;
+      }
       const point = pinWorld(component, def.id, definitionOptions.definitions);
       const dist = distance(world, point);
       if (dist > tolerance) {
@@ -148,9 +159,9 @@ export function nearestPin(state, view, world, definitionOptions = {}) {
 }
 
 // 悬空画线：按拖动的主方向吸附成水平或垂直，长度取主方向的整数格。
-export function freeLineEnd(start, world) {
-  const x = snapToWireGrid(world.x);
-  const y = snapToWireGrid(world.y);
+export function freeLineEnd(start, world, width = 1) {
+  const x = snapToWireGridByWidth(world.x, width);
+  const y = snapToWireGridByWidth(world.y, width);
   if (Math.abs(x - start.x) >= Math.abs(y - start.y)) {
     return { x, y: start.y };
   }
@@ -196,6 +207,22 @@ export function wiresInRect(state, view, rect) {
       continue;
     }
     const box = { x: left, y: top, width: right - left, height: bottom - top };
+    if (isBandWire(wire)) {
+      const cells = bandCellsForPoints(points) || [];
+      let hit = false;
+      for (const cell of cells) {
+        const rect = bandCellRect(cell);
+        const x0 = rect.x * scale + pan.x;
+        const y0 = rect.y * scale + pan.y;
+        if (x0 + rect.w * scale > left && x0 < right &&
+            y0 + rect.h * scale > top && y0 < bottom) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) ids.push(id);
+      continue;
+    }
     const screenPoints = points.map(point => ({
       x: point.x * scale + pan.x,
       y: point.y * scale + pan.y
@@ -361,22 +388,26 @@ export function framesInRect(state, view, rect) {
 // 最近的悬空端点（free）；返回导线、端侧与端点坐标。
 // options.excludeWireId 用于拖动某条线端点时排除它自身。
 export function nearestFreeEnd(state, view, world, options = {}) {
-  return nearestWireEnd(state, world, 'free', hitTolerance(view), options.excludeWireId);
+  return nearestWireEnd(state, world, 'free', hitTolerance(view), options);
 }
 
-export function nearestJunctionEnd(state, view, world) {
+export function nearestJunctionEnd(state, view, world, options = {}) {
   // 命中区与可见 T 点相近，避免盖住相邻网格线的线身操作。
   const tolerance = Math.min(WIRE_GRID / 2, 5 / scaleOf(view));
-  return nearestWireEnd(state, world, 'junction', tolerance);
+  return nearestWireEnd(state, world, 'junction', tolerance, options);
 }
 
-function nearestWireEnd(state, world, kind, tolerance, excludeWireId) {
+function nearestWireEnd(state, world, kind, tolerance, options = {}) {
+  const excludeWireId = options.excludeWireId;
   let best = null;
   for (const wireId of Object.keys(state.wires)) {
     if (wireId === excludeWireId) {
       continue;
     }
     const wire = state.wires[wireId];
+    if (options.width !== undefined && wireWidth(wire) !== options.width) {
+      continue;
+    }
     const points = wire && wire.points;
     if (!points || points.length < 2) {
       continue;
@@ -403,10 +434,25 @@ function nearestWireEnd(state, world, kind, tolerance, excludeWireId) {
   return best;
 }
 
-// 最近的线身投影 4 单位网格点；接受内部折点，排除整根线的首尾。
+function firstInteriorLattice(min, max, width) {
+  const residue = width === 4 ? WIRE_GRID / 2 : 0;
+  const k = Math.floor((min - residue) / WIRE_GRID) + 1;
+  const value = residue + k * WIRE_GRID;
+  return value < max ? value : null;
+}
+
+function lastInteriorLattice(min, max, width) {
+  const residue = width === 4 ? WIRE_GRID / 2 : 0;
+  const k = Math.ceil((max - residue) / WIRE_GRID) - 1;
+  const value = residue + k * WIRE_GRID;
+  return value > min ? value : null;
+}
+
+// 最近的线身投影布线网格点；接受内部折点，排除整根线的首尾。
 export function nearestWirePoint(state, view, world, options) {
   const tolerance = hitTolerance(view);
-  const excludeWireId = options && options.excludeWireId;
+  const opts = options || {};
+  const excludeWireId = opts.excludeWireId;
   let best = null;
   for (const wireId of Object.keys(state.wires)) {
     if (excludeWireId !== undefined && wireId === excludeWireId) {
@@ -415,6 +461,10 @@ export function nearestWirePoint(state, view, world, options) {
     const wire = state.wires[wireId];
     const points = wire && wire.points;
     if (!points || points.length < 2) {
+      continue;
+    }
+    const width = wireWidth(wire);
+    if (opts.width !== undefined && width !== opts.width) {
       continue;
     }
 
@@ -434,26 +484,24 @@ export function nearestWirePoint(state, view, world, options) {
       if (a.y === b.y && a.x !== b.x) {
         const min = Math.min(a.x, b.x);
         const max = Math.max(a.x, b.x);
-        const from = Math.ceil(min / WIRE_GRID) * WIRE_GRID;
-        const to = Math.floor(max / WIRE_GRID) * WIRE_GRID;
-        const first = from === min ? from + WIRE_GRID : from;
-        const last = to === max ? to - WIRE_GRID : to;
-        if (first > last) {
+        const first = firstInteriorLattice(min, max, width);
+        const last = lastInteriorLattice(min, max, width);
+        if (first === null || last === null || first > last) {
           continue;
         }
-        const x = Math.max(first, Math.min(last, snapToWireGrid(world.x)));
+        const snapped = snapToWireGridByWidth(world.x, width);
+        const x = Math.max(first, Math.min(last, snapped));
         candidate = { x, y: a.y };
       } else if (a.x === b.x && a.y !== b.y) {
         const min = Math.min(a.y, b.y);
         const max = Math.max(a.y, b.y);
-        const from = Math.ceil(min / WIRE_GRID) * WIRE_GRID;
-        const to = Math.floor(max / WIRE_GRID) * WIRE_GRID;
-        const first = from === min ? from + WIRE_GRID : from;
-        const last = to === max ? to - WIRE_GRID : to;
-        if (first > last) {
+        const first = firstInteriorLattice(min, max, width);
+        const last = lastInteriorLattice(min, max, width);
+        if (first === null || last === null || first > last) {
           continue;
         }
-        const y = Math.max(first, Math.min(last, snapToWireGrid(world.y)));
+        const snapped = snapToWireGridByWidth(world.y, width);
+        const y = Math.max(first, Math.min(last, snapped));
         candidate = { x: a.x, y };
       } else {
         continue;
@@ -484,6 +532,9 @@ export function resolveAnchor(state, view, world, definitionOptions = {}) {
     const component = state.components[componentId];
     const defs = componentPins(component, definitionOptions.definitions) || [];
     for (const def of defs) {
+      if (definitionOptions.width !== undefined && pinWidth(def) !== definitionOptions.width) {
+        continue;
+      }
       const point = pinWorld(component, def.id, definitionOptions.definitions);
       const dist = distance(world, point);
       if (dist > tolerance) {
@@ -511,7 +562,10 @@ export function resolveAnchor(state, view, world, definitionOptions = {}) {
   if (bestUnconnected) {
     return bestUnconnected.anchor;
   }
-  const wire = nearestWirePoint(state, view, world);
+  const wire = nearestWirePoint(state, view, world, {
+    excludeWireId: definitionOptions.excludeWireId,
+    width: definitionOptions.width
+  });
   if (wire) {
     return wire.anchor;
   }

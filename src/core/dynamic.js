@@ -15,7 +15,7 @@ export { getDefinitionCompactSchema, getDefinitionStaticTables };
 // CUSTOM instances are atomic outer components: one frontier entry counts as
 // one gate evaluation, while their internal circuit runs through the same
 // evaluateDynamic loop with its own independent budgets and inherited history.
-import { COMPONENT_PINS, componentPins } from './geometry.js';
+import { COMPONENT_PINS, PLUG4_TYPE, componentPins, isPassivePin } from './geometry.js';
 import { buildNets } from './nets.js';
 import {
   bindingNetId,
@@ -529,6 +529,9 @@ export function evaluateDynamic(state, previous, limits, options) {
         continue;
       }
 
+      if (component.type === PLUG4_TYPE) {
+        continue;
+      }
       const inherited = old.componentTypes && old.componentTypes[id] === component.type &&
         old.componentOutput && own(old.componentOutput, id);
       if (component.type === 'CONST1') componentOutput[id] = 1;
@@ -540,6 +543,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         if (!inherited) pending.add(id);
       }
       for (const pin of pins) {
+        if (isPassivePin(pin)) continue;
         const key = id + ':' + pin.id;
         pinValue[key] = pin.dir === 'out' ? componentOutput[id] : 0;
         if (pin.dir === 'in') {

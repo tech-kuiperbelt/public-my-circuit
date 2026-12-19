@@ -93,23 +93,33 @@ export function componentPins(component, definitions) {
       const port = definition.ports[index];
       return pin.id !== port.id ||
         pin.dir !== (port.direction === 'in' ? 'in' : 'out') ||
+        pin.width !== (port.width === 4 ? 4 : undefined) ||
         pin.side !== (port.side || null) ||
         pin.slot !== (Number.isInteger(port.slot) ? port.slot : null);
     }));
   if (!pins || stale) {
     pins = Object.freeze(definition.ports.map(function (port) {
-      return Object.freeze({
+      const pin = {
         id: port.id,
         label: port.name || port.id,
         dir: port.direction === 'in' ? 'in' : 'out',
         side: port.side || null,
         slot: Number.isInteger(port.slot) ? port.slot : null,
         offset: port.offset || null
-      });
+      };
+      if (port.width === 4) pin.width = 4;
+      return Object.freeze(pin);
     }));
     definitionPinCache.set(definition, pins);
   }
   return pins;
+}
+
+export const PLUG4_TYPE = 'PLUG4';
+export const PLUG4_BUS_PIN_ID = 'bus';
+
+export function isPassivePin(pinDef) {
+  return Boolean(pinDef && (pinDef.passive === true || pinDef.dir === 'passive'));
 }
 
 export const COMPONENT_PINS = Object.freeze({
@@ -157,7 +167,24 @@ export const COMPONENT_PINS = Object.freeze({
     label: 'BIT ' + index,
     dir: 'in',
     offset: Object.freeze({ x: 0, y: (index + 1) * 4 })
-  })))
+  }))),
+  PLUG4: Object.freeze([
+    ...[0, 1, 2, 3].map(index => Object.freeze({
+      id: 'bit' + index,
+      label: 'BIT ' + index,
+      dir: 'passive',
+      passive: true,
+      offset: Object.freeze({ x: 0, y: (index + 1) * 4 })
+    })),
+    Object.freeze({
+      id: PLUG4_BUS_PIN_ID,
+      label: 'BUS',
+      dir: 'passive',
+      passive: true,
+      width: 4,
+      offset: Object.freeze({ x: 22, y: 10 })
+    })
+  ])
 });
 
 // 格坐标 -> 该格左上角的世界坐标。
@@ -316,4 +343,65 @@ export function polylineOverlapsComponentEdge(points, components, definitionOpti
     }
   }
   return false;
+}
+
+// 4 位插头的四个 bit 管脚与另一元件四个 1 位非被动管脚坐标完全重合时，
+// 视为可直接插接；返回按坐标一一对应的四组管脚。
+export function plugMatingPairs(componentA, componentB, definitions) {
+  let plug = null;
+  let other = null;
+  if (componentA && componentA.type === PLUG4_TYPE && componentB && componentB.type !== PLUG4_TYPE) {
+    plug = componentA;
+    other = componentB;
+  } else if (componentB && componentB.type === PLUG4_TYPE && componentA && componentA.type !== PLUG4_TYPE) {
+    plug = componentB;
+    other = componentA;
+  }
+  if (!plug || !other) return [];
+  const plugPins = componentPins(plug, definitions) || [];
+  const otherPins = (componentPins(other, definitions) || [])
+    .filter(pin => !isPassivePin(pin) && pin.width !== 4);
+  if (otherPins.length < 4) return [];
+  const used = new Set();
+  const pairs = [];
+  for (let lane = 0; lane < 4; lane += 1) {
+    const plugPin = plugPins.find(pin => pin.id === 'bit' + lane);
+    if (!plugPin) return [];
+    let plugWorld;
+    try {
+      plugWorld = pinWorld(plug, plugPin.id, definitions);
+    } catch (err) {
+      return [];
+    }
+    let matchIndex = -1;
+    for (let i = 0; i < otherPins.length; i += 1) {
+      if (used.has(i)) continue;
+      let world;
+      try {
+        world = pinWorld(other, otherPins[i].id, definitions);
+      } catch (err) {
+        continue;
+      }
+      if (world.x === plugWorld.x && world.y === plugWorld.y) {
+        matchIndex = i;
+        break;
+      }
+    }
+    if (matchIndex < 0) return [];
+    used.add(matchIndex);
+    pairs.push({ plugPinId: plugPin.id, otherPinId: otherPins[matchIndex].id });
+  }
+  return pairs;
+}
+
+export function plugMatingPointKeys(componentA, componentB, definitions) {
+  const pairs = plugMatingPairs(componentA, componentB, definitions);
+  if (pairs.length !== 4) return null;
+  const plug = componentA && componentA.type === PLUG4_TYPE ? componentA : componentB;
+  const keys = new Set();
+  for (const pair of pairs) {
+    const world = pinWorld(plug, pair.plugPinId, definitions);
+    keys.add(world.x + ',' + world.y);
+  }
+  return keys;
 }

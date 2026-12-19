@@ -9,12 +9,16 @@ import { REASONS } from './reasons.js';
 import { copyGrid, copySourceOrigin } from './copy-layout.js';
 import {
   CELL,
+  PLUG4_BUS_PIN_ID,
+  PLUG4_TYPE,
   WIRE_GRID,
   boundsOverlap,
   componentBounds,
   componentPins,
   isWireGridPoint,
   pinWorld,
+  plugMatingPairs,
+  plugMatingPointKeys,
   pointInBounds,
   polylineOverlapsComponentEdge,
   segmentOverlapsBoundsEdge,
@@ -22,6 +26,30 @@ import {
   snapToWireGrid
 } from './geometry.js';
 import { buildNets } from './nets.js';
+import {
+  DATA_LINE_WIDTH,
+  arrivalLaneSide,
+  bandCellRect,
+  bandCellsForPoints,
+  bandSocketAllowances,
+  closedRectsConflict,
+  departureLaneSide,
+  flipLaneSide,
+  isBandLatticePoint,
+  isBandWire,
+  isWireLatticePoint,
+  laneSideOf,
+  mergeLaneOrientation,
+  pinWidth,
+  pointInClosedRect,
+  pointStrictlyInsideStraightSegment,
+  polylineProgressAtPoint,
+  translateTwists,
+  validTwistCells,
+  validateBandGeometry,
+  wireTwists,
+  wireWidth
+} from './band.js';
 import { preferredNetColor, remapCopiedNetColors, isValidNetColor, netColorOfWire } from './net-colors.js';
 import {
   extendsWireEnd,
@@ -33,7 +61,7 @@ import {
   simplify,
   translateSegment
 } from './wire.js';
-import { route, buildWireMeta } from './router.js';
+import { route, routeBand, buildWireMeta } from './router.js';
 import {
   checkPlacement,
   checkComponentPlacement,
@@ -47,6 +75,135 @@ function clone(state) {
 
 function reject(reason) {
   return { ok: false, reason };
+}
+
+function requestedWireWidth(options) {
+  return options && options.width === DATA_LINE_WIDTH ? DATA_LINE_WIDTH : 1;
+}
+
+function pointFitsWireWidth(point, width) {
+  return isWireLatticePoint(point, width);
+}
+
+function routeForWidth(state, start, goal, options, width) {
+  return width === DATA_LINE_WIDTH
+    ? routeBand(state, start, goal, options)
+    : route(state, start, goal, options);
+}
+
+function pinEndWidth(state, end, definitionOptions = {}) {
+  const component = state.components[end.componentId];
+  const pins = component ? componentPins(component, definitionOptions.definitions) : null;
+  const pin = pins ? pins.find(candidate => candidate.id === end.pinId) : null;
+  return pin ? pinWidth(pin) : 0;
+}
+
+function anchorWireWidth(state, anchor, definitionOptions = {}) {
+  if (!anchor) return 1;
+  if (anchor.kind === 'junction') {
+    const host = state.wires[anchor.wireId];
+    return host ? wireWidth(host) : 1;
+  }
+  if (anchor.kind === 'pin') {
+    const width = pinEndWidth(state, anchor, definitionOptions);
+    return width === DATA_LINE_WIDTH ? DATA_LINE_WIDTH : 1;
+  }
+  return 1;
+}
+
+function validateBandCandidate(state, points, endA, endB, width, definitionOptions, laneData) {
+  const id = '__candidate__';
+  const wire = { id, points, endA: endA || { kind: 'free' }, endB: endB || { kind: 'free' } };
+  if (width === DATA_LINE_WIDTH) {
+    wire.width = DATA_LINE_WIDTH;
+    wire.laneSide = laneSideOf(laneData);
+    if (laneData) setWireTwists(wire, copyLaneTwists(laneData));
+  }
+  const candidate = { ...state, wires: { ...state.wires, [id]: wire } };
+  const check = validateBandGeometry(candidate, { definitions: definitionOptions.definitions });
+  return check.ok ? { ok: true } : reject(check.reason);
+}
+
+function previewRoutedConnection(state, points, endA, endB, width, options) {
+  const laneData = connectionLaneData(width, options);
+  const band = validateBandCandidate(state, points, endA, endB, width, options, laneData);
+  return band.ok ? { ok: true, points, ...laneData } : band;
+}
+
+function bandCellCenterKeys(wire) {
+  const keys = new Set();
+  for (const cell of bandCellsForPoints(wire && wire.points) || []) {
+    keys.add((cell.x + WIRE_GRID / 2) + ',' + (cell.y + WIRE_GRID / 2));
+  }
+  return keys;
+}
+
+// 为异侧端接在连接新增的直线格中选一个交叉过渡格：不能落在原两线占用格内。
+function pickConnectionTwistCell(points, sourceWire, targetWire, targetPoint, existingTwists) {
+  const occupied = bandCellCenterKeys(sourceWire);
+  for (const key of bandCellCenterKeys(targetWire)) occupied.add(key);
+  for (const twist of existingTwists || []) occupied.add(twist.x + ',' + twist.y);
+  const targetOrder = polylineProgressAtPoint(points, targetPoint);
+  if (targetOrder === null) return null;
+  let chosen = null;
+  let chosenOrder = -1;
+  for (const cell of validTwistCells(points)) {
+    const key = cell.x + ',' + cell.y;
+    if (occupied.has(key)) continue;
+    const order = polylineProgressAtPoint(points, cell);
+    if (order === null || order >= targetOrder) continue;
+    if (order > chosenOrder) {
+      chosen = cell;
+      chosenOrder = order;
+    }
+  }
+  return chosen;
+}
+
+function translateWireGeometry(wire, dx, dy) {
+  wire.points = translateWirePoints(wire.points, dx, dy);
+  if (wireWidth(wire) === DATA_LINE_WIDTH && wireTwists(wire).length > 0) {
+    wire.twists = translateTwists(wire.twists, dx, dy);
+  }
+}
+
+function copyLaneTwists(wire) {
+  return wireTwists(wire).map(function (point) {
+    return { x: point.x, y: point.y };
+  });
+}
+
+// 仅写入新建的坐标数组，空数组沿用省略 twists 的存储格式。
+function setWireTwists(wire, twists) {
+  if (twists.length > 0) wire.twists = twists;
+  else delete wire.twists;
+}
+
+// 插头跟随接入线的有效 0 位侧，不因插头角度插入交叉。
+function connectionLaneData(width, current) {
+  if (width !== DATA_LINE_WIDTH) return null;
+  return {
+    laneSide: laneSideOf(current),
+    twists: copyLaneTwists(current),
+    crossing: false,
+    twist: null
+  };
+}
+
+function applyMergedLaneData(wire, points, sourceWire, targetWire, targetPoint, lanePlan) {
+  const sourceTwists = copyLaneTwists(sourceWire);
+  const targetTwists = copyLaneTwists(targetWire);
+  let connectorTwist = null;
+  if (lanePlan.twistRequired) {
+    connectorTwist = pickConnectionTwistCell(
+      points, sourceWire, targetWire, targetPoint, sourceTwists.concat(targetTwists)
+    );
+    if (!connectorTwist) return reject(REASONS.LANE_CROSSING_NO_ROOM);
+  }
+  const twists = sourceTwists.concat(connectorTwist ? [connectorTwist] : [], targetTwists);
+  wire.laneSide = lanePlan.laneSide;
+  setWireTwists(wire, twists);
+  return { ok: true, twist: connectorTwist };
 }
 
 function normalizeRotation(value) {
@@ -283,41 +440,76 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
   const existingWires = Object.values(state.wires).map(function (wire) {
     return { wire, bounds: polylineBounds(wire?.points || []) };
   });
+  const bandCellRects = [];
+  for (const wire of Object.values(state.wires)) {
+    if (!isBandWire(wire)) continue;
+    const cells = bandCellsForPoints(wire.points);
+    if (!cells) return reject(REASONS.ILLEGAL_GEOMETRY);
+    for (const cell of cells) bandCellRects.push(bandCellRect(cell));
+  }
   const targetPins = new Set();
   let duplicateTargetPin = false;
-  for (const target of targets) {
-    const probe = {
+  const probes = targets.map(function (target) {
+    return {
       type: target.type,
       definitionId: target.definitionId,
       cx: target.cx,
       cy: target.cy,
       rotation: target.rotation
     };
+  });
+  const allowedExistingPinKeys = new Set();
+  for (const probe of probes) {
+    for (const existing of Object.values(state.components)) {
+      const keys = plugMatingPointKeys(probe, existing, definitionOptions.definitions);
+      if (keys) for (const key of keys) allowedExistingPinKeys.add(key);
+    }
+  }
+  const allowedTargetPinKeys = new Set();
+  for (let i = 0; i < probes.length; i += 1) {
+    for (let j = i + 1; j < probes.length; j += 1) {
+      const keys = plugMatingPointKeys(probes[i], probes[j], definitionOptions.definitions);
+      if (keys) for (const key of keys) allowedTargetPinKeys.add(key);
+    }
+  }
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex += 1) {
+    const target = targets[targetIndex];
+    const probe = probes[targetIndex];
     const targetBounds = componentBounds(probe, definitionOptions.definitions);
     for (const bounds of existingBounds) {
       if (boundsOverlap(bounds, targetBounds)) {
         return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
       }
     }
+    for (const rect of bandCellRects) {
+      if (closedRectsConflict(rect, targetBounds)) {
+        return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
+      }
+    }
     for (const def of componentPins(probe, definitionOptions.definitions) || []) {
       const point = pinWorld(probe, def.id, definitionOptions.definitions);
+      if (bandCellRects.some(rect => pointInClosedRect(point, rect))) {
+        return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
+      }
       const key = pointKeyOf(point);
-      if (existingPins.has(key)) {
+      if (existingPins.has(key) && !allowedExistingPinKeys.has(key)) {
         return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
       }
       // 目标引脚落在导线上：只有“唯一一个 free 端点正好与该引脚重合”时才放行，
       // 后续由 autoAttachFreeEnds 接上；线身、多个端点仍拒绝。
       if (!freeEndpointTargetAt(state, point)) {
         for (const { wire } of existingWires) {
+          if (isBandWire(wire)) continue;
           if (wirePassesThroughPoint(wire, point)) {
             return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
           }
         }
       }
-      if (targetPins.has(key)) duplicateTargetPin = true;
+      if (targetPins.has(key) && !allowedTargetPinKeys.has(key)) duplicateTargetPin = true;
       targetPins.add(key);
     }
     for (const { wire, bounds } of existingWires) {
+      if (isBandWire(wire)) continue;
       if (boundsOverlap(bounds, targetBounds) && wirePassesThroughBounds(wire, targetBounds)) {
         return { ok: false, reason: REASONS.COPY_BLOCKED, targets };
       }
@@ -456,8 +648,8 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
       return reject(REASONS.COPY_BLOCKED);
     }
     const grid = copyGrid(snapshot);
-    dx = anchorCx * grid - origin.x;
-    dy = anchorCy * grid - origin.y;
+    dx = Math.round((anchorCx * grid - origin.x) / WIRE_GRID) * WIRE_GRID;
+    dy = Math.round((anchorCy * grid - origin.y) / WIRE_GRID) * WIRE_GRID;
   }
 
 
@@ -504,16 +696,23 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
   }
 
   const shiftedWires = wires.map(function (wire) {
-    return {
+    const shifted = {
       id: wire.id,
       points: (wire.points || []).map(function (point) {
         return { x: point.x + dx, y: point.y + dy };
       })
     };
+    if (wire.width === 4) {
+      shifted.width = 4;
+      shifted.laneSide = wire.laneSide === 'right' ? 'right' : 'left';
+      const twists = translateTwists(wireTwists(wire), dx, dy);
+      if (twists.length > 0) shifted.twists = twists;
+    }
+    return shifted;
   });
   const shiftedById = new Map();
   for (const wire of shiftedWires) {
-    shiftedById.set(wire.id, wire.points);
+    shiftedById.set(wire.id, wire);
   }
 
   const draft = clone(state);
@@ -534,11 +733,17 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
   const colorOrders = remapCopiedNetColors(state, wires);
   if (!colorOrders) return reject(REASONS.COPY_BLOCKED);
   for (const wire of wires) {
+    const shiftedWire = shiftedById.get(wire.id);
     const id = addWire(
       draft,
-      shiftedById.get(wire.id),
+      shiftedWire.points,
       { kind: 'free' },
-      { kind: 'free' }
+      { kind: 'free' },
+      {
+        width: wire.width,
+        laneSide: shiftedWire.laneSide,
+        twists: shiftedWire.twists
+      }
     );
     wireMap.set(wire.id, id);
     if (isValidNetColor(wire.netColor)) {
@@ -627,6 +832,15 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
         );
       }
     }
+  }
+
+  const copiedBand = validateBandGeometry(draft, { definitions: definitionOptions.definitions });
+  if (!copiedBand.ok) {
+    return fail(
+      copiedBand.reason,
+      componentPreview.targets,
+      shiftedWires.map(function (wire) { return wire.points; })
+    );
   }
 
   return {
@@ -752,6 +966,14 @@ function pinHitsForeignWire(state, componentId, pinId, point) {
     if (attachedHere) {
       continue;
     }
+    if (isBandWire(wire)) {
+      const cells = bandCellsForPoints(wire.points);
+      if (!cells) return true;
+      if (cells.some(cell => pointInClosedRect(point, bandCellRect(cell)))) {
+        return true;
+      }
+      continue;
+    }
     if (wirePassesThroughPoint(wire, point)) {
       return true;
     }
@@ -815,6 +1037,43 @@ function freeEndpointTargetAt(state, point) {
   return touching === 1;
 }
 
+function detachBandPlugEnd(wire, side, component) {
+  if (wireWidth(wire) !== DATA_LINE_WIDTH || !component || component.type !== PLUG4_TYPE) return false;
+  const endpoint = side === 'A' ? wire.endA : wire.endB;
+  if (!endpoint || endpoint.pinId !== PLUG4_BUS_PIN_ID) return false;
+  const bounds = componentBounds(component);
+  const center = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
+  const points = wire.points.map(point => ({ x: point.x, y: point.y }));
+  const oldPoint = side === 'A' ? points[0] : points[points.length - 1];
+  const dx = Math.sign(oldPoint.x - center.x);
+  const dy = Math.sign(oldPoint.y - center.y);
+  if ((dx === 0 && dy === 0) || (dx !== 0 && dy !== 0)) return false;
+  const step = { x: dx * WIRE_GRID, y: dy * WIRE_GRID };
+  const newPoint = { x: oldPoint.x + step.x, y: oldPoint.y + step.y };
+  const rest = side === 'A' ? points.slice(1) : points.slice(0, -1);
+  if (rest.length === 0) return false;
+  const adjacent = side === 'A' ? rest[0] : rest[rest.length - 1];
+  let nextPoints;
+  if (samePoint(adjacent, newPoint)) {
+    if (rest.length >= 2) {
+      nextPoints = rest;
+    } else {
+      const far = { x: newPoint.x + step.x, y: newPoint.y + step.y };
+      nextPoints = side === 'A' ? [far, rest[0]] : [rest[0], far];
+    }
+  } else {
+    nextPoints = side === 'A' ? [newPoint].concat(rest) : rest.concat([newPoint]);
+  }
+  if (nextPoints.length < 2) return false;
+  wire.points = simplify(nextPoints.map(point => ({ x: point.x, y: point.y })));
+  if (Array.isArray(wire.twists)) {
+    const kept = wire.twists.filter(twist => pointStrictlyInsideStraightSegment(wire.points, twist));
+    if (kept.length > 0) wire.twists = kept.map(point => ({ x: point.x, y: point.y }));
+    else delete wire.twists;
+  }
+  return true;
+}
+
 function detachComponentPinEnds(state, componentIds) {
   const ids = new Set(componentIds);
   const detached = new Set();
@@ -823,6 +1082,7 @@ function detachComponentPinEnds(state, componentIds) {
     for (const side of ['A', 'B']) {
       const end = side === 'A' ? wire.endA : wire.endB;
       if (end && end.kind === 'pin' && ids.has(end.componentId)) {
+        detachBandPlugEnd(wire, side, state.components[end.componentId]);
         if (side === 'A') {
           wire.endA = { kind: 'free' };
         } else {
@@ -853,7 +1113,7 @@ function autoAttachFreeEnds(state, componentIds, definitionOptions = {}) {
       }
       const hit = hits[0];
       const wire = state.wires[hit.wireId];
-      if (!wire) {
+      if (!wire || (def.width === 4 ? 4 : 1) !== wireWidth(wire)) {
         continue;
       }
       const pinEnd = { kind: 'pin', componentId, pinId: def.id };
@@ -937,6 +1197,22 @@ function wireEntersBounds(expanded, envelope, boundsList) {
 function wireCellsValid(state, definitionOptions = {}, boundsList = componentBoundsList(state, definitionOptions)) {
   for (const wire of Object.values(state.wires)) {
     const points = wire?.points || [];
+    if (isBandWire(wire)) {
+      const cells = bandCellsForPoints(points);
+      if (!cells) return false;
+      const sockets = bandSocketAllowances(state, wire, cells, definitionOptions.definitions);
+      for (const cell of cells) {
+        const rect = bandCellRect(cell);
+        for (const componentId of Object.keys(state.components || {})) {
+          const bounds = componentBounds(state.components[componentId], definitionOptions.definitions);
+          if (!bounds || !closedRectsConflict(rect, bounds)) continue;
+          const allowed = sockets.some(socket =>
+            socket.componentId === componentId && socket.cellKey === cell.key);
+          if (!allowed) return false;
+        }
+      }
+      continue;
+    }
     if (wireEntersBounds(polylinePoints(points), polylineBounds(points), boundsList)) return false;
   }
   return true;
@@ -1083,6 +1359,7 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
   if (!component) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const directBefore = plugDirectMatingSignature(draft, definitionOptions);
 
   const check = checkComponentPlacement(
     draft,
@@ -1130,7 +1407,7 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
   const moveDy = (cy - oldCy) * CELL;
   for (const item of selfLoops) {
     const wire = draft.wires[item.wireId];
-    wire.points = translateWirePoints(wire.points, moveDx, moveDy);
+    translateWireGeometry(wire, moveDx, moveDy);
   }
 
   // 受影响的线优先“保持拐点只拉伸”；拉伸都不合法时，无 T 锚点才重新布线。
@@ -1162,10 +1439,10 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
         wires: Object.assign({}, draft.wires)
       };
       delete routingState.wires[item.wireId];
-      const routed = route(routingState, start, item.otherPoint, Object.assign({}, {
+      const routed = routeForWidth(routingState, start, item.otherPoint, Object.assign({}, {
         allowTouching: [start, item.otherPoint],
         ignoreNetOf
-      }, { definitions: definitionOptions.definitions }));
+      }, { definitions: definitionOptions.definitions }), wireWidth(draft.wires[item.wireId]));
       if (!routed.ok) {
         return reject(routed.reason);
       }
@@ -1211,15 +1488,45 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
     return reject(REASONS.SECOND_DRIVER);
   }
 
-  return autoAttached.size > 0
+  const moved = autoAttached.size > 0
     ? { ok: true, state: draft }
     : { ok: true, state: draft, geometryOnly: true };
+  return keepDirectTopologyChange(moved, directBefore, definitionOptions);
 }
 
 function translateWirePoints(points, dx, dy) {
   return (points || []).map(function (point) {
     return { x: point.x + dx, y: point.y + dy };
   });
+}
+
+// 插头与四脚元件直接插接形成的拓扑签名；直接插接变化时移动/旋转不能按纯几何提交。
+function plugDirectMatingSignature(state, definitionOptions = {}) {
+  if (!state || !state.components) return '';
+  const componentIds = Object.keys(state.components).sort();
+  const parts = [];
+  for (const componentId of componentIds) {
+    const plug = state.components[componentId];
+    if (!plug || plug.type !== PLUG4_TYPE) continue;
+    for (const otherId of componentIds) {
+      if (otherId === componentId) continue;
+      const other = state.components[otherId];
+      if (!other) continue;
+      const pairs = plugMatingPairs(plug, other, definitionOptions.definitions);
+      if (pairs.length !== 4) continue;
+      for (const pair of pairs) {
+        parts.push(componentId + ':' + pair.plugPinId + '>' + otherId + ':' + pair.otherPinId);
+      }
+    }
+  }
+  return parts.sort().join('|');
+}
+
+function keepDirectTopologyChange(result, beforeSignature, definitionOptions) {
+  if (!result || !result.ok || !result.state || result.geometryOnly !== true) return result;
+  if (beforeSignature === plugDirectMatingSignature(result.state, definitionOptions)) return result;
+  const { geometryOnly: _geometryOnly, ...rest } = result;
+  return rest;
 }
 
 // 组移动的元件放置校验：只和未移动的元件比较；移动元件之间相对位置不变。
@@ -1247,17 +1554,19 @@ function groupPlacementCheck(state, movedIds, dxCells, dyCells, definitionOption
       }
     }
     for (const def of componentPins(probe, definitionOptions.definitions) || []) {
-      movedPins.push(pinWorld(probe, def.id, definitionOptions.definitions));
+      movedPins.push({ probe, point: pinWorld(probe, def.id, definitionOptions.definitions) });
     }
   }
   for (const otherId of unmovedIds) {
     const other = state.components[otherId];
     for (const def of componentPins(other, definitionOptions.definitions) || []) {
       const world = pinWorld(other, def.id, definitionOptions.definitions);
-      for (const point of movedPins) {
-        if (world.x === point.x && world.y === point.y) {
-          return reject(REASONS.PIN_COINCIDENT);
-        }
+      for (const item of movedPins) {
+        const point = item.point;
+        if (world.x !== point.x || world.y !== point.y) continue;
+        const matedPoints = plugMatingPointKeys(item.probe, other, definitionOptions.definitions);
+        if (matedPoints && matedPoints.has(world.x + ',' + world.y)) continue;
+        return reject(REASONS.PIN_COINCIDENT);
       }
     }
   }
@@ -1273,6 +1582,7 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const draft = clone(state);
+  const directBefore = plugDirectMatingSignature(draft, definitionOptions);
   const movedComponents = new Set();
   for (const id of componentList) {
     if (draft.components[id]) {
@@ -1354,7 +1664,7 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
 
   for (const wireId of movedWires) {
     const wire = draft.wires[wireId];
-    wire.points = translateWirePoints(wire.points, dx, dy);
+    translateWireGeometry(wire, dx, dy);
     if (wire.endA && wire.endA.kind === 'junction') {
       wire.endA.point = { x: wire.endA.point.x + dx, y: wire.endA.point.y + dy };
     }
@@ -1387,9 +1697,9 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
     affected.add(wireId);
     if (aMoved && bMoved) {
       const oldPoints = wire.points;
-      wire.points = translateWirePoints(oldPoints, dx, dy);
+      translateWireGeometry(wire, dx, dy);
       if (selectionValidation) {
-        updateValidationWireMeta(selectionValidation, wireId, oldPoints, wire.points);
+        updateValidationWireMeta(selectionValidation, wireId, oldPoints, wire.points, wireWidth(wire));
       }
       continue;
     }
@@ -1503,12 +1813,14 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
     return reject(REASONS.SECOND_DRIVER);
   }
 
-  return autoAttached.size > 0
+  const moved = autoAttached.size > 0
     ? { ok: true, state: draft }
     : { ok: true, state: draft, geometryOnly: true };
+  return keepDirectTopologyChange(moved, directBefore, definitionOptions);
 }
 
 function routeHostedGap(state, wireId, prefix, suffix, definitionOptions, validation) {
+  const width = wireWidth(state.wires[wireId]);
   const start = prefix[prefix.length - 1];
   const goal = suffix[0];
   // 本线其余部分也占用线路空间，避免新路段与它们重叠或自交。
@@ -1536,16 +1848,17 @@ function routeHostedGap(state, wireId, prefix, suffix, definitionOptions, valida
     return checked.ok ? { ok: true, points: gap } : checked;
   }
 
-  const forward = routeAndCheckWire(routingState, start, goal, options, validate);
+  const forward = routeAndCheckWire(routingState, start, goal, options, validate, width);
   if (forward.ok) return forward;
   return routeAndCheckWire(routingState, goal, start, options, function (gap) {
     return validate(gap.slice().reverse());
-  });
+  }, width);
 }
 
 function autoRouteHostedWire(state, wireId, junctions, definitionOptions) {
   const wire = state.wires[wireId];
-  const expanded = simpleOrthogonalPoints(wire.points);
+  const width = wireWidth(wire);
+  const expanded = simpleOrthogonalPoints(wire.points, width);
   if (!expanded) return reject(REASONS.ILLEGAL_GEOMETRY);
   const offsetOf = new Map(expanded.map((point, offset) => [pointKeyOf(point), offset]));
   const last = expanded.length - 1;
@@ -1645,9 +1958,10 @@ export function autoRouteWires(state, wireIds, definitionOptions = {}) {
     }, { definitions: definitionOptions.definitions });
 
     const validation = wireValidation(draft, definitionOptions);
+    const width = wireWidth(wire);
     let chosen = null;
     let reason = REASONS.NO_ROUTE;
-    const forward = route(routingState, start, goal, routeOptions);
+    const forward = routeForWidth(routingState, start, goal, routeOptions, width);
     if (forward.ok) {
       const check = validateWirePath(draft, wireId, forward.points, definitionOptions, validation);
       if (check.ok) {
@@ -1661,7 +1975,7 @@ export function autoRouteWires(state, wireIds, definitionOptions = {}) {
 
     // 反向再试一次：改变 Dijkstra 的 tie-break，提高 junction 端点垂直落线的成功率。
     if (!chosen) {
-      const backward = route(routingState, goal, start, routeOptions);
+      const backward = routeForWidth(routingState, goal, start, routeOptions, width);
       if (backward.ok) {
         const candidate = backward.points.slice().reverse();
         const check = validateWirePath(draft, wireId, candidate, definitionOptions, validation);
@@ -1720,6 +2034,7 @@ export function rotateComponent(state, id, deltaSteps, definitionOptions = {}) {
   if (!component) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const directBefore = plugDirectMatingSignature(draft, definitionOptions);
   const rotation = normalizeRotation((component.rotation || 0) + (deltaSteps || 0));
   const check = checkComponentPlacement(
     draft,
@@ -1736,7 +2051,11 @@ export function rotateComponent(state, id, deltaSteps, definitionOptions = {}) {
 
   // 旋转会改变引脚位置：先解除本元件引脚上的导线端点，再按新位置自动接管
   // 仍与引脚重合的 free 端点。旋转 180° 时同一位置的线会接到对面的引脚。
-  return finishComponentRotation(draft, [id], definitionOptions);
+  return keepDirectTopologyChange(
+    finishComponentRotation(draft, [id], definitionOptions),
+    directBefore,
+    definitionOptions
+  );
 }
 
 // 多选整体旋转：所有选中元件一起转；已接线端点先脱开，再按新引脚位置自动接管。
@@ -1746,6 +2065,7 @@ export function rotateSelectionCommand(state, componentIds, deltaSteps, definiti
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const draft = clone(state);
+  const directBefore = plugDirectMatingSignature(draft, definitionOptions);
   const steps = normalizeRotation(deltaSteps || 0);
   for (const id of ids) {
     const component = draft.components[id];
@@ -1772,7 +2092,11 @@ export function rotateSelectionCommand(state, componentIds, deltaSteps, definiti
     }
   }
 
-  return finishComponentRotation(draft, ids, definitionOptions);
+  return keepDirectTopologyChange(
+    finishComponentRotation(draft, ids, definitionOptions),
+    directBefore,
+    definitionOptions
+  );
 }
 
 export function deleteWire(state, wireId) {
@@ -1788,6 +2112,191 @@ export function deleteWire(state, wireId) {
     wire.endB = detachJunction(wire.endB, wireId);
   }
   return { ok: true, state: draft };
+}
+
+function expandWireLattice(points) {
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const out = [{ x: points[0].x, y: points[0].y }];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dx = Math.sign(b.x - a.x);
+    const dy = Math.sign(b.y - a.y);
+    if ((dx === 0 && dy === 0) || (dx !== 0 && dy !== 0) ||
+        Math.abs(b.x - a.x) % WIRE_GRID !== 0 || Math.abs(b.y - a.y) % WIRE_GRID !== 0) {
+      return null;
+    }
+    let x = a.x;
+    let y = a.y;
+    while (x !== b.x || y !== b.y) {
+      x += dx * WIRE_GRID;
+      y += dy * WIRE_GRID;
+      out.push({ x, y });
+    }
+  }
+  return out;
+}
+
+function distanceToLineSegment(point, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq === 0) return Math.hypot(point.x - a.x, point.y - a.y);
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSq));
+  return Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t));
+}
+
+// 被剪掉的 twist 不再存储，但仍影响右段起点的 0 位侧。
+function splitLaneData(wire, leftPoints, rightPoints, removeIndex) {
+  const leftTwists = [];
+  const rightTwists = [];
+  let rightLaneSide;
+  if (wireWidth(wire) === DATA_LINE_WIDTH) {
+    const baseSide = laneSideOf(wire);
+    const rightStartProgress = (removeIndex + 1) * WIRE_GRID;
+    let parity = 0;
+    for (const twist of wireTwists(wire)) {
+      const progress = polylineProgressAtPoint(wire.points, twist);
+      if (progress === null) continue;
+      if (pointStrictlyInsideStraightSegment(leftPoints, twist)) {
+        leftTwists.push({ x: twist.x, y: twist.y });
+      }
+      if (pointStrictlyInsideStraightSegment(rightPoints, twist)) {
+        rightTwists.push({ x: twist.x, y: twist.y });
+      }
+      if (progress <= rightStartProgress + 1e-9) parity ^= 1;
+    }
+    rightLaneSide = parity ? flipLaneSide(baseSide) : baseSide;
+  }
+  return { leftTwists, rightTwists, rightLaneSide };
+}
+
+// 剪刀剪断一根导线：在选中位置留出一段空隙，生成两段各自合法的导线。
+// 普通线移除一个布线网格间隔；4 位线移除一个格心格（两段各留至少一格）。
+export function cutWire(state, wireId, point, definitionOptions = {}) {
+  const wire = state && state.wires ? state.wires[wireId] : null;
+  if (!wire || !Array.isArray(wire.points) || wire.points.length < 2 ||
+      !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const width = wireWidth(wire);
+  const expanded = expandWireLattice(wire.points);
+  if (!expanded || expanded.length < 5) return reject(REASONS.ILLEGAL_GEOMETRY);
+
+  let leftExpanded;
+  let rightExpanded;
+  let removeIndex;
+  if (width === DATA_LINE_WIDTH) {
+    let bestIndex = -1;
+    let bestDist = Infinity;
+    for (let i = 2; i <= expanded.length - 3; i += 1) {
+      const dist = (expanded[i].x - point.x) ** 2 + (expanded[i].y - point.y) ** 2;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex < 0) return reject(REASONS.ILLEGAL_GEOMETRY);
+    removeIndex = bestIndex;
+    leftExpanded = expanded.slice(0, bestIndex);
+    rightExpanded = expanded.slice(bestIndex + 1);
+  } else {
+    let bestIndex = -1;
+    let bestDist = Infinity;
+    for (let i = 1; i <= expanded.length - 3; i += 1) {
+      const dist = distanceToLineSegment(point, expanded[i], expanded[i + 1]);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex < 0) return reject(REASONS.ILLEGAL_GEOMETRY);
+    removeIndex = bestIndex;
+    leftExpanded = expanded.slice(0, bestIndex + 1);
+    rightExpanded = expanded.slice(bestIndex + 1);
+  }
+  const leftPoints = simplify(leftExpanded);
+  const rightPoints = simplify(rightExpanded);
+  if (leftPoints.length < 2 || rightPoints.length < 2) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+
+  const { leftTwists, rightTwists, rightLaneSide } = splitLaneData(wire, leftPoints, rightPoints, removeIndex);
+  const draft = clone(state);
+  const source = draft.wires[wireId];
+  const endA = source.endA ? clone(source.endA) : { kind: 'free' };
+  const endB = source.endB ? clone(source.endB) : { kind: 'free' };
+  const netColor = source.netColor ? clone(source.netColor) : undefined;
+
+  source.points = leftPoints.map(p => ({ x: p.x, y: p.y }));
+  source.endA = endA;
+  source.endB = { kind: 'free' };
+  if (width === DATA_LINE_WIDTH) {
+    source.width = DATA_LINE_WIDTH;
+    source.laneSide = laneSideOf(wire);
+    setWireTwists(source, leftTwists);
+  }
+  const newId = addWire(
+    draft,
+    rightPoints.map(p => ({ x: p.x, y: p.y })),
+    { kind: 'free' },
+    endB,
+    {
+      width: width === DATA_LINE_WIDTH ? DATA_LINE_WIDTH : undefined,
+      laneSide: rightLaneSide,
+      twists: rightTwists
+    }
+  );
+  if (netColor !== undefined) draft.wires[newId].netColor = netColor;
+
+  // 重新绑定其它导线上的 T 接点：留在左段保持原宿主，落在右段改挂新线，
+  // 被剪掉的空隙内接点脱开为 free。
+  for (const other of Object.values(draft.wires)) {
+    if (other.id === wireId || other.id === newId) continue;
+    for (const side of ['endA', 'endB']) {
+      const end = other[side];
+      if (!end || end.kind !== 'junction' || end.wireId !== wireId) continue;
+      if (pointOnPolylineInterior(leftPoints, end.point).on) {
+        end.wireId = wireId;
+      } else if (pointOnPolylineInterior(rightPoints, end.point).on) {
+        end.wireId = newId;
+      } else {
+        const replacement = { kind: 'free' };
+        if (end.label !== undefined) replacement.label = clone(end.label);
+        other[side] = replacement;
+      }
+    }
+  }
+
+  if (!junctionsValid(draft)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  const band = validateBandGeometry(draft, { definitions: definitionOptions.definitions });
+  if (!band.ok) return reject(band.reason);
+  if (width !== DATA_LINE_WIDTH) {
+    const freeEnds = [
+      { wireId, point: { x: leftPoints[leftPoints.length - 1].x, y: leftPoints[leftPoints.length - 1].y } },
+      { wireId: newId, point: { x: rightPoints[0].x, y: rightPoints[0].y } }
+    ];
+    for (const item of freeEnds) {
+      if (!movedEndpointValid(draft, item.wireId, { kind: 'free' }, item.point,
+        { definitions: definitionOptions.definitions })) {
+        return reject(REASONS.ILLEGAL_GEOMETRY);
+      }
+    }
+  }
+  if (hasSecondDriver(draft, { definitions: definitionOptions.definitions })) {
+    return reject(REASONS.SECOND_DRIVER);
+  }
+  return {
+    ok: true,
+    state: draft,
+    id: wireId,
+    newId,
+    leftPoints: source.points,
+    rightPoints: draft.wires[newId].points,
+    removedIndex: removeIndex,
+    laneSide: rightLaneSide,
+    twists: width === DATA_LINE_WIDTH ? rightTwists : undefined
+  };
 }
 
 function detachJunction(end, wireId) {
@@ -1900,7 +2409,11 @@ function isValidJunctionDirection(points, atStart, host) {
 }
 
 export function previewConnect(state, endA, endB, definitionOptions = {}) {
-  const check = checkConnect(state, endA, endB, { definitions: definitionOptions.definitions });
+  const width = requestedWireWidth(definitionOptions);
+  const check = checkConnect(state, endA, endB, {
+    definitions: definitionOptions.definitions,
+    wireWidth: width
+  });
   if (!check.ok) {
     return reject(check.reason);
   }
@@ -1910,8 +2423,13 @@ export function previewConnect(state, endA, endB, definitionOptions = {}) {
   if (!startPoint || !goalPoint) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-  if (!isWireGridPoint(startPoint) || !isWireGridPoint(goalPoint)) {
+  if (!isWireLatticePoint(startPoint, width) || !isWireLatticePoint(goalPoint, width)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  for (const end of [endA, endB]) {
+    if (end && end.kind === 'junction' && !isWireLatticePoint(end.point, width)) {
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
   }
 
   const hostA = junctionHost(state, endA);
@@ -1936,7 +2454,10 @@ export function previewConnect(state, endA, endB, definitionOptions = {}) {
 
   const allowTouching = [startPoint, goalPoint];
   const ignoreNetOf = collectNetWireIds(state, [endA, endB], { definitions: definitionOptions.definitions });
-  const routed = route(state, startPoint, goalPoint, Object.assign({}, { allowTouching, ignoreNetOf }, { definitions: definitionOptions.definitions }));
+  const routed = routeForWidth(state, startPoint, goalPoint, Object.assign({}, {
+    allowTouching,
+    ignoreNetOf
+  }, { definitions: definitionOptions.definitions }), width);
   if (!routed.ok) {
     return reject(routed.reason);
   }
@@ -1950,8 +2471,7 @@ export function previewConnect(state, endA, endB, definitionOptions = {}) {
   if (hostB.host && !isValidJunctionDirection(routed.points, false, hostB.host)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-
-  return { ok: true, points: routed.points };
+  return previewRoutedConnection(state, routed.points, endA, endB, width, definitionOptions);
 }
 
 
@@ -1977,15 +2497,25 @@ function touchesForeignWire(state, point, allowedWireId) {
 }
 
 export function connect(state, endA, endB, definitionOptions = {}) {
-  const preview = previewConnect(state, endA, endB, { definitions: definitionOptions.definitions });
+  const width = requestedWireWidth(definitionOptions);
+  const preview = previewConnect(state, endA, endB, {
+    definitions: definitionOptions.definitions,
+    width,
+    laneSide: definitionOptions.laneSide,
+    twists: definitionOptions.twists
+  });
   if (!preview.ok) {
     return reject(preview.reason);
   }
 
   const draft = clone(state);
   const points = JSON.parse(JSON.stringify(preview.points));
-  const id = addWire(draft, points, clone(endA), clone(endB));
-  return { ok: true, state: draft, id, points };
+  const id = addWire(draft, points, clone(endA), clone(endB), {
+    width,
+    laneSide: preview.laneSide !== undefined ? preview.laneSide : definitionOptions.laneSide,
+    twists: preview.twists !== undefined ? preview.twists : definitionOptions.twists
+  });
+  return { ok: true, state: draft, id, points, laneSide: preview.laneSide, twists: preview.twists, crossing: preview.crossing, twist: preview.twist };
 }
 
 // ── 线段拖动 ────────────────────────────────────────────────────────────────
@@ -2002,12 +2532,12 @@ function samePoint(a, b) {
   return a.x === b.x && a.y === b.y;
 }
 
-function simpleOrthogonalPoints(points) {
+function simpleOrthogonalPoints(points, width = 1) {
   if (!Array.isArray(points) || points.length < 2) {
     return null;
   }
   for (const point of points) {
-    if (!isWireGridPoint(point)) {
+    if (!isWireLatticePoint(point, width)) {
       return null;
     }
   }
@@ -2113,10 +2643,12 @@ function endpointsPreserved(state, wireId, points, definitionOptions = {}) {
 }
 
 function wireContactIndex(state, definitionOptions, ignoredWireId) {
-  let wires = state.wires;
-  if (ignoredWireId !== undefined) {
-    wires = { ...wires };
-    delete wires[ignoredWireId];
+  const wires = {};
+  for (const id of Object.keys(state.wires || {})) {
+    if (id === ignoredWireId) continue;
+    const wire = state.wires[id];
+    if (wireWidth(wire) === DATA_LINE_WIDTH) continue;
+    wires[id] = wire;
   }
   return {
     built: buildNets(state, { definitions: definitionOptions.definitions }),
@@ -2132,8 +2664,8 @@ function wireValidation(state, definitionOptions, bounds = componentBoundsList(s
   };
 }
 
-function updateValidationWireMeta(validation, wireId, oldPoints, newPoints) {
-  if (!validation || !validation.meta) return;
+function updateValidationWireMeta(validation, wireId, oldPoints, newPoints, width = 1) {
+  if (!validation || !validation.meta || width === DATA_LINE_WIDTH) return;
   const meta = validation.meta;
   if (oldPoints && oldPoints.length >= 2) {
     for (const point of polylinePoints(oldPoints)) {
@@ -2261,30 +2793,34 @@ function foreignContactsValid(state, wireId, expanded, definitionOptions, valida
 }
 
 function checkMovedWire(state, wireId, points, definitionOptions = {}, validation) {
-  const expanded = simpleOrthogonalPoints(points);
+  const sourceWire = state.wires[wireId];
+  const width = wireWidth(sourceWire);
+  const expanded = simpleOrthogonalPoints(points, width);
   if (!expanded) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-  const envelope = polylineBounds(points);
-  const boundsList = validation?.bounds || componentBoundsList(state, definitionOptions);
-  const nearby = boundsList.filter(bounds => bounds &&
-    envelope.x <= bounds.x + bounds.w && envelope.x + envelope.w >= bounds.x &&
-    envelope.y <= bounds.y + bounds.h && envelope.y + envelope.h >= bounds.y);
-  const edgePoints = validation?.edgePoints || points;
-  for (let i = 1; i < edgePoints.length; i += 1) {
-    for (const bounds of nearby) {
-      if (segmentOverlapsBoundsEdge(edgePoints[i - 1], edgePoints[i], bounds)) {
-        return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
+  if (width !== DATA_LINE_WIDTH) {
+    const envelope = polylineBounds(points);
+    const boundsList = validation?.bounds || componentBoundsList(state, definitionOptions);
+    const nearby = boundsList.filter(bounds => bounds &&
+      envelope.x <= bounds.x + bounds.w && envelope.x + envelope.w >= bounds.x &&
+      envelope.y <= bounds.y + bounds.h && envelope.y + envelope.h >= bounds.y);
+    const edgePoints = validation?.edgePoints || points;
+    for (let i = 1; i < edgePoints.length; i += 1) {
+      for (const bounds of nearby) {
+        if (segmentOverlapsBoundsEdge(edgePoints[i - 1], edgePoints[i], bounds)) {
+          return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
+        }
       }
     }
-  }
-  if (wireEntersBounds(expanded, envelope, nearby)) {
-    return reject(REASONS.BLOCKED_BY_COMPONENT);
-  }
-  const pinSet = validation?.pins || componentPinKeys(state, definitionOptions);
-  for (let i = 1; i < expanded.length - 1; i += 1) {
-    if (pinSet.has(pointKeyOf(expanded[i]))) {
-      return reject(REASONS.ILLEGAL_GEOMETRY);
+    if (wireEntersBounds(expanded, envelope, nearby)) {
+      return reject(REASONS.BLOCKED_BY_COMPONENT);
+    }
+    const pinSet = validation?.pins || componentPinKeys(state, definitionOptions);
+    for (let i = 1; i < expanded.length - 1; i += 1) {
+      if (pinSet.has(pointKeyOf(expanded[i]))) {
+        return reject(REASONS.ILLEGAL_GEOMETRY);
+      }
     }
   }
 
@@ -2292,7 +2828,7 @@ function checkMovedWire(state, wireId, points, definitionOptions = {}, validatio
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
 
-  const wire = state.wires[wireId];
+  const wire = sourceWire;
   const originalPoints = validation?.originalPoints || wire.points;
   const ends = [
     { end: wire.endA, atStart: true },
@@ -2310,8 +2846,20 @@ function checkMovedWire(state, wireId, points, definitionOptions = {}, validatio
       }
     }
   }
-  if (!foreignContactsValid(state, wireId, expanded, definitionOptions, validation)) {
+  if (width !== DATA_LINE_WIDTH &&
+      !foreignContactsValid(state, wireId, expanded, definitionOptions, validation)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const candidateState = {
+    ...state,
+    wires: {
+      ...state.wires,
+      [wireId]: { ...wire, points }
+    }
+  };
+  const band = validateBandGeometry(candidateState, { definitions: definitionOptions.definitions });
+  if (!band.ok) {
+    return reject(band.reason);
   }
   return { ok: true };
 }
@@ -2331,13 +2879,32 @@ function branchesAlongDraggedSegment(state, wireId, a, b, axis, delta) {
   return branches;
 }
 
-function draggedWire(wire, points) {
-  return {
+function draggedWire(wire, points, twists) {
+  const next = {
     ...wire,
     points,
     endA: junctionAt(wire.endA, points[0]),
     endB: junctionAt(wire.endB, points[points.length - 1])
   };
+  if (wireWidth(wire) === DATA_LINE_WIDTH && twists !== undefined) {
+    setWireTwists(next, copyLaneTwists({ twists }));
+  }
+  return next;
+}
+
+function translateTwistsOnSegment(twists, points, segmentIndex, axis, delta) {
+  if (!Array.isArray(twists) || twists.length === 0) return twists;
+  const a = points[segmentIndex];
+  const b = points[segmentIndex + 1];
+  return twists.map(function (twist) {
+    if (!pointStrictlyInsideStraightSegment([a, b], twist)) {
+      return { x: twist.x, y: twist.y };
+    }
+    return {
+      x: twist.x + (axis === 'x' ? delta : 0),
+      y: twist.y + (axis === 'y' ? delta : 0)
+    };
+  });
 }
 
 function junctionAt(end, point) {
@@ -2349,9 +2916,9 @@ function junctionAt(end, point) {
 function validateDraggedWires(state, wires, definitionOptions) {
   // 同时替换候选后再校验，避免支线的旧折线或旧锚点参与碰撞检查。
   const candidate = { ...state, wires: { ...state.wires } };
-  for (const { id, points } of wires) {
+  for (const { id, points, twists } of wires) {
     if (points.length < 2) return reject(REASONS.ILLEGAL_GEOMETRY);
-    candidate.wires[id] = draggedWire(state.wires[id], points);
+    candidate.wires[id] = draggedWire(state.wires[id], points, twists);
   }
   const originals = wires.map(({ id }) => [id, state.wires[id].points]);
   return validateWireChanges(candidate, originals, definitionOptions);
@@ -2370,8 +2937,8 @@ function validateWireChanges(candidate, originals, definitionOptions, validation
 }
 
 // 单根线试布不同路径时，拓扑和其余导线不变，可以复用碰撞索引。
-function validateWirePath(state, wireId, points, definitionOptions, validation, originalPoints = state.wires[wireId].points) {
-  const wire = { ...state.wires[wireId], points };
+function validateWirePath(state, wireId, points, definitionOptions, validation, originalPoints = state.wires[wireId].points, wirePatch = null) {
+  const wire = { ...state.wires[wireId], ...(wirePatch || {}), points };
   const candidate = { ...state, wires: { ...state.wires, [wireId]: wire } };
   const checked = validateWireChanges(candidate, [[wireId, originalPoints]], definitionOptions, validation);
   return checked.ok ? { ok: true, points } : checked;
@@ -2387,7 +2954,8 @@ export function wireJunctionEnd(state, wireId, side, hostId) {
 
 // 同一根宿主上，只有 T 点所在末段的 free 端可以和该 T 点合并。
 function freeEndOfJunctionSegment(state, end, point) {
-  if (!end || !isWireGridPoint(end.point)) return null;
+  const host = end && state.wires[end.wireId];
+  if (!end || !host || !isWireLatticePoint(end.point, wireWidth(host))) return null;
   for (const side of ['A', 'B']) {
     const target = freeSideInfo(state, end.wireId, side);
     if (!target || !samePoint(target.point, point)) continue;
@@ -2402,7 +2970,8 @@ function freeEndOfJunctionSegment(state, end, point) {
 function joinWireCorner(draft, wireId, side, otherId, otherSide) {
   const wire = draft.wires[wireId];
   const other = draft.wires[otherId];
-  if (wireId === otherId || wire.points.length < 2 || other.points.length < 2) return false;
+  if (wireId === otherId || wireWidth(wire) !== wireWidth(other) ||
+      wire.points.length < 2 || other.points.length < 2) return false;
   const atStart = side === 'A';
   const otherAtStart = otherSide === 'A';
   const corner = endpointPoint(wire.points, atStart);
@@ -2415,11 +2984,27 @@ function joinWireCorner(draft, wireId, side, otherId, otherSide) {
 
   const remainingEnd = wireEnd(other, otherAtStart ? 'B' : 'A');
   if (!remainingEnd || (remainingEnd.kind === 'junction' && remainingEnd.wireId === wireId)) return false;
+  let laneSide;
+  let twists;
+  if (wireWidth(wire) === DATA_LINE_WIDTH) {
+    const sourceWire = atStart ? other : wire;
+    const sourceJoinSide = atStart ? otherSide : side;
+    const targetWire = atStart ? wire : other;
+    const targetJoinSide = atStart ? side : otherSide;
+    const lanePlan = mergeLaneOrientation(sourceWire, sourceJoinSide, targetWire, targetJoinSide);
+    if (lanePlan.twistRequired) return false;
+    laneSide = lanePlan.laneSide;
+    twists = copyLaneTwists(sourceWire).concat(copyLaneTwists(targetWire));
+  }
   const otherPoints = atStart === otherAtStart ? other.points.slice().reverse() : other.points;
   wire[atStart ? 'endA' : 'endB'] = remainingEnd;
   wire.points = atStart
     ? otherPoints.slice(0, -1).concat(wire.points)
     : wire.points.concat(otherPoints.slice(1));
+  if (laneSide !== undefined) {
+    wire.laneSide = laneSide;
+    setWireTwists(wire, twists);
+  }
   const color = preferredNetColor(wire.netColor, other.netColor);
   if (color) wire.netColor = { ...color };
   delete draft.wires[otherId];
@@ -2432,7 +3017,7 @@ function joinWireCorner(draft, wireId, side, otherId, otherSide) {
   return true;
 }
 
-function collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, definitionOptions) {
+function collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, definitionOptions, hostTwists) {
   const wire = state.wires[wireId];
   const originalEnds = [wire.points[0], wire.points[wire.points.length - 1]];
   const collapses = [];
@@ -2449,7 +3034,7 @@ function collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, defin
   const wireEndpointRemaps = [{ wireId, ends: retainedEnds }];
   for (const { id, points } of [{ id: wireId, points: moved.points }, ...branches]) {
     if (points.length < 2) return reject(REASONS.ILLEGAL_GEOMETRY);
-    draft.wires[id] = draggedWire(draft.wires[id], points);
+    draft.wires[id] = draggedWire(draft.wires[id], points, id === wireId ? hostTwists : undefined);
   }
   for (const { side, hostId, hostSide } of collapses) {
     const host = draft.wires[hostId];
@@ -2518,23 +3103,26 @@ function planDragWireSegment(state, wireId, segmentIndex, offset, definitionOpti
   if (moved.delta === 0) {
     return { ok: true, points: moved.points, delta: 0 };
   }
+  const hostTwists = wireWidth(wire) === DATA_LINE_WIDTH
+    ? translateTwistsOnSegment(wire.twists, original, segmentIndex, axis, moved.delta)
+    : undefined;
 
   const branches = branchesAlongDraggedSegment(
     state, wireId, original[segmentIndex], original[segmentIndex + 1], axis, moved.delta
   );
-  const collapse = collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, definitionOptions);
-  if (collapse) return collapse.ok ? collapse : { ...collapse, points: moved.points, delta: moved.delta, branches };
+  const collapse = collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, definitionOptions, hostTwists);
+  if (collapse) return collapse.ok ? collapse : { ...collapse, points: moved.points, delta: moved.delta, branches, twists: hostTwists };
 
-  const candidates = [{ id: wireId, points: moved.points }, ...branches];
+  const candidates = [{ id: wireId, points: moved.points, twists: hostTwists }, ...branches];
   const check = validateDraggedWires(state, candidates, definitionOptions);
   if (branches.length) {
-    return { ...check, points: moved.points, delta: moved.delta, branches };
+    return { ...check, points: moved.points, delta: moved.delta, branches, twists: hostTwists };
   }
 
   if (!check.ok) {
-    return { ok: false, reason: check.reason, points: moved.points };
+    return { ok: false, reason: check.reason, points: moved.points, twists: hostTwists };
   }
-  return { ok: true, points: moved.points, delta: moved.delta };
+  return { ok: true, points: moved.points, delta: moved.delta, twists: hostTwists };
 }
 
 export function previewDragWireSegment(state, wireId, segmentIndex, offset, definitionOptions = {}) {
@@ -2555,7 +3143,7 @@ export function dragWireSegment(state, wireId, segmentIndex, offset, definitionO
     };
   }
   const draft = clone(state);
-  draft.wires[wireId] = draggedWire(draft.wires[wireId], preview.points);
+  draft.wires[wireId] = draggedWire(draft.wires[wireId], preview.points, preview.twists);
   for (const { id, points } of preview.branches || []) {
     draft.wires[id] = draggedWire(draft.wires[id], points);
   }
@@ -2601,7 +3189,8 @@ function planWireCorner(state, wireId, side, otherId, otherSide, points, definit
 
 function planCollapseMovedFreeEnd(state, wireId, side, point, definitionOptions) {
   const source = freeSideInfo(state, wireId, side);
-  if (!source || !isWireGridPoint(point)) return null;
+  const width = source ? wireWidth(source.wire) : 1;
+  if (!source || !isWireLatticePoint(point, width)) return null;
   const points = source.wire.points;
   const atStart = side === 'A';
   const adjacent = atStart ? points[1] : points[points.length - 2];
@@ -2620,7 +3209,8 @@ function planCollapseMovedFreeEnd(state, wireId, side, point, definitionOptions)
 
 function planCollapseMovedJunction(state, wireId, side, point, definitionOptions) {
   const wire = state.wires[wireId];
-  if (!wire || !Array.isArray(wire.points) || (side !== 'A' && side !== 'B') || !isWireGridPoint(point)) return null;
+  if (!wire || !Array.isArray(wire.points) || (side !== 'A' && side !== 'B') ||
+      !isWireLatticePoint(point, wireWidth(wire))) return null;
   const end = wireJunctionEnd(state, wireId, side);
   const hostSide = freeEndOfJunctionSegment(state, end, point);
   if (!hostSide) return null;
@@ -2650,13 +3240,14 @@ function planCollapseMovedJunction(state, wireId, side, point, definitionOptions
 
   const ignoreNetOf = collectNetWireIds(state, [end], definitionOptions);
   const finishRoute = candidate => validate(orient(simplify([point, ...candidate.slice().reverse()])));
+  const width = wireWidth(state.wires[wireId]);
   if (wireHasIncomingJunction(state, wireId)) {
-    return routeHostedWireEnd(state, wireId, side, approach, ignoreNetOf, definitionOptions, finishRoute);
+    return routeHostedWireEnd(state, wireId, side, approach, ignoreNetOf, definitionOptions, finishRoute, width);
   }
   const routingState = { ...state, wires: { ...state.wires } };
   delete routingState.wires[wireId];
   return routeAndCheckWire(routingState, ordered[ordered.length - 1], approach,
-    { ...definitionOptions, ignoreNetOf }, finishRoute);
+    { ...definitionOptions, ignoreNetOf }, finishRoute, width);
 }
 
 function wireHasIncomingJunction(state, wireId) {
@@ -2702,17 +3293,17 @@ function protectedWirePrefix(state, wireId, points) {
   return points.slice(0, lastSegment + 1).concat(cut);
 }
 
-function routeAndCheckWire(routingState, start, targetPoint, options, validate) {
-  const routed = route(routingState, start, targetPoint, options);
+function routeAndCheckWire(routingState, start, targetPoint, options, validate, width = 1) {
+  const routed = routeForWidth(routingState, start, targetPoint, options, width);
   if (!routed.ok) return routed;
   const checked = validate(routed.points);
   if (checked.ok) return checked;
   // 首选走线可能合法穿越待合入同一条线的路段，但拼接后会自交。
-  const detour = route(routingState, start, targetPoint, { ...options, allowCrossing: false });
+  const detour = routeForWidth(routingState, start, targetPoint, { ...options, allowCrossing: false }, width);
   return detour.ok ? validate(detour.points) : checked;
 }
 
-function routeHostedWireEnd(state, wireId, side, targetPoint, ignoreNetOf, definitionOptions, validate) {
+function routeHostedWireEnd(state, wireId, side, targetPoint, ignoreNetOf, definitionOptions, validate, width = 1) {
   const source = state.wires[wireId];
   const ordered = side === 'A' ? source.points.slice().reverse() : source.points;
   for (const candidate of stretchWireCandidates(ordered, false, targetPoint)) {
@@ -2731,7 +3322,7 @@ function routeHostedWireEnd(state, wireId, side, targetPoint, ignoreNetOf, defin
   };
   return routeAndCheckWire(routingState, start, targetPoint, { ...definitionOptions, ignoreNetOf }, function (tail) {
     return validate(simplify(prefix.concat(tail.slice(1))));
-  });
+  }, width);
 }
 
 function pinEndFromAnchor(state, anchor, definitionOptions = {}) {
@@ -2767,7 +3358,8 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
   if (end?.kind !== sourceKind) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-  if (!isWireGridPoint(targetPoint)) {
+  const width = wireWidth(wire);
+  if (!isWireLatticePoint(targetPoint, width)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const endKey = side === 'A' ? 'endA' : 'endB';
@@ -2775,6 +3367,10 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
 
   const nextEnd = targetEnd || { kind: 'free' };
   if (targetEnd && targetEnd.kind === 'junction') {
+    const hostWire = state.wires[targetEnd.wireId];
+    if (!hostWire || wireWidth(hostWire) !== width) {
+      return reject(REASONS.WIRE_WIDTH_MISMATCH);
+    }
     const host = junctionHost(state, targetEnd);
     if (targetEnd.wireId === wireId || !host.ok ||
         (end.kind === 'junction' && targetEnd.wireId === end.wireId) ||
@@ -2790,6 +3386,9 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
       return reject(REASONS.PURE_WIRE_LOOP);
     }
   } else if (targetEnd) {
+    if (targetEnd.kind === 'pin' && pinEndWidth(state, targetEnd, definitionOptions) !== width) {
+      return reject(REASONS.WIRE_WIDTH_MISMATCH);
+    }
     if (isPinConnected(state, targetEnd.componentId, targetEnd.pinId)) {
       return reject(REASONS.PIN_ALREADY_CONNECTED);
     }
@@ -2827,19 +3426,25 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
   const otherSide = side === 'A' ? 'B' : 'A';
   const otherEnd = wireEnd(wire, otherSide);
   const otherPoint = endPointOf(state, otherEnd, wire, otherSide, { definitions: definitionOptions.definitions });
-  if (!otherPoint || !isWireGridPoint(otherPoint)) {
+  if (!otherPoint || !isWireLatticePoint(otherPoint, width)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   if (samePoint(otherPoint, targetPoint)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
 
+  function validateEndCandidate(points, validation) {
+    const laneData = connectionLaneData(width, wire);
+    const checked = validateWirePath(topologyDraft, wireId, points, definitionOptions, validation, undefined, laneData);
+    return checked.ok ? { ...checked, ...laneData } : checked;
+  }
+
   if (hasBranches) {
     const validation = wireValidation(topologyDraft, definitionOptions);
     return routeHostedWireEnd(state, wireId, side, targetPoint, net?.wireIds || [], definitionOptions, function (ordered) {
       const points = side === 'A' ? ordered.slice().reverse() : ordered;
-      return validateWirePath(topologyDraft, wireId, points, definitionOptions, validation);
-    });
+      return validateEndCandidate(points, validation);
+    }, width);
   }
 
   const ignoreNetOf = end.kind === 'junction'
@@ -2852,17 +3457,17 @@ function planWireEndMove(state, wireId, side, targetPoint, targetEnd, definition
   };
   delete routingState.wires[wireId];
 
-  const routed = route(routingState, otherPoint, targetPoint, Object.assign({}, {
+  const routed = routeForWidth(routingState, otherPoint, targetPoint, Object.assign({}, {
     allowTouching: [otherPoint, targetPoint],
     ignoreNetOf
-  }, { definitions: definitionOptions.definitions }));
+  }, { definitions: definitionOptions.definitions }), width);
   if (!routed.ok) {
     return reject(routed.reason);
   }
 
   // route 总是从固定端出发到目标点；折线顺序必须与 endA→endB 一致。
   const points = side === 'A' ? routed.points.slice().reverse() : routed.points;
-  return validateWirePath(topologyDraft, wireId, points, definitionOptions);
+  return validateEndCandidate(points, undefined);
 }
 
 export function previewAttachFreeEnd(state, wireId, side, anchor, definitionOptions = {}) {
@@ -2875,11 +3480,15 @@ export function previewAttachFreeEnd(state, wireId, side, anchor, definitionOpti
   return planWireEndMove(state, wireId, side, target.point, target.end, { definitions: definitionOptions.definitions });
 }
 
-function applyWireEndPlan(state, wireId, points, side, nextEnd) {
+function applyWireEndPlan(state, wireId, points, side, nextEnd, laneData) {
   const draft = clone(state);
   const wire = draft.wires[wireId];
   wire.points = clone(points);
   if (nextEnd) wire[side === 'A' ? 'endA' : 'endB'] = clone(nextEnd);
+  if (laneData && wireWidth(wire) === DATA_LINE_WIDTH) {
+    if (laneData.laneSide === 'left' || laneData.laneSide === 'right') wire.laneSide = laneData.laneSide;
+    setWireTwists(wire, copyLaneTwists(laneData));
+  }
   return draft;
 }
 
@@ -2891,15 +3500,16 @@ export function attachFreeEnd(state, wireId, side, anchor, definitionOptions = {
   const nextEnd = anchor.kind === 'junction'
     ? { kind: 'junction', wireId: anchor.wireId, point: anchor.point }
     : { kind: 'pin', componentId: anchor.componentId, pinId: anchor.pinId };
-  const draft = applyWireEndPlan(state, wireId, preview.points, side, nextEnd);
-  return { ok: true, state: draft };
+  const draft = applyWireEndPlan(state, wireId, preview.points, side, nextEnd, preview);
+  return { ok: true, state: draft, laneSide: preview.laneSide, twists: preview.twists, crossing: preview.crossing, twist: preview.twist };
 }
 
 function planMoveFreeEnd(state, wireId, side, point, definitionOptions) {
   const collapse = planCollapseMovedFreeEnd(state, wireId, side, point, definitionOptions);
   if (collapse) return collapse;
   const source = freeSideInfo(state, wireId, side);
-  if (source && isWireGridPoint(point) && extendsWireEnd(source.wire.points, side, point)) {
+  const width = source ? wireWidth(source.wire) : 1;
+  if (source && isWireLatticePoint(point, width) && extendsWireEnd(source.wire.points, side, point)) {
     // 只替换末点。旧路径可能已贴着元件边缘，禁止新增贴边，其余约束仍校验整线。
     const points = source.wire.points.slice();
     points[side === 'A' ? 0 : points.length - 1] = point;
@@ -2940,7 +3550,7 @@ export function detachPinEnd(state, wireId, side, point, targetEnd, definitionOp
     return reject(preview.reason);
   }
   const nextEnd = targetEnd || { kind: 'free' };
-  const draft = applyWireEndPlan(state, wireId, preview.points, side, nextEnd);
+  const draft = applyWireEndPlan(state, wireId, preview.points, side, nextEnd, preview);
   return { ok: true, state: draft, id: wireId, points: preview.points };
 }
 
@@ -2980,19 +3590,21 @@ export function reconnectJunctionEnd(state, wireId, side, anchor, definitionOpti
 
 const FREE_WIRE_ID = '__free_wire__';
 
-function checkFreeWire(state, points, definitionOptions = {}) {
-  const expanded = simpleOrthogonalPoints(points);
+function checkFreeWire(state, points, definitionOptions = {}, width = 1) {
+  const expanded = simpleOrthogonalPoints(points, width);
   if (!expanded) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
-  if (polylineOverlapsComponentEdge(points, Object.values(state.components), { definitions: definitionOptions.definitions })) {
-    return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
-  }
+  if (width !== DATA_LINE_WIDTH) {
+    if (polylineOverlapsComponentEdge(points, Object.values(state.components), { definitions: definitionOptions.definitions })) {
+      return reject(REASONS.WIRE_ON_COMPONENT_EDGE);
+    }
 
-  for (const point of expanded) {
-    for (const component of Object.values(state.components)) {
-      if (pointInBounds(point, componentBounds(component, definitionOptions.definitions), false)) {
-        return reject(REASONS.BLOCKED_BY_COMPONENT);
+    for (const point of expanded) {
+      for (const component of Object.values(state.components)) {
+        if (pointInBounds(point, componentBounds(component, definitionOptions.definitions), false)) {
+          return reject(REASONS.BLOCKED_BY_COMPONENT);
+        }
       }
     }
   }
@@ -3003,24 +3615,30 @@ function checkFreeWire(state, points, definitionOptions = {}) {
       pinSet.add(pointKeyOf(pinWorld(component, def.id, definitionOptions.definitions)));
     }
   }
-  for (const point of expanded) {
-    if (pinSet.has(pointKeyOf(point))) {
+  if (width !== DATA_LINE_WIDTH) {
+    for (const point of expanded) {
+      if (pinSet.has(pointKeyOf(point))) {
+        return reject(REASONS.ILLEGAL_GEOMETRY);
+      }
+    }
+    if (!foreignContactsValid(state, FREE_WIRE_ID, expanded, definitionOptions)) {
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
-  }
-
-  if (!foreignContactsValid(state, FREE_WIRE_ID, expanded, definitionOptions)) {
-    return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   if (!movedEndpointValid(state, FREE_WIRE_ID, { kind: 'free' }, points[0], { definitions: definitionOptions.definitions }) ||
       !movedEndpointValid(state, FREE_WIRE_ID, { kind: 'free' }, points[points.length - 1], { definitions: definitionOptions.definitions })) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const band = validateBandCandidate(state, points, { kind: 'free' }, { kind: 'free' }, width, definitionOptions);
+  if (!band.ok) {
+    return band;
+  }
   return { ok: true };
 }
 
 export function previewCreateFreeWire(state, start, end, definitionOptions = {}) {
-  if (!isWireGridPoint(start) || !isWireGridPoint(end)) {
+  const width = requestedWireWidth(definitionOptions);
+  if (!pointFitsWireWidth(start, width) || !pointFitsWireWidth(end, width)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   if (start.x !== end.x && start.y !== end.y) {
@@ -3033,7 +3651,7 @@ export function previewCreateFreeWire(state, start, end, definitionOptions = {})
     { x: start.x, y: start.y },
     { x: end.x, y: end.y }
   ];
-  const check = checkFreeWire(state, points, { definitions: definitionOptions.definitions });
+  const check = checkFreeWire(state, points, { definitions: definitionOptions.definitions }, width);
   if (!check.ok) {
     return reject(check.reason);
   }
@@ -3041,7 +3659,8 @@ export function previewCreateFreeWire(state, start, end, definitionOptions = {})
 }
 
 export function createFreeWire(state, start, end, definitionOptions = {}) {
-  const preview = previewCreateFreeWire(state, start, end, { definitions: definitionOptions.definitions });
+  const width = requestedWireWidth(definitionOptions);
+  const preview = previewCreateFreeWire(state, start, end, { definitions: definitionOptions.definitions, width });
   if (!preview.ok) {
     return reject(preview.reason);
   }
@@ -3050,7 +3669,12 @@ export function createFreeWire(state, start, end, definitionOptions = {}) {
     draft,
     JSON.parse(JSON.stringify(preview.points)),
     { kind: 'free' },
-    { kind: 'free' }
+    { kind: 'free' },
+    {
+      width,
+      laneSide: definitionOptions.laneSide,
+      twists: definitionOptions.twists
+    }
   );
   return { ok: true, state: draft, id, points: preview.points };
 }
@@ -3064,8 +3688,15 @@ function planAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
   if (!anchor || (anchor.kind !== 'pin' && anchor.kind !== 'junction')) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const width = anchorWireWidth(state, anchor, definitionOptions);
+  if (definitionOptions.width !== undefined && requestedWireWidth(definitionOptions) !== width) {
+    return reject(REASONS.WIRE_WIDTH_MISMATCH);
+  }
   const startPoint = endPoint(state, anchor, { definitions: definitionOptions.definitions });
-  if (!startPoint || !isWireGridPoint(startPoint) || !isWireGridPoint(point)) {
+  if (!startPoint || !pointFitsWireWidth(startPoint, width) || !pointFitsWireWidth(point, width)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  if (anchor.kind === 'junction' && !isWireLatticePoint(anchor.point, width)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   if (samePoint(startPoint, point)) {
@@ -3073,7 +3704,10 @@ function planAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
   }
 
   // 拓扑预检：已接线引脚、多驱动等与普通接线保持同一拒绝顺序。
-  const topology = checkConnect(state, anchor, { kind: 'free' }, { definitions: definitionOptions.definitions });
+  const topology = checkConnect(state, anchor, { kind: 'free' }, {
+    definitions: definitionOptions.definitions,
+    wireWidth: width
+  });
   if (!topology.ok) {
     return reject(topology.reason);
   }
@@ -3084,16 +3718,16 @@ function planAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
   // 临时把新线挂到拓扑上，让 free 端点与“本线所属 net”比较净距；
   // 若直接用不存在的 wireId，junction 起点会把宿主当成外来导线而误拒。
   const probe = clone(state);
-  const probeId = addWire(probe, [], clone(anchor), { kind: 'free' });
+  const probeId = addWire(probe, [], clone(anchor), { kind: 'free' }, { width });
   if (!movedEndpointValid(probe, probeId, { kind: 'free' }, point, { definitions: definitionOptions.definitions })) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
 
   const ignoreNetOf = collectNetWireIds(state, [anchor], { definitions: definitionOptions.definitions });
-  const routed = route(state, startPoint, point, Object.assign({}, {
+  const routed = routeForWidth(state, startPoint, point, Object.assign({}, {
     allowTouching: [startPoint, point],
     ignoreNetOf
-  }, { definitions: definitionOptions.definitions }));
+  }, { definitions: definitionOptions.definitions }), width);
   if (!routed.ok) {
     return reject(routed.reason);
   }
@@ -3115,16 +3749,29 @@ function planAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
   }
-
-  return { ok: true, points: routed.points };
+  return previewRoutedConnection(state, routed.points, clone(anchor), { kind: 'free' }, width, definitionOptions);
 }
 
 export function previewCreateAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
-  return planAnchoredFreeWire(state, anchor, point, { definitions: definitionOptions.definitions });
+  return planAnchoredFreeWire(state, anchor, point, {
+    definitions: definitionOptions.definitions,
+    width: definitionOptions.width,
+    laneSide: definitionOptions.laneSide,
+    twists: definitionOptions.twists
+  });
 }
 
 export function createAnchoredFreeWire(state, anchor, point, definitionOptions = {}) {
-  const preview = previewCreateAnchoredFreeWire(state, anchor, point, { definitions: definitionOptions.definitions });
+  const width = anchorWireWidth(state, anchor, definitionOptions);
+  if (definitionOptions.width !== undefined && requestedWireWidth(definitionOptions) !== width) {
+    return reject(REASONS.WIRE_WIDTH_MISMATCH);
+  }
+  const preview = previewCreateAnchoredFreeWire(state, anchor, point, {
+    definitions: definitionOptions.definitions,
+    width,
+    laneSide: definitionOptions.laneSide,
+    twists: definitionOptions.twists
+  });
   if (!preview.ok) {
     return reject(preview.reason);
   }
@@ -3133,9 +3780,14 @@ export function createAnchoredFreeWire(state, anchor, point, definitionOptions =
     draft,
     JSON.parse(JSON.stringify(preview.points)),
     clone(anchor),
-    { kind: 'free' }
+    { kind: 'free' },
+    {
+      width,
+      laneSide: preview.laneSide !== undefined ? preview.laneSide : definitionOptions.laneSide,
+      twists: preview.twists !== undefined ? preview.twists : definitionOptions.twists
+    }
   );
-  return { ok: true, state: draft, id, points: preview.points };
+  return { ok: true, state: draft, id, points: preview.points, laneSide: preview.laneSide, twists: preview.twists, crossing: preview.crossing, twist: preview.twist };
 }
 
 // ── 两个悬空端点合并 ────────────────────────────────────────────────────────
@@ -3155,8 +3807,9 @@ function freeSideInfo(state, wireId, side) {
   if (!end || end.kind !== 'free') {
     return null;
   }
+  const width = wireWidth(wire);
   const point = side === 'A' ? wire.points[0] : wire.points[wire.points.length - 1];
-  if (!isWireGridPoint(point)) {
+  if (!isWireLatticePoint(point, width)) {
     return null;
   }
   return {
@@ -3181,10 +3834,24 @@ function joinFreeExtension(target, side, extension, entriesAt) {
 function planConnectFreeEnd(state, wireId, side, anchor, definitionOptions) {
   const target = freeSideInfo(state, wireId, side);
   if (!target || !anchor || !['pin', 'junction'].includes(anchor.kind)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  const width = wireWidth(state.wires[wireId]);
+  if (anchor.kind === 'pin') {
+    if (pinEndWidth(state, anchor, definitionOptions) !== width) {
+      return reject(REASONS.WIRE_WIDTH_MISMATCH);
+    }
+  } else {
+    const hostWire = state.wires[anchor.wireId];
+    if (!hostWire || wireWidth(hostWire) !== width) {
+      return reject(REASONS.WIRE_WIDTH_MISMATCH);
+    }
+    if (!isWireLatticePoint(anchor.point, width)) {
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
+  }
   const host = junctionHost(state, anchor);
   if (!host.ok) return reject(REASONS.ILLEGAL_GEOMETRY);
   const resolved = anchor.kind === 'pin' ? pinEndFromAnchor(state, anchor, definitionOptions) : { point: anchor.point, end: { kind: 'junction', wireId: anchor.wireId, point: anchor.point } };
-  if (!resolved || !isWireGridPoint(resolved.point) || samePoint(resolved.point, target.point)) return reject(REASONS.ILLEGAL_GEOMETRY);
+  if (!resolved || !isWireLatticePoint(resolved.point, width) || samePoint(resolved.point, target.point)) return reject(REASONS.ILLEGAL_GEOMETRY);
   if (anchor.kind === 'pin' && isPinConnected(state, anchor.componentId, anchor.pinId)) return reject(REASONS.PIN_ALREADY_CONNECTED);
   const current = buildNets(state, definitionOptions);
   if (anchor.kind === 'junction' && current.netIdOfWire[wireId] === current.netIdOfWire[anchor.wireId]) return reject(REASONS.PURE_WIRE_LOOP);
@@ -3200,26 +3867,44 @@ function planConnectFreeEnd(state, wireId, side, anchor, definitionOptions) {
     { ...definitionOptions, ignoreNetOf: net?.wireIds || [] }, extension => {
       const fullPoints = joinFreeExtension(target, side, extension, entriesAt);
       if (!fullPoints) return reject(REASONS.ILLEGAL_GEOMETRY);
-      const checked = validateWirePath(draft, wireId, fullPoints, definitionOptions, validation);
-      return checked.ok ? { ok: true, points: extension, fullPoints, end: resolved.end } : checked;
-    });
+      const laneData = connectionLaneData(width, draft.wires[wireId]);
+      const checked = validateWirePath(draft, wireId, fullPoints, definitionOptions, validation, undefined, laneData);
+      return checked.ok ? { ok: true, points: extension, fullPoints, end: resolved.end, ...laneData } : checked;
+    }, width);
 }
 
 export function previewConnectFreeEnd(state, wireId, side, anchor, definitionOptions = {}) {
   const plan = planConnectFreeEnd(state, wireId, side, anchor, definitionOptions);
-  return plan.ok ? { ok: true, points: plan.points } : plan;
+  return plan.ok ? {
+    ok: true,
+    points: plan.points,
+    laneSide: plan.laneSide,
+    twists: plan.twists,
+    crossing: plan.crossing,
+    twist: plan.twist
+  } : plan;
 }
 
 export function connectFreeEnd(state, wireId, side, anchor, definitionOptions = {}) {
   const plan = planConnectFreeEnd(state, wireId, side, anchor, definitionOptions);
   if (!plan.ok) return plan;
-  return { ok: true, state: applyWireEndPlan(state, wireId, plan.fullPoints, side, plan.end), id: wireId, points: plan.points };
+  return {
+    ok: true,
+    state: applyWireEndPlan(state, wireId, plan.fullPoints, side, plan.end, plan),
+    id: wireId,
+    points: plan.points,
+    laneSide: plan.laneSide,
+    twists: plan.twists,
+    crossing: plan.crossing,
+    twist: plan.twist
+  };
 }
 
 // 空白处画线接到 free 端时，只追加新路径。原导线及其 T 接点不重布。
 function planExtendFreeWire(state, wireId, side, point, definitionOptions) {
   const target = freeSideInfo(state, wireId, side);
-  if (!target || !isWireGridPoint(point) || samePoint(point, target.point)) {
+  const width = target ? wireWidth(target.wire) : 1;
+  if (!target || !isWireLatticePoint(point, width) || samePoint(point, target.point)) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const validation = { ...wireValidation(state, definitionOptions), requireDeclaredContacts: true };
@@ -3239,7 +3924,7 @@ function planExtendFreeWire(state, wireId, side, point, definitionOptions) {
     if (!fullPoints) return reject(REASONS.ILLEGAL_GEOMETRY);
     const checked = checkMovedWire(state, wireId, fullPoints, definitionOptions, validation);
     return checked.ok ? { ok: true, points: extension, fullPoints } : checked;
-  });
+  }, width);
 }
 
 export function previewExtendFreeWire(state, wireId, side, point, definitionOptions = {}) {
@@ -3264,6 +3949,16 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
   if (!source || !target) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const width = wireWidth(source.wire);
+  if (width !== wireWidth(target.wire)) {
+    return reject(REASONS.WIRE_WIDTH_MISMATCH);
+  }
+  const lanePlan = width === DATA_LINE_WIDTH
+    ? mergeLaneOrientation(source.wire, side, target.wire, targetSide)
+    : null;
+  if (lanePlan && lanePlan.twistRequired && definitionOptions.allowTwist !== true) {
+    return reject(REASONS.LANE_SIDE_MISMATCH);
+  }
   const sourceHasBranches = wireHasIncomingJunction(state, wireId);
   const hasBranches = sourceHasBranches || wireHasIncomingJunction(state, targetWireId);
 
@@ -3279,8 +3974,8 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
   if (
     !sourceOtherPoint ||
     !targetOtherPoint ||
-    !isWireGridPoint(sourceOtherPoint) ||
-    !isWireGridPoint(targetOtherPoint)
+    !isWireLatticePoint(sourceOtherPoint, width) ||
+    !isWireLatticePoint(targetOtherPoint, width)
   ) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
@@ -3311,10 +4006,13 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
     : target.wire.points;
   const suffix = targetPoints.slice(1);
   const validation = wireValidation(draft, defs);
-  const ignoreNetOf = hasBranches && mergedNet
-    ? mergedNet.wireIds.concat(targetWireId)
-    : collectNetWireIds(state, [sourceOtherEnd], defs);
-  const expandedTarget = simpleOrthogonalPoints(targetPoints);
+  const ignoreNetOf = Array.from(new Set(
+    (hasBranches && mergedNet
+      ? mergedNet.wireIds.concat(targetWireId)
+      : collectNetWireIds(state, [sourceOtherEnd], defs))
+      .concat(targetWireId)
+  ));
+  const expandedTarget = simpleOrthogonalPoints(targetPoints, width);
   if (!expandedTarget) return reject(REASONS.ILLEGAL_GEOMETRY);
   const targetFootprint = new Set(expandedTarget.slice(1).map(pointKeyOf));
   const originalEnds = [sourceOtherPoint, targetOtherPoint];
@@ -3324,20 +4022,27 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
       return reject(REASONS.ILLEGAL_GEOMETRY);
     }
     const points = simplify(prefix.concat(suffix));
-    return validateWirePath(draft, wireId, points, defs, validation, originalEnds);
+    // 验证在同一草稿上进行，成功候选已经写入最终位序。
+    let laneApplied = null;
+    if (lanePlan) {
+      laneApplied = applyMergedLaneData(draft.wires[wireId], points, source.wire, target.wire, target.point, lanePlan);
+      if (!laneApplied.ok) return laneApplied;
+    }
+    const checked = validateWirePath(draft, wireId, points, defs, validation, originalEnds);
+    return checked.ok ? { ...checked, points, lane: laneApplied } : checked;
   };
 
   let selected;
   if (sourceHasBranches) {
-    selected = routeHostedWireEnd(state, wireId, side, target.point, ignoreNetOf, defs, validateJoin);
+    selected = routeHostedWireEnd(state, wireId, side, target.point, ignoreNetOf, defs, validateJoin, width);
   } else {
     const routingState = { ...state, wires: { ...state.wires } };
     delete routingState.wires[wireId];
     const routeOptions = { ...defs, allowTouching: [sourceOtherPoint, target.point], ignoreNetOf };
     if (hasBranches) {
-      selected = routeAndCheckWire(routingState, sourceOtherPoint, target.point, routeOptions, validateJoin);
+      selected = routeAndCheckWire(routingState, sourceOtherPoint, target.point, routeOptions, validateJoin, width);
     } else {
-      const routed = route(routingState, sourceOtherPoint, target.point, routeOptions);
+      const routed = routeForWidth(routingState, sourceOtherPoint, target.point, routeOptions, width);
       selected = routed.ok ? validateJoin(routed.points) : routed;
     }
   }
@@ -3351,13 +4056,18 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
     endA: sourceOtherEnd,
     endB: targetOtherEnd,
     removeWireId: targetWireId,
-    state: draft
+    state: draft,
+    laneSide: lanePlan ? lanePlan.laneSide : undefined,
+    twists: lanePlan ? copyLaneTwists(draft.wires[wireId]) : undefined,
+    crossing: Boolean(lanePlan && lanePlan.twistRequired),
+    twist: selected.lane && selected.lane.twist ? { ...selected.lane.twist } : null
   };
 }
 
 export function previewMergeFreeEnds(state, wireId, side, targetWireId, targetSide, definitionOptions = {}) {
   const plan = planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, {
-    definitions: definitionOptions.definitions
+    definitions: definitionOptions.definitions,
+    allowTwist: definitionOptions.allowTwist
   });
   if (!plan.ok) return plan;
   const { state: _draft, ...preview } = plan;
@@ -3366,7 +4076,8 @@ export function previewMergeFreeEnds(state, wireId, side, targetWireId, targetSi
 
 export function mergeFreeEnds(state, wireId, side, targetWireId, targetSide, definitionOptions = {}) {
   const plan = planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, {
-    definitions: definitionOptions.definitions
+    definitions: definitionOptions.definitions,
+    allowTwist: definitionOptions.allowTwist
   });
   if (!plan.ok) return plan;
   return {
@@ -3375,6 +4086,10 @@ export function mergeFreeEnds(state, wireId, side, targetWireId, targetSide, def
     id: wireId,
     removedId: plan.removeWireId,
     points: plan.points,
+    laneSide: plan.laneSide,
+    twists: plan.twists,
+    crossing: plan.crossing,
+    twist: plan.twist,
     wireEndpointRemaps: [
       splicedWireEnds(wireId, side, 'A'),
       splicedWireEnds(targetWireId, targetSide, 'B')

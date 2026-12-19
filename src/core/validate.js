@@ -1,12 +1,25 @@
 // 职责：编辑前的合法性校验（引脚、重合、环、多驱动、几何）；纯函数，不修改 state。
 import {
   COMPONENT_PINS,
+  PLUG4_BUS_PIN_ID,
+  PLUG4_TYPE,
   boundsOverlap,
+  plugMatingPointKeys,
   componentBounds,
   componentPins,
   wireObstructsBounds,
   pinWorld
 } from './geometry.js';
+import {
+  bandCellRect,
+  bandCellsOfWire,
+  closedRectsConflict,
+  isBandWire,
+  pinWidth,
+  pointInClosedRect,
+  plugSocketInfo,
+  wireWidth
+} from './band.js';
 import { buildNets } from './nets.js';
 import { REASONS } from './reasons.js';
 
@@ -99,9 +112,47 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
   const probeBounds = componentBounds(probe, definitionOptions.definitions);
+  const probeSocket = probe.type === PLUG4_TYPE
+    ? plugSocketInfo(probe, definitionOptions.definitions)
+    : null;
   // 移动和旋转会在后续步骤重布已有连线，此处只检查新放置。
-  if (ignoreId === null && Object.values(state.wires).some(wire => wireObstructsBounds(wire, probeBounds))) {
-    return reject(REASONS.ILLEGAL_GEOMETRY);
+  if (ignoreId === null) {
+    for (const wire of Object.values(state.wires)) {
+      if (isBandWire(wire)) {
+        const cells = bandCellsOfWire(wire);
+        if (!cells) {
+          return reject(REASONS.ILLEGAL_GEOMETRY);
+        }
+        const endpoints = [wire.endA, wire.endB];
+        const socketPoints = [wire.points[0], wire.points[wire.points.length - 1]];
+        const attachableSocket = probeSocket && cells.some(cell => cell.key === probeSocket.cell.key) &&
+          endpoints.some((end, index) => end && end.kind === 'free' &&
+            socketPoints[index].x === probeSocket.center.x &&
+            socketPoints[index].y === probeSocket.center.y);
+        const allowedCells = new Set(attachableSocket ? [probeSocket.cell.key] : []);
+        for (const cell of cells) {
+          if (allowedCells.has(cell.key)) continue;
+          if (closedRectsConflict(bandCellRect(cell), probeBounds)) {
+            return reject(REASONS.WIRE_OCCUPANCY_CONFLICT);
+          }
+        }
+        for (const probePin of probePins) {
+          const world = pinWorld(probe, probePin.id, definitionOptions.definitions);
+          for (const cell of cells) {
+            if (!pointInClosedRect(world, bandCellRect(cell))) continue;
+            if (allowedCells.has(cell.key) &&
+                probePin.id === PLUG4_BUS_PIN_ID &&
+                world.x === probeSocket.center.x &&
+                world.y === probeSocket.center.y) {
+              continue;
+            }
+            return reject(REASONS.WIRE_OCCUPANCY_CONFLICT);
+          }
+        }
+      } else if (wireObstructsBounds(wire, probeBounds)) {
+        return reject(REASONS.ILLEGAL_GEOMETRY);
+      }
+    }
   }
 
   for (const id of ids) {
@@ -120,11 +171,15 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
     }
     const component = state.components[id];
     const defs = componentPins(component, definitionOptions.definitions) || [];
+    const matedPoints = plugMatingPointKeys(probe, component, definitionOptions.definitions);
     for (const def of defs) {
       const world = pinWorld(component, def.id, definitionOptions.definitions);
       for (const probePin of probePins) {
         const probeWorld = pinWorld(probe, probePin.id, definitionOptions.definitions);
         if (world.x === probeWorld.x && world.y === probeWorld.y) {
+          if (matedPoints && matedPoints.has(probeWorld.x + ',' + probeWorld.y)) {
+            continue;
+          }
           return reject(REASONS.PIN_COINCIDENT);
         }
       }
@@ -175,10 +230,25 @@ function endNetId(built, end) {
 // 纯拓扑判定：不涉及几何/布线。命中即按 a→e 顺序返回。
 export function checkConnect(state, endA, endB, definitionOptions = {}) {
   const ends = [endA, endB];
+  const width = definitionOptions.wireWidth === 4 ? 4 : 1;
 
   for (const end of ends) {
-    if (end && end.kind === 'pin' && isPinConnected(state, end.componentId, end.pinId)) {
-      return reject(REASONS.PIN_ALREADY_CONNECTED);
+    if (!end) continue;
+    if (end.kind === 'pin') {
+      const component = state.components[end.componentId];
+      const pins = component ? componentPins(component, definitionOptions.definitions) : null;
+      const pin = pins ? pins.find(candidate => candidate.id === end.pinId) : null;
+      if (pin && pinWidth(pin) !== width) {
+        return reject(REASONS.WIRE_WIDTH_MISMATCH);
+      }
+      if (isPinConnected(state, end.componentId, end.pinId)) {
+        return reject(REASONS.PIN_ALREADY_CONNECTED);
+      }
+    } else if (end.kind === 'junction') {
+      const host = state.wires[end.wireId];
+      if (host && wireWidth(host) !== width) {
+        return reject(REASONS.WIRE_WIDTH_MISMATCH);
+      }
     }
   }
 

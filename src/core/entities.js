@@ -9,7 +9,8 @@ export const ENTITY_TYPES = Object.freeze([
   'AND',
   'OR',
   'LAMP',
-  'LAMP4'
+  'LAMP4',
+  'PLUG4'
 ]);
 
 export const FOOTPRINT = Object.freeze({ width: 1, height: 1 });

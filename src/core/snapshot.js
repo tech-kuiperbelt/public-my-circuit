@@ -10,7 +10,14 @@ export { createSnapshotValidationCache } from './snapshot-validation-cache.js';
 import {
   CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
-import { COMPONENT_PINS, componentPins, isWireGridPoint } from './geometry.js';
+import { COMPONENT_PINS, componentPins, isPassivePin, isWireGridPoint } from './geometry.js';
+import {
+  isBandLatticePoint,
+  isValidWireWidthValue,
+  pinWidth,
+  validateBandGeometry,
+  wireWidth
+} from './band.js';
 import { buildNets } from './nets.js';
 import {
   bindingNetId,
@@ -91,7 +98,7 @@ function pinDefinition(component, pinId, definitions) {
   return null;
 }
 
-function validateEnd(state, end, path, definitions) {
+function validateEnd(state, end, path, definitions, width = 1) {
   if (end === null || end === undefined) {
     return { ok: true };
   }
@@ -109,14 +116,17 @@ function validateEnd(state, end, path, definitions) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
     }
     const component = state.components[end.componentId];
-    if (!component || !pinDefinition(component, end.pinId, definitions)) {
+    const pin = component ? pinDefinition(component, end.pinId, definitions) : null;
+    if (!pin || pinWidth(pin) !== width) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
     }
     return { ok: true };
   }
   if (end.kind === 'junction') {
-    if (!isId(end.wireId) || !hasOwn(state.wires, end.wireId) ||
-        !isPoint(end.point) || !isWireGridPoint(end.point)) {
+    const host = isId(end.wireId) ? state.wires[end.wireId] : null;
+    const pointValid = width === 4 ? isBandLatticePoint(end.point) : isWireGridPoint(end.point);
+    if (!host || wireWidth(host) !== width ||
+        !isPoint(end.point) || !pointValid) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
     }
     return { ok: true };
@@ -211,6 +221,10 @@ function validateStateShape(state, options) {
     if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.netColor');
     }
+    if (!isValidWireWidthValue(wire.width)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.width');
+    }
+    const width = wireWidth(wire);
     const wireMatch = GENERATED_ID.exec(id);
     if (wireMatch) {
       maxGeneratedSuffix = Math.max(maxGeneratedSuffix, Number(wireMatch[1]));
@@ -219,7 +233,9 @@ function validateStateShape(state, options) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.points');
     }
     for (let i = 0; i < wire.points.length; i += 1) {
-      if (!isPoint(wire.points[i]) || !isWireGridPoint(wire.points[i])) {
+      const point = wire.points[i];
+      const latticeOk = width === 4 ? isBandLatticePoint(point) : isWireGridPoint(point);
+      if (!isPoint(point) || !latticeOk) {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.points.' + i);
       }
     }
@@ -228,7 +244,7 @@ function validateStateShape(state, options) {
       { end: wire.endB, path: 'wires.' + id + '.endB' }
     ];
     for (const item of ends) {
-      const checked = validateEnd(state, item.end, item.path, definitions);
+      const checked = validateEnd(state, item.end, item.path, definitions, width);
       if (!checked.ok) {
         return checked;
       }
@@ -270,6 +286,10 @@ function validateStateShape(state, options) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'nets.second-driver');
     }
   }
+  const band = validateBandGeometry(state, { definitions });
+  if (!band.ok) {
+    return fail(SNAPSHOT_REASONS.INVALID_STATE, 'band.' + band.reason);
+  }
   return { ok: true, built };
 }
 
@@ -277,6 +297,7 @@ function expectedPinKeys(state, definitions) {
   const keys = [];
   for (const [id, component] of Object.entries(state.components)) {
     for (const pin of componentPins(component, definitions) || []) {
+      if (isPassivePin(pin)) continue;
       keys.push(id + ':' + pin.id);
     }
   }
@@ -287,7 +308,7 @@ function expectedInputKeys(state, definitions) {
   const keys = [];
   for (const [id, component] of Object.entries(state.components)) {
     for (const pin of componentPins(component, definitions) || []) {
-      if (pin.dir === 'in') {
+      if (!isPassivePin(pin) && pin.dir === 'in') {
         keys.push(id + ':' + pin.id);
       }
     }

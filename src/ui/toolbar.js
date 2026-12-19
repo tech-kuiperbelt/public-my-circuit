@@ -41,6 +41,16 @@ const DELETE_ICON = `
   <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
 </svg>`.trim();
 
+const CUT_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <circle cx="6" cy="6" r="3"></circle>
+  <circle cx="6" cy="18" r="3"></circle>
+  <path d="M8.12 8.12 12 12"></path>
+  <path d="M20 4 8.12 15.88"></path>
+  <path d="M14.8 14.8 20 20"></path>
+</svg>`.trim();
+
 const CONST1_ICON = `
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -150,6 +160,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'NEW', label: '新建', title: '新建（清空当前工作现场）', icon: NEW_ICON }),
   Object.freeze({ type: 'COPY', label: '复制', title: '复制', icon: COPY_ICON }),
   Object.freeze({ type: 'DELETE', label: '删', title: '删除', icon: DELETE_ICON }),
+  Object.freeze({ type: 'CUT', label: '剪', title: '剪刀（点击导线剪断，支持普通线和 4 位数据线）', icon: CUT_ICON }),
   Object.freeze({ type: 'SIM_PAUSE', label: '暂停', title: '暂停 / 继续自动时钟（手动时钟仍可运行）', icon: PAUSE_ICON }),
   Object.freeze({ type: 'SIM_RESET', label: '重置', title: '重置仿真时间与所有 CLOCK 输出', icon: RESET_ICON }),
   Object.freeze({ type: 'FLOATING_SIGNALS', label: '管脚状态', title: '管脚状态：关闭（点击切换1档：悬空）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12h10"/><circle cx="16" cy="12" r="3"/><path d="m20 4-2 3M22 12h-1m-1 8-2-3"/></svg>' }),
@@ -164,6 +175,17 @@ export const TOOL_SLOTS = Object.freeze([
 
 const TOGGLE4_ICON = iconMarkupWithBadge(TOGGLE_ICON, '4');
 const LAMP4_ICON = iconMarkupWithBadge(LAMP_ICON, '4');
+const WIRE4_ICON = iconMarkupWithBadge(WIRE_ICON, '4');
+const PLUG4_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <path d="M5 8.5h4l9-3v13l-9-3H5z"></path>
+  <path d="M18 10h2.5v4H18"></path>
+  <circle cx="3" cy="7" r="1.4"></circle>
+  <circle cx="3" cy="10.3" r="1.4"></circle>
+  <circle cx="3" cy="13.7" r="1.4"></circle>
+  <circle cx="3" cy="17" r="1.4"></circle>
+</svg>`.trim();
 
 export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'CONST1', label: '1', title: '常量 1', icon: CONST1_ICON }),
@@ -174,11 +196,13 @@ export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'AND', label: 'AND', title: 'AND', icon: AND_ICON }),
   Object.freeze({ type: 'OR', label: 'OR', title: 'OR', icon: OR_ICON }),
   Object.freeze({ type: 'WIRE', label: '线', title: '电线', icon: WIRE_ICON }),
+  Object.freeze({ type: 'WIRE4', label: '线4', title: '4 位数据线（只能和 4 位数据线连接，支持 T）', icon: WIRE4_ICON, badge: '4', defaultPinned: false }),
   Object.freeze({ type: 'LAMP', label: '灯', title: '灯泡', icon: LAMP_ICON }),
   Object.freeze({ type: 'FRAME', label: '框', title: '分组框', icon: FRAME_ICON }),
   Object.freeze({ type: 'DELAY', label: 'DELAY', title: 'delay 门', icon: DELAY_ICON }),
   Object.freeze({ type: 'TOGGLE4', label: 'T4', title: '4-bit 输入（从上到下 bit 0～3）', icon: TOGGLE4_ICON, badge: '4', defaultPinned: false }),
-  Object.freeze({ type: 'LAMP4', label: '灯4', title: '4-bit 灯泡（从上到下 bit 0～3）', icon: LAMP4_ICON, badge: '4', defaultPinned: false })
+  Object.freeze({ type: 'LAMP4', label: '灯4', title: '4-bit 灯泡（从上到下 bit 0～3）', icon: LAMP4_ICON, badge: '4', defaultPinned: false }),
+  Object.freeze({ type: 'PLUG4', label: '插4', title: '4-bit 插头（左侧四脚对应 bit 0～3，右侧接 4 位数据线）', icon: PLUG4_ICON, badge: '4', defaultPinned: false })
 ]);
 
 export const COMPONENT_TYPES = Object.freeze(
@@ -213,17 +237,23 @@ export function nextMode(current, clicked) {
     }
     return { mode: 'frame', type: 'FRAME' };
   }
-  if (clicked === 'WIRE') {
-    if (now.mode === 'wire') {
+  if (clicked === 'WIRE' || clicked === 'WIRE4') {
+    if (now.mode === 'wire' && now.type === clicked) {
       return { mode: 'select', type: null };
     }
-    return { mode: 'wire', type: 'WIRE' };
+    return { mode: 'wire', type: clicked };
   }
   if (clicked === 'DELETE') {
     if (now.mode === 'delete') {
       return { mode: 'select', type: null };
     }
     return { mode: 'delete', type: 'DELETE' };
+  }
+  if (clicked === 'CUT') {
+    if (now.mode === 'cut') {
+      return { mode: 'select', type: null };
+    }
+    return { mode: 'cut', type: 'CUT' };
   }
   if (clicked === 'INSPECT') {
     if (now.mode === 'inspect') {
@@ -285,9 +315,9 @@ function buildCells(container, slots, options) {
         if (handlers.onUndo) handlers.onUndo();
       } else if (slot.type === 'REDO') {
         if (handlers.onRedo) handlers.onRedo();
-      } else if (slot.type === 'WIRE') {
+      } else if (slot.type === 'WIRE' || slot.type === 'WIRE4') {
         if (handlers.onWireToggle) {
-          handlers.onWireToggle();
+          handlers.onWireToggle(slot.type);
         }
       } else if (slot.type === 'FRAME') {
         if (handlers.onFrameToggle) {
@@ -296,6 +326,10 @@ function buildCells(container, slots, options) {
       } else if (slot.type === 'DELETE') {
         if (handlers.onDeleteTool) {
           handlers.onDeleteTool();
+        }
+      } else if (slot.type === 'CUT') {
+        if (handlers.onCutTool) {
+          handlers.onCutTool();
         }
       } else if (slot.type === 'SIM_PAUSE') {
         if (handlers.onToggleSimulation) {

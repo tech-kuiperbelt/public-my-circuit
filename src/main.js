@@ -434,7 +434,7 @@ const app = {
     const hasValue = this.evaluation && this.evaluation.pinValue &&
       Object.prototype.hasOwnProperty.call(this.evaluation.pinValue, key);
     pinTooltipName.textContent = def.label || def.id;
-    pinTooltipMeta.textContent = (def.dir === 'in' ? 'IN' : 'OUT') +
+    pinTooltipMeta.textContent = (def.passive ? '端子' : (def.dir === 'in' ? 'IN' : 'OUT')) +
       ' · ' + (component.type === 'CUSTOM' ? (component.definitionId || 'CUSTOM') : component.type) +
       (hasValue ? ' · 值 ' + this.evaluation.pinValue[key] : '');
     pinTooltipMeta.hidden = false;
@@ -1151,7 +1151,9 @@ function updatePlacementHint() {
   if (frameMode) {
     placementHintElement.textContent = '在图纸上拖动画出分组框（按住 Ctrl/Cmd 可连续画框）';
   } else if (wireMode) {
-    placementHintElement.textContent = '按住 Ctrl/Cmd 可连续接线';
+    placementHintElement.textContent = app.tool === 'WIRE4'
+      ? '4 位数据线只能与 4 位数据线相连，支持 T；按住 Ctrl/Cmd 可连续接线'
+      : '按住 Ctrl/Cmd 可连续接线';
   } else {
     placementHintElement.textContent = '按住 Ctrl/Cmd 可连续放置同类型元件';
   }
@@ -1804,8 +1806,8 @@ function simulationFrame(timestamp) {
 }
 
 componentBar = createComponentBar(componentsElement, {
-  onWireToggle: function () {
-    activateItem('WIRE');
+  onWireToggle: function (type) {
+    activateItem(type === 'WIRE4' ? 'WIRE4' : 'WIRE');
   },
   onFrameToggle: function () {
     activateItem('FRAME');
@@ -1967,6 +1969,15 @@ toolBar = createToolBar(toolsElement, {
       return;
     }
     activateItem('DELETE');
+  },
+  onCutTool: function () {
+    if (app.isDraftStructureLocked()) {
+      toast.show(app.draft && app.draft.metadataOnly
+        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
+        : '只读详情不能编辑；请先点击“编辑”');
+      return;
+    }
+    activateItem('CUT');
   },
   onInspectTool: function () {
     activateItem('INSPECT');

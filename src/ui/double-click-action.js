@@ -27,7 +27,8 @@ const KNOWN_ACTIONS = new Set([
 ]);
 
 export function supportsDoubleClickAction(type) {
-  return typeof type === 'string' && type.length > 0 && type !== 'WIRE' && type !== 'FRAME';
+  return typeof type === 'string' && type.length > 0 &&
+    type !== 'WIRE' && type !== 'WIRE4' && type !== 'FRAME';
 }
 
 export function defaultDoubleClickAction(type) {

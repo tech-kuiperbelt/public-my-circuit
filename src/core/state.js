@@ -57,14 +57,24 @@ export function addComponent(state, type, cx, cy, opts) {
   return id;
 }
 
-export function addWire(state, points, endA, endB) {
+export function addWire(state, points, endA, endB, opts) {
   const id = makeId(state, 'w');
-  state.wires[id] = {
+  const wire = {
     id,
     points,
     endA,
     endB
   };
+  if (opts && opts.width === 4) {
+    wire.width = 4;
+    wire.laneSide = opts.laneSide === 'right' ? 'right' : 'left';
+    if (Array.isArray(opts.twists) && opts.twists.length > 0) {
+      wire.twists = opts.twists.map(function (point) {
+        return { x: point.x, y: point.y };
+      });
+    }
+  }
+  state.wires[id] = wire;
   return id;
 }
 

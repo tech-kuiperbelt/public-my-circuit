@@ -9,8 +9,11 @@ export function cursorSpec(mode, type) {
   if (mode === 'delete') {
     return { kind: 'tool', type: 'DELETE' };
   }
+  if (mode === 'cut') {
+    return { kind: 'tool', type: 'CUT' };
+  }
   if (mode === 'wire') {
-    return { kind: 'tool', type: 'WIRE' };
+    return { kind: 'tool', type: type === 'WIRE4' ? 'WIRE4' : 'WIRE' };
   }
   if (mode === 'frame') {
     return { kind: 'tool', type: 'FRAME' };
@@ -187,8 +190,26 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
-  if (type === 'WIRE') {
+  if (type === 'WIRE' || type === 'WIRE4') {
     withGlyph(ctx, function (g) {
+      if (type === 'WIRE4') {
+        g.lineWidth = 4.5;
+        g.beginPath();
+        g.moveTo(4, 17);
+        g.lineTo(11, 17);
+        g.lineTo(11, 7);
+        g.lineTo(20, 7);
+        g.stroke();
+        g.lineWidth = 1;
+        g.strokeStyle = '#161616';
+        for (let x = 7; x <= 19; x += 3) {
+          g.beginPath();
+          g.moveTo(x, 5);
+          g.lineTo(x, 9);
+          g.stroke();
+        }
+        return;
+      }
       g.beginPath();
       g.moveTo(3, 17);
       g.lineTo(11, 17);
@@ -219,6 +240,29 @@ function drawComponentGlyph(type, ctx) {
       g.moveTo(10, 21);
       g.lineTo(14, 21);
       g.stroke();
+    });
+    return true;
+  }
+  if (type === 'PLUG4') {
+    withGlyph(ctx, function (g) {
+      g.beginPath();
+      g.moveTo(5, 5);
+      g.lineTo(18, 8);
+      g.lineTo(18, 16);
+      g.lineTo(5, 19);
+      g.closePath();
+      g.stroke();
+      g.beginPath();
+      g.moveTo(18, 10.5);
+      g.lineTo(21, 10.5);
+      g.lineTo(21, 13.5);
+      g.lineTo(18, 13.5);
+      g.stroke();
+      for (const y of [6.5, 10.3, 14, 17.6]) {
+        g.beginPath();
+        g.arc(3, y, 1.4, 0, Math.PI * 2);
+        g.stroke();
+      }
     });
     return true;
   }
@@ -293,6 +337,25 @@ function drawDeleteGlyph(ctx) {
   ctx.restore();
 }
 
+function drawCutGlyph(ctx) {
+  withGlyph(ctx, function (g) {
+    g.beginPath();
+    g.arc(6, 6, 3, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.arc(6, 18, 3, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(8.12, 8.12);
+    g.lineTo(12, 12);
+    g.moveTo(20, 4);
+    g.lineTo(8.12, 15.88);
+    g.moveTo(14.8, 14.8);
+    g.lineTo(20, 20);
+    g.stroke();
+  });
+}
+
 export function eraserCursor() {
   const cacheKey = '__eraser__';
   if (cache.has(cacheKey)) {
@@ -364,6 +427,8 @@ export function itemCursor(type) {
     drawCopyGlyph(ctx);
   } else if (type === 'DELETE') {
     drawDeleteGlyph(ctx);
+  } else if (type === 'CUT') {
+    drawCutGlyph(ctx);
   } else if (!drawComponentGlyph(type, ctx)) {
     ctx.fillStyle = '#e8e8e8';
     ctx.font = 'bold ' + (label.length > 1 ? 12 : 17) + 'px system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -372,7 +437,7 @@ export function itemCursor(type) {
     ctx.fillText(label, size / 2, size / 2 + 1);
   }
 
-  if (type === 'TOGGLE4' || type === 'LAMP4') {
+  if (type === 'TOGGLE4' || type === 'LAMP4' || type === 'PLUG4') {
     // 与自定义元件角标一致：右上角浅蓝底、描边和深色文字。
     ctx.save();
     roundedRect(ctx, 16, 2, 14, 14, 3);

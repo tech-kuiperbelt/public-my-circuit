@@ -9,6 +9,15 @@ import {
   segmentOverlapsBoundsEdge
 } from './geometry.js';
 import { polylinePoints, simplify } from './wire.js';
+import {
+  bandCellOfPoint,
+  bandCellRect,
+  bandCellsForPoints,
+  closedRectsConflict,
+  isBandLatticePoint,
+  pointInClosedRect,
+  wireWidth
+} from './band.js';
 import { REASONS } from './reasons.js';
 
 const DIRECTIONS = [
@@ -162,6 +171,7 @@ function buildWireMeta(state, { includeGates = true } = {}) {
 
   for (const wireId of Object.keys(state.wires || {})) {
     const wire = state.wires[wireId];
+    if (wireWidth(wire) === 4) continue;
     const points = wire.points;
     if (!points || points.length < 2) {
       continue;
@@ -241,6 +251,21 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
           const py = world.y + dy;
           if ((py & 3) !== 0) continue;
           pinClearance.add(gridKey(px >> 2, py >> 2));
+        }
+      }
+    }
+  }
+
+  // 4 位线占用的闭合格子不能与普通导线共用边界；普通线自动布线保守绕开其角点。
+  for (const wireId of Object.keys(state.wires)) {
+    const wire = state.wires[wireId];
+    if (wireWidth(wire) !== 4) continue;
+    const cells = bandCellsForPoints(wire.points);
+    if (!cells) continue;
+    for (const cell of cells) {
+      for (const dx of [0, 1]) {
+        for (const dy of [0, 1]) {
+          pinSet.add(gridKey(cell.ix + dx, cell.iy + dy));
         }
       }
     }
@@ -643,6 +668,203 @@ export function route(state, start, goal, opts) {
     }
   }
 
+  return { ok: false, reason: REASONS.NO_ROUTE };
+}
+
+// 4 位数据线在格心网格上的自动布线。
+// 路径节点是布线格中心（坐标 2 mod 4）；障碍格按完整闭合格子判定：
+// - 元件边界/内部、管脚点；
+// - 其它 4 位线的占用格及其共享边（至少间隔一个空格）；
+// - 普通导线经过/贴靠的格子边界。
+// 本阶段 band 自动布线保守避开交叉；手动连接仍允许垂直桥交叉。
+export function routeBand(state, start, goal, opts = {}) {
+  if (!isBandLatticePoint(start) || !isBandLatticePoint(goal)) {
+    return { ok: false, reason: REASONS.NO_ROUTE };
+  }
+  if (start.x === goal.x && start.y === goal.y) {
+    return { ok: true, points: [{ x: start.x, y: start.y }] };
+  }
+  const startCell = bandCellOfPoint(start);
+  const goalCell = bandCellOfPoint(goal);
+  if (!startCell || !goalCell) {
+    return { ok: false, reason: REASONS.NO_ROUTE };
+  }
+  const definitions = opts.definitions;
+  const ignored = new Set(opts.ignoreNetOf || []);
+  const blocked = new Set();
+  function blockCell(ix, iy) {
+    blocked.add(ix + ',' + iy);
+  }
+  function markBlockedRange(cx0, cx1, cy0, cy1, test) {
+    for (let iy = cy0; iy <= cy1; iy += 1) {
+      for (let ix = cx0; ix <= cx1; ix += 1) {
+        if (test(ix, iy)) blockCell(ix, iy);
+      }
+    }
+  }
+  const componentIds = Object.keys(state.components || {});
+  for (const componentId of componentIds) {
+    const component = state.components[componentId];
+    const bounds = componentBounds(component, definitions);
+    const x0 = Math.floor((bounds.x - WIRE_GRID) / WIRE_GRID);
+    const x1 = Math.floor((bounds.x + bounds.w) / WIRE_GRID);
+    const y0 = Math.floor((bounds.y - WIRE_GRID) / WIRE_GRID);
+    const y1 = Math.floor((bounds.y + bounds.h) / WIRE_GRID);
+    markBlockedRange(x0 - 1, x1 + 1, y0 - 1, y1 + 1, function (ix, iy) {
+      return closedRectsConflict(
+        { x: ix * WIRE_GRID, y: iy * WIRE_GRID, w: WIRE_GRID, h: WIRE_GRID },
+        bounds
+      );
+    });
+    for (const def of componentPins(component, definitions) || []) {
+      const pin = pinWorld(component, def.id, definitions);
+      const bx = Math.floor(pin.x / WIRE_GRID);
+      const by = Math.floor(pin.y / WIRE_GRID);
+      for (const ix of [bx - 1, bx]) {
+        for (const iy of [by - 1, by]) {
+          const rect = { x: ix * WIRE_GRID, y: iy * WIRE_GRID, w: WIRE_GRID, h: WIRE_GRID };
+          if (pointInClosedRect(pin, rect)) blockCell(ix, iy);
+        }
+      }
+    }
+  }
+  for (const wireId of Object.keys(state.wires || {})) {
+    if (ignored.has(wireId)) continue;
+    const wire = state.wires[wireId];
+    if (wire && wire.width === 4) {
+      const cells = bandCellsForPoints(wire.points);
+      if (!cells) continue;
+      for (const cell of cells) {
+        blockCell(cell.ix, cell.iy);
+        blockCell(cell.ix - 1, cell.iy);
+        blockCell(cell.ix + 1, cell.iy);
+        blockCell(cell.ix, cell.iy - 1);
+        blockCell(cell.ix, cell.iy + 1);
+      }
+      continue;
+    }
+    const points = (wire && wire.points) || [];
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1];
+      const b = points[i];
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const ix0 = Math.floor(minX / WIRE_GRID) - 1;
+      const ix1 = Math.floor(maxX / WIRE_GRID) + 1;
+      const iy0 = Math.floor(minY / WIRE_GRID) - 1;
+      const iy1 = Math.floor(maxY / WIRE_GRID) + 1;
+      markBlockedRange(ix0, ix1, iy0, iy1, function (ix, iy) {
+        const rx0 = ix * WIRE_GRID;
+        const ry0 = iy * WIRE_GRID;
+        const rx1 = rx0 + WIRE_GRID;
+        const ry1 = ry0 + WIRE_GRID;
+        if (a.y === b.y) {
+          if (a.y < ry0 || a.y > ry1) return false;
+          return Math.min(maxX, rx1) - Math.max(minX, rx0) > 0;
+        }
+        if (a.x === b.x) {
+          if (a.x < rx0 || a.x > rx1) return false;
+          return Math.min(maxY, ry1) - Math.max(minY, ry0) > 0;
+        }
+        return false;
+      });
+    }
+  }
+
+  const startKey = startCell.ix + ',' + startCell.iy;
+  const goalKey = goalCell.ix + ',' + goalCell.iy;
+  const margins = opts.margin === undefined ? [40, 80, 160, 320] : [opts.margin];
+  const maxNodes = opts.maxNodes === undefined ? 200000 : opts.maxNodes;
+  let totalExpanded = 0;
+  for (const margin of margins) {
+    const minX = Math.min(start.x, goal.x) - margin;
+    const maxX = Math.max(start.x, goal.x) + margin;
+    const minY = Math.min(start.y, goal.y) - margin;
+    const maxY = Math.max(start.y, goal.y) + margin;
+    const gx0 = Math.floor((minX - 2) / WIRE_GRID);
+    const gx1 = Math.ceil((maxX - 2) / WIRE_GRID);
+    const gy0 = Math.floor((minY - 2) / WIRE_GRID);
+    const gy1 = Math.ceil((maxY - 2) / WIRE_GRID);
+    const W = gx1 - gx0 + 1;
+    const H = gy1 - gy0 + 1;
+    const total = W * H * 4;
+    const best = new Float64Array(total);
+    best.fill(Infinity);
+    const prev = new Int32Array(total);
+    prev.fill(-1);
+    const visited = new Uint8Array(total);
+    const heap = createFlatMinHeap(256);
+    let seq = 0;
+    function idxOf(ix, iy, dir) {
+      return (((iy - gy0) * W + (ix - gx0)) << 2) | (dir & 3);
+    }
+    function isBlockedCell(ix, iy) {
+      const key = ix + ',' + iy;
+      if (key === startKey || key === goalKey) return false;
+      return blocked.has(key);
+    }
+    for (let dir = 0; dir < 4; dir += 1) {
+      const stateId = idxOf(startCell.ix, startCell.iy, dir);
+      best[stateId] = 0;
+      heap.push(0, seq, stateId);
+      seq += 1;
+    }
+    let expanded = 0;
+    let found = -1;
+    const popped = { cost: 0, state: 0 };
+    while (heap.size() > 0) {
+      heap.pop(popped);
+      const cur = popped.state;
+      const curCost = popped.cost;
+      if (visited[cur]) continue;
+      if (curCost !== best[cur]) continue;
+      if (expanded + 1 > maxNodes || totalExpanded + 1 > maxNodes * 2) {
+        return { ok: false, reason: REASONS.NO_ROUTE };
+      }
+      visited[cur] = 1;
+      expanded += 1;
+      totalExpanded += 1;
+      const dir = cur & 3;
+      const cell = cur >> 2;
+      const cy = Math.floor(cell / W) + gy0;
+      const cx = cell % W + gx0;
+      if (cx === goalCell.ix && cy === goalCell.iy) {
+        found = cur;
+        break;
+      }
+      for (let nd = 0; nd < 4; nd += 1) {
+        if (nd === ((dir + 2) % 4) && curCost > 0) continue;
+        const nx = cx + DIR_DX[nd];
+        const ny = cy + DIR_DY[nd];
+        if (nx < gx0 || nx > gx1 || ny < gy0 || ny > gy1) continue;
+        if (isBlockedCell(nx, ny)) continue;
+        const next = idxOf(nx, ny, nd);
+        const stepCost = 4 + (nd === dir ? 0 : 1);
+        const gCost = curCost + stepCost;
+        if (gCost < best[next]) {
+          best[next] = gCost;
+          prev[next] = cur;
+          heap.push(gCost, seq, next);
+          seq += 1;
+        }
+      }
+    }
+    if (found === -1) continue;
+    const cells = [];
+    let cursor = found;
+    while (cursor !== -1) {
+      const cell = cursor >> 2;
+      const cy = Math.floor(cell / W) + gy0;
+      const cx = cell % W + gx0;
+      cells.push({ x: cx * WIRE_GRID + 2, y: cy * WIRE_GRID + 2 });
+      cursor = prev[cursor];
+    }
+    cells.reverse();
+    const points = simplify(cells);
+    return { ok: true, points };
+  }
   return { ok: false, reason: REASONS.NO_ROUTE };
 }
 

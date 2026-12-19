@@ -7,16 +7,31 @@ import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
 // 职责：世界/屏幕坐标换算（纯函数）+ Canvas 渲染。
 import {
   CELL,
+  PLUG4_BUS_PIN_ID,
+  PLUG4_TYPE,
   WIRE_GRID,
   componentBounds,
   componentDefinition,
   componentPins,
   pinOutwardSide,
   pinWorld,
+  plugMatingPairs,
   slotCount,
   slotOffset
 } from '../core/geometry.js';
 import { findCrossings } from '../core/wire.js';
+import {
+  bandCellRect,
+  bandCellsForPoints,
+  isBandWire,
+  plugLaneReversed
+} from '../core/band.js';
+import {
+  bandEdgeGeometry,
+  bandRunOffsetPoints,
+  bandSideNormal,
+  bandTwistCells
+} from './band-drawing-geometry.js';
 import { getComponentIcon, normalizeIconBadge } from './component-icons.js';
 import {
   FRAME_LABEL_FONT,
@@ -187,10 +202,137 @@ function strokePolyline(ctx, points, view, color, width, dash, bridges) {
   ctx.setLineDash([]);
 }
 
-function openCircle(ctx, world, view, high) {
+const BAND_BIT0_EDGE_COLOR = '#9c6b3f';
+
+function drawBandBit0Edge(ctx, view, wire, edgeOptions = {}) {
+  if (!wire || !Array.isArray(wire.points) || wire.points.length < 2) return;
+  const { edgeWidth, offset, runs, twists } = bandEdgeGeometry(wire, edgeOptions.state, view.scale || 1);
+  ctx.save();
+  ctx.strokeStyle = BAND_BIT0_EDGE_COLOR;
+  ctx.lineWidth = edgeWidth;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 4;
+  for (const run of runs) {
+    if (run.points.length < 2) continue;
+    const path = bandRunOffsetPoints(run.points, offset, run.side);
+    if (!path || path.length < 2) continue;
+    ctx.beginPath();
+    const first = worldToScreen(path[0], view);
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < path.length; i += 1) {
+      const point = worldToScreen(path[i], view);
+      ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+  }
+  for (const twist of twists) {
+    const normal = bandSideNormal(twist.segment.d, twist.sideBefore);
+    const entryEdge = {
+      x: twist.entry.x + normal.x * offset,
+      y: twist.entry.y + normal.y * offset
+    };
+    const exitEdge = {
+      x: twist.exit.x - normal.x * offset,
+      y: twist.exit.y - normal.y * offset
+    };
+    const entryOther = {
+      x: twist.entry.x - normal.x * offset,
+      y: twist.entry.y - normal.y * offset
+    };
+    const exitOther = {
+      x: twist.exit.x + normal.x * offset,
+      y: twist.exit.y + normal.y * offset
+    };
+    const a = worldToScreen(entryEdge, view);
+    const b = worldToScreen(exitEdge, view);
+    const c = worldToScreen(entryOther, view);
+    const d = worldToScreen(exitOther, view);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(12,18,15,0.34)';
+    ctx.lineWidth = Math.max(1, edgeWidth * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.stroke();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function bandCellsClip(ctx, view, cells, wire) {
+  const scale = view.scale || 1;
+  const pan = view.pan || { x: 0, y: 0 };
+  const twists = wire ? bandTwistCells(wire) : null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  ctx.beginPath();
+  for (const cell of cells) {
+    const rect = bandCellRect(cell);
+    const x = rect.x * scale + pan.x;
+    const y = rect.y * scale + pan.y;
+    const w = rect.w * scale;
+    const h = rect.h * scale;
+    const twist = twists && twists.get((rect.x + WIRE_GRID / 2) + ',' + (rect.y + WIRE_GRID / 2));
+    if (twist) {
+      // 交叉过渡格收窄成 >< 沙漏形：左右/上下两三角形在格心相接。
+      const centerX = twist.x * scale + pan.x;
+      const centerY = twist.y * scale + pan.y;
+      const half = (WIRE_GRID / 2) * scale;
+      const dx = twist.dir.x * half;
+      const dy = twist.dir.y * half;
+      const nx = twist.dir.y * half;
+      const ny = -twist.dir.x * half;
+      for (const sign of [-1, 1]) {
+        const baseX = centerX + dx * sign;
+        const baseY = centerY + dy * sign;
+        ctx.moveTo(baseX + nx, baseY + ny);
+        ctx.lineTo(baseX - nx, baseY - ny);
+        ctx.lineTo(centerX, centerY);
+        ctx.closePath();
+      }
+    } else {
+      ctx.rect(x, y, w, h);
+    }
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x + w > maxX) maxX = x + w;
+    if (y + h > maxY) maxY = y + h;
+  }
+  ctx.clip();
+  return { minX, minY, maxX, maxY };
+}
+
+function drawBandFill(ctx, view, cells, color, wire) {
+  if (!cells || cells.length === 0) return;
+  ctx.save();
+  const box = bandCellsClip(ctx, view, cells, wire);
+  ctx.fillStyle = color;
+  ctx.fillRect(box.minX, box.minY, box.maxX - box.minX, box.maxY - box.minY);
+  ctx.restore();
+}
+
+function drawBandEdge(ctx, view, cells, wire, edgeOptions) {
+  if (!cells || cells.length === 0) return;
+  ctx.save();
+  bandCellsClip(ctx, view, cells);
+  drawBandBit0Edge(ctx, view, wire, edgeOptions);
+  ctx.restore();
+}
+
+function drawBandWire(ctx, view, cells, color, wire, edgeOptions) {
+  if (!cells || cells.length === 0) return;
+  drawBandFill(ctx, view, cells, color, wire);
+  drawBandEdge(ctx, view, cells, wire, edgeOptions);
+}
+
+function openCircle(ctx, world, view, high, radius) {
   const point = worldToScreen(world, view);
   ctx.beginPath();
-  ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+  ctx.arc(point.x, point.y, radius || 4, 0, Math.PI * 2);
   ctx.fillStyle = high ? PIN_HIGH_COLOR : '#1b1b1b';
   ctx.fill();
   ctx.strokeStyle = high ? PIN_HIGH_COLOR : '#9a9a9a';
@@ -285,7 +427,19 @@ function traceBridge(ctx, view, group) {
 }
 
 const wireBridgesCache = new WeakMap();
+const wireCrossingsCache = new WeakMap();
 const wireBoundsCache = new WeakMap();
+
+function getWireCrossings(state) {
+  const wires = state && state.wires;
+  if (!wires) return [];
+  let cached = wireCrossingsCache.get(wires);
+  if (!cached) {
+    cached = findCrossings(state);
+    wireCrossingsCache.set(wires, cached);
+  }
+  return cached;
+}
 
 function getWireBridges(state) {
   const wires = state && state.wires;
@@ -293,7 +447,7 @@ function getWireBridges(state) {
   let cached = wireBridgesCache.get(wires);
   if (!cached) {
     cached = new Map();
-    for (const bridge of groupBridgeCrossings(state, findCrossings(state))) {
+    for (const bridge of groupBridgeCrossings(state, getWireCrossings(state))) {
       if (!cached.has(bridge.overWireId)) cached.set(bridge.overWireId, new Map());
       const segments = cached.get(bridge.overWireId);
       if (!segments.has(bridge.segmentIndex)) segments.set(bridge.segmentIndex, []);
@@ -302,6 +456,88 @@ function getWireBridges(state) {
     wireBridgesCache.set(wires, cached);
   }
   return cached;
+}
+
+function wireDirectionAt(wire, point) {
+  const points = wire && wire.points || [];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (a.y === b.y && point.y === a.y &&
+        point.x >= Math.min(a.x, b.x) && point.x <= Math.max(a.x, b.x)) {
+      return { x: Math.sign(b.x - a.x), y: 0 };
+    }
+    if (a.x === b.x && point.x === a.x &&
+        point.y >= Math.min(a.y, b.y) && point.y <= Math.max(a.y, b.y)) {
+      return { x: 0, y: Math.sign(b.y - a.y) };
+    }
+  }
+  return null;
+}
+
+// 4 位线的交叉以“上层线 + 深色隔离缝”表示非导通跨线，不画成相连。
+function drawWireCrossings(ctx, state, view, crossings, wireColor, oscillatingWires, pulse, viewport, frameBandCells) {
+  if (!crossings || crossings.length === 0) return;
+  const gap = 1.2;
+  const clears = [];
+  const paints = [];
+  for (const crossing of crossings) {
+    const over = state.wires[crossing.overWireId];
+    const under = state.wires[crossing.underWireId];
+    if (!over || !under) continue;
+    if (!isBandWire(over) && !isBandWire(under)) continue;
+    if (!pointVisible(crossing.point, viewport)) continue;
+    const screen = worldToScreen(crossing.point, view);
+    let halfX;
+    let halfY;
+    if (isBandWire(over)) {
+      halfX = WIRE_GRID / 2 + gap;
+      halfY = WIRE_GRID / 2 + gap;
+    } else {
+      const dir = wireDirectionAt(over, crossing.point);
+      if (dir && dir.x !== 0) {
+        halfX = WIRE_GRID / 2 + gap;
+        halfY = gap + 0.6;
+      } else {
+        halfX = gap + 0.6;
+        halfY = WIRE_GRID / 2 + gap;
+      }
+    }
+    const rect = {
+      x: screen.x - halfX * view.scale,
+      y: screen.y - halfY * view.scale,
+      w: halfX * 2 * view.scale,
+      h: halfY * 2 * view.scale
+    };
+    clears.push(rect);
+    paints.push({ wireId: crossing.overWireId, band: isBandWire(over), rect });
+  }
+  if (clears.length === 0) return;
+  ctx.save();
+  ctx.fillStyle = '#1b1b1b';
+  for (const rect of clears) {
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  }
+  ctx.restore();
+  // 只在本交叉矩形内重画上层线；避免同一条线在别处为上层时被整根重画，
+  // 覆盖本应处于下层隔离缝的交叉。
+  for (const paint of paints) {
+    const wire = state.wires[paint.wireId];
+    if (!wire) continue;
+    const color = oscillatingWires.has(paint.wireId) ? pulse.color : wireColor(paint.wireId);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(paint.rect.x, paint.rect.y, paint.rect.w, paint.rect.h);
+    ctx.clip();
+    if (paint.band) {
+      const cells = frameBandCells(wire);
+      if (cells) drawBandWire(ctx, view, cells, color, wire, { state });
+    } else {
+      const width = oscillatingWires.has(paint.wireId) ? pulse.width : WIRE_WIDTH;
+      strokePolyline(ctx, wire.points, view, color, width, null);
+    }
+    ctx.restore();
+  }
 }
 
 function wireWorldBounds(points) {
@@ -378,14 +614,71 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues
       if (!item.end || !pointVisible(item.point, viewport)) {
         continue;
       }
+      const band = isBandWire(wire);
       if (item.end.kind === 'free') {
-        openCircle(ctx, item.point, view, floatingValues?.wireHigh(wireId));
+        // 4 位线用整格宽带表示，悬空端不再画普通线的空心圆端点。
+        if (band) continue;
+        openCircle(ctx, item.point, view, floatingValues?.wireHigh(wireId), 4);
       } else if (item.end.kind === 'junction') {
         solidDot(ctx, item.point, view,
-          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId), 3);
+          oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId),
+          band ? Math.max(3, Math.min(7, WIRE_GRID * view.scale * 0.3)) : 3);
       }
     }
   }
+}
+
+// 4 位插头：宽侧四个 passive 管脚、窄侧总线接口；不使用草图阴影纹理。
+function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, scale) {
+  const h = size / 2;
+  // 宽侧边内收后，四个管脚齿长约为原先 0.48h 的 1/3（0.16h）。
+  const pinStubEnd = -h * 0.84;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(((rotation || 0) * Math.PI) / 2);
+  ctx.lineWidth = Math.max(1.4, size * 0.045);
+  ctx.strokeStyle = '#d6d6d6';
+  ctx.fillStyle = 'rgba(255,255,255,0.055)';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pinStubEnd, -h * 0.82);
+  ctx.lineTo(h * 0.54, -h * 0.48);
+  ctx.lineTo(h * 0.54, h * 0.48);
+  ctx.lineTo(pinStubEnd, h * 0.82);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 四个圆管脚到插头本体的短连线。
+  ctx.beginPath();
+  for (const ky of [-0.6, -0.2, 0.2, 0.6]) {
+    ctx.moveTo(-h, ky * h);
+    ctx.lineTo(pinStubEnd, ky * h);
+  }
+  ctx.stroke();
+  // 总线接口：右侧中央宽度对应 4 世界单位的开口，延伸到元件边界。
+  // 已接线时用该 4 位线颜色填充接头，并延续 bit0 侧棕色边。
+  if (wireColor) {
+    ctx.fillStyle = wireColor;
+    ctx.fillRect(h * 0.54, -h * 0.2, h * 0.46, h * 0.4);
+    const edgePixels = Math.max(1, Math.min(4, Number.isFinite(scale) ? scale : 1));
+    ctx.fillStyle = BAND_BIT0_EDGE_COLOR;
+    ctx.fillRect(h * 0.54,
+      wireReversed ? h * 0.2 - edgePixels : -h * 0.2,
+      h * 0.46, edgePixels);
+  } else {
+    ctx.fillStyle = '#171717';
+    ctx.beginPath();
+    ctx.rect(h * 0.54, -h * 0.2, h * 0.46, h * 0.4);
+    ctx.fill();
+    ctx.strokeStyle = '#9fb4c2';
+    ctx.beginPath();
+    ctx.moveTo(h * 0.54, -h * 0.2);
+    ctx.lineTo(h, -h * 0.2);
+    ctx.moveTo(h * 0.54, h * 0.2);
+    ctx.lineTo(h, h * 0.2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawGateSymbol(ctx, type, x, y, size, rotation) {
@@ -846,6 +1139,10 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.strokeStyle = on ? '#fff3b0' : '#777';
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.stroke();
+  } else if (component.type === 'PLUG4') {
+    drawPlug4Symbol(ctx, centerX, centerY, size, component.rotation || 0,
+      definitionOptions.plugWireColor || null,
+      definitionOptions.plugWireReversed === true, view.scale);
   } else {
     drawGateSymbol(ctx, component.type, centerX, centerY, size, component.rotation || 0);
   }
@@ -879,14 +1176,16 @@ export function drawComponentPreview(ctx, rect, component, evaluation, definitio
 }
 
 // 管脚形状：IN 空心圆，OUT 实心方块；形状本身表达方向，不依赖颜色。
-function drawPinShape(ctx, world, view, dir, high) {
+function drawPinShape(ctx, world, view, defOrDir, high, solidPassive = false) {
   const point = worldToScreen(world, view);
   const color = high ? PIN_HIGH_COLOR : '#e2e2e2';
+  const dir = typeof defOrDir === 'string' ? defOrDir : defOrDir && defOrDir.dir;
+  const passive = typeof defOrDir === 'object' && defOrDir ? Boolean(defOrDir.passive) : false;
   ctx.save();
-  if (dir === 'in') {
+  if (dir === 'in' || dir === 'passive' || passive) {
     ctx.beginPath();
     ctx.arc(point.x, point.y, PIN_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = high ? color : '#1b1b1b';
+    ctx.fillStyle = high || (passive && solidPassive) ? color : '#1b1b1b';
     ctx.fill();
     ctx.strokeStyle = color;
     ctx.lineWidth = PIN_STROKE_WIDTH;
@@ -1013,8 +1312,9 @@ function pinLabelsOverlap(entries, width, height) {
   return false;
 }
 
-function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues, viewport) {
+function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues, viewport, insertedPlugIds) {
   const labels = [];
+  const solidPins = [];
   ctx.save();
   ctx.font = PIN_LABEL_FONT;
   for (const componentId of Object.keys(state.components)) {
@@ -1024,9 +1324,15 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
     }
     const defs = componentPins(component, definitions) || [];
     for (const def of defs) {
+      if (def.width === 4) continue;
       const world = pinWorld(component, def.id, definitions);
       const high = previewValues ? previewValues[def.id] === 1 : Boolean(floatingValues?.pinHigh(componentId, def.id, def.dir));
-      drawPinShape(ctx, world, view, def.dir, high);
+      const solidPassive = Boolean(component.type === PLUG4_TYPE && insertedPlugIds && insertedPlugIds.has(componentId));
+      if (solidPassive) {
+        solidPins.push({ world, def, high });
+      } else {
+        drawPinShape(ctx, world, view, def, high, false);
+      }
       if (component.type !== 'CUSTOM' || !def.label) {
         continue;
       }
@@ -1042,6 +1348,10 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
         layout
       });
     }
+  }
+  // 已接 4 位线的插头圆点最后绘制，保证直接插入元件时不被他方空心脚覆盖。
+  for (const item of solidPins) {
+    drawPinShape(ctx, item.world, view, item.def, item.high, true);
   }
   ctx.restore();
   const hideAll = pinLabelsOverlap(labels, width, height);
@@ -1474,7 +1784,10 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
     for (const id of ids) {
       const wire = state.wires[id];
       if (!wire || !wireVisible(wire.points, viewport)) continue;
-      const coreWidth = oscillatingWires.has(id) ? pulse.width : WIRE_WIDTH;
+      const band = isBandWire(wire);
+      const coreWidth = band
+        ? Math.max(WIRE_GRID * view.scale, WIRE_WIDTH)
+        : (oscillatingWires.has(id) ? pulse.width : WIRE_WIDTH);
       strokePolyline(ctx, wire.points, view, color, coreWidth + extraWidth, null, wireBridges.get(id));
     }
   }
@@ -1587,6 +1900,16 @@ function drawRubber(ctx, view, rubber) {
 function drawWireDrag(ctx, view, drag) {
   if (!drag || !drag.points || drag.points.length < 2) {
     return;
+  }
+  if (drag.band && drag.status === 'valid') {
+    const cells = bandCellsForPoints(drag.points);
+    if (cells) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      drawBandWire(ctx, view, cells, WIRE_COLOR, drag);
+      ctx.restore();
+      return;
+    }
   }
   let color = PREVIEW;
   if (drag.status === 'invalid') {
@@ -1911,34 +2234,95 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   gridLines(ctx, view, width, height);
   drawFrames(ctx, state, view, overlay.selection, viewport);
 
+  // 正式线各绘制阶段只读共享本帧格子（包括无效路径的 null），拖动预览独立计算。
+  const cellsByWire = new Map();
+  function frameBandCells(wire) {
+    if (!cellsByWire.has(wire)) cellsByWire.set(wire, bandCellsForPoints(wire.points));
+    return cellsByWire.get(wire);
+  }
+
   function wireColor(wireId) {
     if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return PIN_HIGH_COLOR;
     return overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR;
   }
+  const defs = (ui || {}).definitions;
+  const insertedPlugIds = new Set();
+  for (const componentId of Object.keys(state.components)) {
+    const component = state.components[componentId];
+    if (!component || component.type !== PLUG4_TYPE) continue;
+    for (const otherId of Object.keys(state.components)) {
+      if (otherId === componentId) continue;
+      if (plugMatingPairs(component, state.components[otherId], defs).length === 4) {
+        insertedPlugIds.add(componentId);
+        break;
+      }
+    }
+  }
+  const plugWireVisuals = new Map();
+  for (const wireId of Object.keys(state.wires)) {
+    const wire = state.wires[wireId];
+    if (!wire || !isBandWire(wire)) continue;
+    for (const item of [
+      { side: 'A', end: wire.endA },
+      { side: 'B', end: wire.endB }
+    ]) {
+      if (!item.end || item.end.kind !== 'pin' || item.end.pinId !== PLUG4_BUS_PIN_ID) continue;
+      const component = state.components[item.end.componentId];
+      if (!component || component.type !== PLUG4_TYPE) continue;
+      plugWireVisuals.set(item.end.componentId, {
+        color: oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId),
+        reversed: plugLaneReversed(component, wire, item.side, defs)
+      });
+    }
+  }
   const wireBridges = getWireBridges(state);
   // 先画全部选中外沿与隔线，避免遮盖相邻导线的线芯。
   drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges, pulse, viewport);
+  // 先绘制全部线带填充，再统一绘制棕色 0 位边，避免 T 接点处后画线带的
+  // 填充盖住先画线带的棕色边。
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     if (!wireVisible(wire.points, viewport)) continue;
-    strokePolyline(ctx, wire.points, view, wireColor(wireId), WIRE_WIDTH, null, wireBridges.get(wireId));
+    if (isBandWire(wire)) {
+      const cells = frameBandCells(wire);
+      if (cells) drawBandFill(ctx, view, cells, wireColor(wireId), wire);
+    } else {
+      strokePolyline(ctx, wire.points, view, wireColor(wireId), WIRE_WIDTH, null, wireBridges.get(wireId));
+    }
   }
   for (const wireId of oscillatingWires) {
     const wire = state.wires[wireId];
     if (!wire || !wireVisible(wire.points, viewport)) continue;
-    strokePolyline(ctx, wire.points, view, pulse.color, pulse.width,
-      null, wireBridges.get(wireId));
+    if (isBandWire(wire)) {
+      const cells = frameBandCells(wire);
+      if (cells) drawBandFill(ctx, view, cells, pulse.color, wire);
+    } else {
+      strokePolyline(ctx, wire.points, view, pulse.color, pulse.width,
+        null, wireBridges.get(wireId));
+    }
   }
+  for (const wireId of Object.keys(state.wires)) {
+    const wire = state.wires[wireId];
+    if (!wire || !isBandWire(wire) || !wireVisible(wire.points, viewport)) continue;
+    const cells = frameBandCells(wire);
+    if (cells) drawBandEdge(ctx, view, cells, wire, { state });
+  }
+  drawWireCrossings(ctx, state, view, getWireCrossings(state), wireColor, oscillatingWires, pulse, viewport, frameBandCells);
   drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
 
-  const defs = (ui || {}).definitions;
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
     if (viewport && !boundsVisible(componentBounds(component, defs), viewport)) continue;
-    drawComponent(ctx, component, view, evaluation, { definitions: defs, clockPulseCount: overlay.clockPulseCount });
+    const plugVisual = plugWireVisuals.get(componentId);
+    drawComponent(ctx, component, view, evaluation, {
+      definitions: defs,
+      clockPulseCount: overlay.clockPulseCount,
+      plugWireColor: plugVisual ? plugVisual.color : null,
+      plugWireReversed: plugVisual ? plugVisual.reversed : false
+    });
   }
   if (view.scale >= PIN_MIN_SCALE) {
-    drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport);
+    drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport, insertedPlugIds);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
   drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId, floatingValues);

@@ -12,7 +12,7 @@ function connections(state, definitions) {
         if (end?.kind === 'pin') connectedPins.add(end.componentId + ':' + end.pinId);
       }
     }
-    cached = { components: state.components, definitions, connectedPins, netIdOfWire: null };
+    cached = { components: state.components, definitions, connectedPins, built: null };
     connectionCache.set(state.wires, cached);
   }
   return cached;
@@ -25,11 +25,18 @@ export function floatingSignalValues(state, evaluation, definitions, level = 1) 
       const key = componentId + ':' + pinId;
       const visible = level === 3 || level === 4 || (level === 2 && dir === 'out') ||
         (level >= 1 && level <= 3 && !cached.connectedPins.has(key));
-      return visible && evaluation?.pinValue?.[key] === 1;
+      if (!visible) return false;
+      if (dir === 'passive') {
+        if (!cached.built) cached.built = buildNets(state, { definitions });
+        const netId = cached.built.netIdOfPin[key];
+        return netId !== undefined && evaluation?.netValue?.[netId] === 1;
+      }
+      return evaluation?.pinValue?.[key] === 1;
     },
     wireHigh(wireId) {
-      if (!cached.netIdOfWire) cached.netIdOfWire = buildNets(state, { definitions }).netIdOfWire;
-      return evaluation?.netValue?.[cached.netIdOfWire[wireId]] === 1;
+      if (!cached.built) cached.built = buildNets(state, { definitions });
+      const ids = cached.built.netIdsOfWire?.[wireId] || [cached.built.netIdOfWire[wireId]];
+      return ids.some(id => id !== undefined && evaluation?.netValue?.[id] === 1);
     },
     portHigh(annotation) {
       if (!annotation) return false;

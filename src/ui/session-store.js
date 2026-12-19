@@ -3,8 +3,16 @@
 // 真正的旧写入防护由这里的 readwrite 事务检查 owner + revision 完成。
 import { PACKED_INTERNAL_FORMAT, dehydrateInternalEntry } from './compact-evaluation.js';
 
-export const SESSION_SCHEMA_VERSION = 3;
-export const LIBRARY_SCHEMA_VERSION = 1;
+export const SESSION_SCHEMA_VERSION = 4;
+export const LIBRARY_SCHEMA_VERSION = 2;
+export const LEGACY_SESSION_SCHEMA_VERSIONS = Object.freeze([3]);
+export const LEGACY_LIBRARY_SCHEMA_VERSIONS = Object.freeze([1]);
+export function isSupportedSessionSchemaVersion(value) {
+  return value === SESSION_SCHEMA_VERSION || LEGACY_SESSION_SCHEMA_VERSIONS.includes(value);
+}
+export function isSupportedLibrarySchemaVersion(value) {
+  return value === LIBRARY_SCHEMA_VERSION || LEGACY_LIBRARY_SCHEMA_VERSIONS.includes(value);
+}
 export const SESSION_DB_NAME = 'my-circuit-session';
 export const SESSION_STORE = 'session';
 export const OWNER_LEASE_MS = 6000;
@@ -560,7 +568,7 @@ export function createSessionStore(options = {}) {
           return;
         }
         if (clearDefinitions) {
-          if (library && library.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+          if (library && !isSupportedLibrarySchemaVersion(library.schemaVersion)) {
             settle({ ok: false, reason: 'INCOMPATIBLE_LIBRARY' });
             transaction.abort();
             return;
@@ -768,7 +776,7 @@ export function createSessionStore(options = {}) {
           fail('NOT_OWNER', owner || null);
           return;
         }
-        if (library && library.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+        if (library && !isSupportedLibrarySchemaVersion(library.schemaVersion)) {
           fail('INCOMPATIBLE_LIBRARY');
           return;
         }
@@ -780,7 +788,7 @@ export function createSessionStore(options = {}) {
           fail('CORRUPT_LIBRARY');
           return;
         }
-        if (session && session.schemaVersion !== SESSION_SCHEMA_VERSION) {
+        if (session && !isSupportedSessionSchemaVersion(session.schemaVersion)) {
           fail('INCOMPATIBLE_SESSION');
           return;
         }
@@ -912,7 +920,7 @@ export function createSessionStore(options = {}) {
           fail('NOT_OWNER', owner || null);
           return;
         }
-        if (library && library.schemaVersion !== LIBRARY_SCHEMA_VERSION) {
+        if (library && !isSupportedLibrarySchemaVersion(library.schemaVersion)) {
           fail('INCOMPATIBLE_LIBRARY');
           return;
         }
@@ -921,7 +929,7 @@ export function createSessionStore(options = {}) {
           fail('CORRUPT_LIBRARY');
           return;
         }
-        if (session && session.schemaVersion !== SESSION_SCHEMA_VERSION) {
+        if (session && !isSupportedSessionSchemaVersion(session.schemaVersion)) {
           fail('INCOMPATIBLE_SESSION');
           return;
         }
