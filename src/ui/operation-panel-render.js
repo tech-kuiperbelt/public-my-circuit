@@ -4,6 +4,7 @@ import { CELL, WIRE_GRID } from '../core/geometry.js';
 import { OBJECT_LABEL_FONT_SIZE } from './object-labels.js';
 import { getDefinition } from '../core/definition-source.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
+import { SEVEN_SEG_ALL_PIN_IDS } from './seven-segment-layout.js';
 import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
 import { componentPreviewProjection, drawComponentPreview, worldToScreen } from './view.js';
 
@@ -79,9 +80,11 @@ export function operationPanelSymbolSignature(component, evaluation, definitions
   const definition = component.type === 'CUSTOM' ? getDefinition(definitions, component.definitionId) : null;
   const lamps = component.type === 'LAMP'
     ? evaluation?.lampOn?.[component.id]
-    : component.type === 'LAMP4'
+    : component.type === 'LAMP4' || component.type === 'HEX_DISPLAY'
       ? [0, 1, 2, 3].map(index => evaluation?.pinValue?.[`${component.id}:in${index}`])
-      : null;
+      : component.type === '7SEG_DISPLAY'
+        ? SEVEN_SEG_ALL_PIN_IDS.map(pinId => evaluation?.pinValue?.[`${component.id}:${pinId}`])
+        : null;
   return JSON.stringify([
     component.type, component.rotation, component.on, component.bits, component.definitionId,
     definition ? [definition.name, definition.icon, definition.iconBadge, definition.size] : null,

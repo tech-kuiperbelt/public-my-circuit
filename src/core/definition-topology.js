@@ -167,8 +167,8 @@ export function compileDefinitionTopology(definition, definitions) {
     if (component.type === 'LAMP') {
       lampIds.push(id);
       componentSpecs.push({ id, kind: 'lamp', type: 'LAMP', inKey: id + ':in' });
-    } else if (component.type === 'LAMP4') {
-      componentSpecs.push({ id, kind: 'lamp4', type: 'LAMP4', inKeys });
+    } else if (component.type === 'LAMP4' || component.type === '7SEG_DISPLAY' || component.type === 'HEX_DISPLAY') {
+      componentSpecs.push({ id, kind: 'observer', type: component.type, inKeys });
     } else if (GATES.has(component.type)) {
       outIds.push(id);
       const spec = {

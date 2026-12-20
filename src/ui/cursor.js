@@ -243,6 +243,33 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
+  if (type === '7SEG_DISPLAY' || type === 'HEX_DISPLAY') {
+    withGlyph(ctx, function (g) {
+      g.strokeRect(5, 3, 14, 18);
+      g.beginPath();
+      g.moveTo(8.5, 6);
+      g.lineTo(14.8, 6);
+      g.moveTo(8, 12);
+      g.lineTo(14.3, 12);
+      g.moveTo(7.5, 18);
+      g.lineTo(13.8, 18);
+      g.moveTo(15.2, 6.8);
+      g.lineTo(14.6, 11.2);
+      g.moveTo(14.4, 12.8);
+      g.lineTo(13.8, 17.2);
+      g.moveTo(8, 6.8);
+      g.lineTo(7.4, 11.2);
+      g.moveTo(7.2, 12.8);
+      g.lineTo(6.6, 17.2);
+      g.stroke();
+      if (type === '7SEG_DISPLAY') {
+        g.beginPath();
+        g.arc(16.6, 17.8, 1.1, 0, Math.PI * 2);
+        g.fill();
+      }
+    });
+    return true;
+  }
   if (type === 'PLUG4') {
     withGlyph(ctx, function (g) {
       g.beginPath();
@@ -437,7 +464,8 @@ export function itemCursor(type) {
     ctx.fillText(label, size / 2, size / 2 + 1);
   }
 
-  if (type === 'TOGGLE4' || type === 'LAMP4' || type === 'PLUG4') {
+  if (type === 'TOGGLE4' || type === 'LAMP4' || type === 'PLUG4' || type === 'HEX_DISPLAY') {
+    const badge = type === 'HEX_DISPLAY' ? 'H' : '4';
     // 与自定义元件角标一致：右上角浅蓝底、描边和深色文字。
     ctx.save();
     roundedRect(ctx, 16, 2, 14, 14, 3);
@@ -453,7 +481,7 @@ export function itemCursor(type) {
     ctx.font = '800 9px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('4', 23, 9.5);
+    ctx.fillText(badge, 23, 9.5);
     ctx.restore();
   }
 

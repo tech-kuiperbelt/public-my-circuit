@@ -10,6 +10,8 @@ export const ENTITY_TYPES = Object.freeze([
   'OR',
   'LAMP',
   'LAMP4',
+  '7SEG_DISPLAY',
+  'HEX_DISPLAY',
   'PLUG4'
 ]);
 

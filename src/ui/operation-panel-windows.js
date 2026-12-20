@@ -2,6 +2,11 @@ import { resolveControlScene } from '../core/instance-control.js';
 import { operationPanelItems, operationPanelRows } from './operation-panel-layout.js';
 import { getDefinition } from '../core/definition-source.js';
 import {
+  SEVEN_SEG_ALL_PIN_IDS,
+  isLedDisplayType,
+  readDisplayState
+} from './seven-segment-layout.js';
+import {
   OPERATION_PANEL_LABEL_WIDTH,
   OPERATION_PANEL_LABEL_FONT,
   OPERATION_PANEL_LABEL_COLOR,
@@ -140,7 +145,9 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         gridRow: String(item.row + 1),
         gridColumn: String(item.column + 2)
       });
-      if (component.type === 'LAMP' || component.type === 'LAMP4') cell.setAttribute('role', 'img');
+      if (component.type === 'LAMP' || component.type === 'LAMP4' || isLedDisplayType(component.type)) {
+        cell.setAttribute('role', 'img');
+      }
       const canvas = document.createElement('canvas');
       canvas.className = 'operation-window-symbol';
       canvas.setAttribute('aria-hidden', 'true');
@@ -204,6 +211,13 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         return value === 1 ? '1' : value === 0 ? '0' : '未知';
       });
       cell.setAttribute('aria-label', `${label}: ${bits.join(' ')}`);
+    } else if (component.type === 'HEX_DISPLAY') {
+      const { hex } = readDisplayState(component, evaluation);
+      cell.setAttribute('aria-label', `${label}: ${hex}`);
+    } else if (component.type === '7SEG_DISPLAY') {
+      const { segments } = readDisplayState(component, evaluation);
+      const lit = SEVEN_SEG_ALL_PIN_IDS.filter(id => segments[id] === 1).map(id => id.toUpperCase());
+      cell.setAttribute('aria-label', `${label}: ${lit.length ? lit.join(' ') : '熄灭'}`);
     }
   }
   function render() {

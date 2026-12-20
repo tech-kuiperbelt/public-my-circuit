@@ -39,7 +39,10 @@ export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
 });
 
 const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
-const ALL_TYPES = new Set(['CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'LAMP', 'LAMP4', 'PLUG4', 'CUSTOM']);
+const ALL_TYPES = new Set([
+  'CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY',
+  'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'PLUG4', 'CUSTOM'
+]);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 function isObject(value) {
@@ -1185,7 +1188,7 @@ export function validateOperationPanel(panel, circuit) {
   const ids = new Set(), cells = new Set();
   for (const item of panel.items) {
     const c = circuit?.components?.[item?.componentId];
-    if (!c || !['TOGGLE','TOGGLE4','BUTTON','LAMP','LAMP4','CUSTOM'].includes(c.type) || ids.has(c.id) ||
+    if (!c || !['TOGGLE', 'TOGGLE4', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'CUSTOM'].includes(c.type) || ids.has(c.id) ||
         !Number.isSafeInteger(item.row) || item.row < 0 || !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= panel.columns) return false;
     const key = item.row + ':' + item.column;
     if (cells.has(key)) return false;

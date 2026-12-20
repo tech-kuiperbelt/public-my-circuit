@@ -25,7 +25,19 @@ export function componentDefinition(component, definitions) {
   return getDefinition(definitions, component.definitionId);
 }
 
+export const COMPONENT_SIZES = Object.freeze({
+  '7SEG_DISPLAY': Object.freeze({ rows: 2, cols: 1 }),
+  HEX_DISPLAY: Object.freeze({ rows: 2, cols: 1 })
+});
+
 export function componentSize(component, definitions) {
+  if (!component) {
+    return { rows: 1, cols: 1 };
+  }
+  if (component.type !== 'CUSTOM') {
+    const fixed = COMPONENT_SIZES[component.type];
+    return fixed ? { rows: fixed.rows, cols: fixed.cols } : { rows: 1, cols: 1 };
+  }
   const definition = componentDefinition(component, definitions);
   const rows = definition && definition.size && Number.isInteger(definition.size.rows) && definition.size.rows > 0
     ? definition.size.rows
@@ -168,6 +180,23 @@ export const COMPONENT_PINS = Object.freeze({
     dir: 'in',
     offset: Object.freeze({ x: 0, y: (index + 1) * 4 })
   }))),
+  '7SEG_DISPLAY': Object.freeze([
+    Object.freeze({ id: 'a', label: 'A', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 4 }) }),
+    Object.freeze({ id: 'b', label: 'B', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 8 }) }),
+    Object.freeze({ id: 'c', label: 'C', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 12 }) }),
+    Object.freeze({ id: 'd', label: 'D', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 16 }) }),
+    Object.freeze({ id: 'e', label: 'E', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 24 }) }),
+    Object.freeze({ id: 'f', label: 'F', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 28 }) }),
+    Object.freeze({ id: 'g', label: 'G', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 32 }) }),
+    Object.freeze({ id: 'dp', label: 'DP', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 36 }) })
+  ]),
+  HEX_DISPLAY: Object.freeze([0, 1, 2, 3].map(index => Object.freeze({
+    id: 'in' + index,
+    label: 'D' + index,
+    dir: 'in',
+    side: 'left',
+    offset: Object.freeze({ x: 0, y: (index + 1) * 4 })
+  }))),
   PLUG4: Object.freeze([
     ...[0, 1, 2, 3].map(index => Object.freeze({
       id: 'bit' + index,
@@ -206,15 +235,15 @@ export function rotateOffset(offset, steps) {
   return { x, y };
 }
 
-// 实例的轴对齐世界矩形。CUSTOM 使用定义 R×C；奇数次旋转交换宽高。
+// 实例的轴对齐世界矩形。CUSTOM 使用定义 R×C，多格系统元件查 COMPONENT_SIZES；奇数次旋转交换宽高。
 export function componentBounds(component, definitions) {
   if (!component) return null;
   const x = component.cx * CELL;
   const y = component.cy * CELL;
-  if (component.type !== 'CUSTOM') {
+  const size = componentSize(component, definitions);
+  if (size.rows === 1 && size.cols === 1) {
     return { x, y, w: CELL, h: CELL };
   }
-  const size = componentSize(component, definitions);
   const rotation = ((component.rotation || 0) % 4 + 4) % 4;
   const odd = rotation % 2 === 1;
   return {
@@ -253,11 +282,13 @@ export function pinWorld(instance, pinId, definitions) {
     throw new Error('unknown pin: ' + instance.type + '.' + pinId);
   }
   const origin = cellToWorld(instance.cx, instance.cy);
+  const size = componentSize(instance, definitions);
   if (instance.type !== 'CUSTOM') {
-    const offset = rotateOffset(pin.offset, instance.rotation || 0);
+    const offset = size.rows === 1 && size.cols === 1
+      ? rotateOffset(pin.offset, instance.rotation || 0)
+      : rotatePointInRect(pin.offset, size.cols * CELL, size.rows * CELL, instance.rotation || 0);
     return { x: origin.x + offset.x, y: origin.y + offset.y };
   }
-  const size = componentSize(instance, definitions);
   const width = size.cols * CELL;
   const height = size.rows * CELL;
   let base = pin.offset;

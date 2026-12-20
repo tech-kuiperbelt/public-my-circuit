@@ -433,7 +433,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         pinValue[spec.inKey] = 0;
         continue;
       }
-      if (spec.kind === 'lamp4') {
+      if (spec.kind === 'observer') {
         const inKeys = spec.inKeys;
         for (let j = 0; j < inKeys.length; j += 1) {
           pinValue[inKeys[j]] = 0;

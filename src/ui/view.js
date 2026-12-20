@@ -4,6 +4,12 @@ import { floatingSignalValues } from './floating-signals.js';
 import { drawObjectLabels } from './object-labels.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
 import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
+import {
+  SEVEN_SEG_IDS,
+  displayLayoutForType,
+  isLedDisplayType,
+  readDisplayState
+} from './seven-segment-layout.js';
 // 职责：世界/屏幕坐标换算（纯函数）+ Canvas 渲染。
 import {
   CELL,
@@ -954,6 +960,68 @@ function drawComponentName(ctx, label, rect) {
   ctx.restore();
 }
 
+function drawLedDisplay(ctx, rect, component, evaluation, scale) {
+  const layout = displayLayoutForType(component.type);
+  const { segments } = readDisplayState(component, evaluation);
+  const rotation = ((component.rotation || 0) % 4 + 4) % 4;
+  const localW = CELL;
+  const localH = CELL * 2;
+  const highDetail = scale >= 1.4;
+  const litFill = highDetail ? '#ffe8e8' : '#ff4545';
+  const litStroke = '#ff2222';
+  const unlitFill = '#2a1b1b';
+
+  ctx.save();
+  ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  ctx.rotate(rotation * Math.PI / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-localW / 2, -localH / 2);
+
+  function tracePoly(points) {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i += 1) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.closePath();
+  }
+
+  // 先画所有熄灭段（无发光阴影），再画所有点亮段，避免阴影遮挡或状态切换开销。
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = unlitFill;
+  for (const id of SEVEN_SEG_IDS) {
+    if (segments[id] === 1) continue;
+    tracePoly(layout.polygons[id]);
+    ctx.fill();
+  }
+  if (layout.dp && segments.dp !== 1) {
+    ctx.beginPath();
+    ctx.arc(layout.dp.x, layout.dp.y, layout.dp.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.shadowColor = '#ff1a1a';
+  ctx.shadowBlur = Math.max(2, Math.min(18, scale * 2.4));
+  ctx.fillStyle = litFill;
+  ctx.strokeStyle = litStroke;
+  ctx.lineWidth = 0.55;
+  ctx.lineJoin = 'round';
+  for (const id of SEVEN_SEG_IDS) {
+    if (segments[id] !== 1) continue;
+    tracePoly(layout.polygons[id]);
+    ctx.fill();
+    if (highDetail) ctx.stroke();
+  }
+  if (layout.dp && segments.dp === 1) {
+    ctx.beginPath();
+    ctx.arc(layout.dp.x, layout.dp.y, layout.dp.r, 0, Math.PI * 2);
+    ctx.fill();
+    if (highDetail) ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawComponent(ctx, component, view, evaluation, definitionOptions = {}) {
   const rect = componentScreenBounds(component, view, { definitions: definitionOptions.definitions });
   const origin = { x: rect.x, y: rect.y };
@@ -972,6 +1040,8 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     tint = '#2b3345';
   } else if (component.type === 'LAMP' || component.type === 'LAMP4') {
     tint = '#322e24';
+  } else if (isLedDisplayType(component.type)) {
+    tint = '#141416';
   } else if (component.type === 'CUSTOM') {
     tint = '#252c33';
   }
@@ -1132,6 +1202,8 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.strokeStyle = on ? '#fff3b0' : '#777';
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.stroke();
+  } else if (isLedDisplayType(component.type)) {
+    drawLedDisplay(ctx, rect, component, evaluation, view.scale);
   } else if (component.type === 'PLUG4') {
     drawPlug4Symbol(ctx, centerX, centerY, size, component.rotation || 0,
       definitionOptions.plugWireColor || null,
