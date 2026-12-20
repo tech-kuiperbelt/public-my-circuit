@@ -28,6 +28,7 @@ import {
   plugLaneReversed
 } from '../core/band.js';
 import {
+  bandBodyRuns,
   bandEdgeGeometry,
   bandRunOffsetPoints,
   bandSideNormal,
@@ -205,6 +206,32 @@ function strokePolyline(ctx, points, view, color, width, dash, bridges) {
 
 const BAND_BIT0_EDGE_COLOR = '#9c6b3f';
 
+function strokeWorldPath(ctx, view, points) {
+  if (!points || points.length < 2) return;
+  ctx.beginPath();
+  const first = worldToScreen(points[0], view);
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < points.length; i += 1) {
+    const point = worldToScreen(points[i], view);
+    ctx.lineTo(point.x, point.y);
+  }
+  ctx.stroke();
+}
+
+function bandTwistCrossPoints(twist, offset) {
+  const normal = bandSideNormal(twist.segment.d, twist.sideBefore);
+  return {
+    primary: [
+      { x: twist.entry.x + normal.x * offset, y: twist.entry.y + normal.y * offset },
+      { x: twist.exit.x - normal.x * offset, y: twist.exit.y - normal.y * offset }
+    ],
+    secondary: [
+      { x: twist.entry.x - normal.x * offset, y: twist.entry.y - normal.y * offset },
+      { x: twist.exit.x + normal.x * offset, y: twist.exit.y + normal.y * offset }
+    ]
+  };
+}
+
 function drawBandBit0Edge(ctx, view, wire, edgeOptions = {}) {
   if (!wire || !Array.isArray(wire.points) || wire.points.length < 2) return;
   const { edgeWidth, offset, runs, twists } = bandEdgeGeometry(wire, edgeOptions.state, view.scale || 1);
@@ -216,51 +243,16 @@ function drawBandBit0Edge(ctx, view, wire, edgeOptions = {}) {
   ctx.miterLimit = 4;
   for (const run of runs) {
     if (run.points.length < 2) continue;
-    const path = bandRunOffsetPoints(run.points, offset, run.side);
-    if (!path || path.length < 2) continue;
-    ctx.beginPath();
-    const first = worldToScreen(path[0], view);
-    ctx.moveTo(first.x, first.y);
-    for (let i = 1; i < path.length; i += 1) {
-      const point = worldToScreen(path[i], view);
-      ctx.lineTo(point.x, point.y);
-    }
-    ctx.stroke();
+    strokeWorldPath(ctx, view, bandRunOffsetPoints(run.points, offset, run.side));
   }
   for (const twist of twists) {
-    const normal = bandSideNormal(twist.segment.d, twist.sideBefore);
-    const entryEdge = {
-      x: twist.entry.x + normal.x * offset,
-      y: twist.entry.y + normal.y * offset
-    };
-    const exitEdge = {
-      x: twist.exit.x - normal.x * offset,
-      y: twist.exit.y - normal.y * offset
-    };
-    const entryOther = {
-      x: twist.entry.x - normal.x * offset,
-      y: twist.entry.y - normal.y * offset
-    };
-    const exitOther = {
-      x: twist.exit.x + normal.x * offset,
-      y: twist.exit.y + normal.y * offset
-    };
-    const a = worldToScreen(entryEdge, view);
-    const b = worldToScreen(exitEdge, view);
-    const c = worldToScreen(entryOther, view);
-    const d = worldToScreen(exitOther, view);
+    const { primary, secondary } = bandTwistCrossPoints(twist, offset);
     ctx.save();
     ctx.strokeStyle = 'rgba(12,18,15,0.34)';
     ctx.lineWidth = Math.max(1, edgeWidth * 0.55);
-    ctx.beginPath();
-    ctx.moveTo(c.x, c.y);
-    ctx.lineTo(d.x, d.y);
-    ctx.stroke();
+    strokeWorldPath(ctx, view, secondary);
     ctx.restore();
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+    strokeWorldPath(ctx, view, primary);
   }
   ctx.restore();
 }
@@ -1771,45 +1763,24 @@ function drawPortAnnotations(ctx, view, annotations, selectedPortId, hoverPin, h
 }
 
 // 4 位线选中时只沿带体两侧描边：butt 端帽不向两端延伸，也不画端面封口。
-function drawBandSelectionStroke(ctx, state, view, wire, color, lineWidth, offset) {
-  if (!wire || !Array.isArray(wire.points) || wire.points.length < 2) return;
-  const { runs, twists } = bandEdgeGeometry(wire, state, view.scale || 1, {
-    edgeWidth: lineWidth,
-    offset,
-    junctionTrim: 'body'
-  });
+function drawBandSelectionStroke(ctx, view, geometry, color, lineWidth, offset) {
+  if (!geometry) return;
+  const { runs, twists } = geometry;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'miter';
   ctx.miterLimit = 4;
-  function strokePath(points) {
-    if (!points || points.length < 2) return;
-    ctx.beginPath();
-    const first = worldToScreen(points[0], view);
-    ctx.moveTo(first.x, first.y);
-    for (let i = 1; i < points.length; i += 1) {
-      const point = worldToScreen(points[i], view);
-      ctx.lineTo(point.x, point.y);
-    }
-    ctx.stroke();
-  }
   for (const run of runs) {
     if (run.points.length < 2) continue;
-    strokePath(bandRunOffsetPoints(run.points, offset, run.side));
-    strokePath(bandRunOffsetPoints(run.points, offset, flipLaneSide(run.side)));
+    strokeWorldPath(ctx, view, bandRunOffsetPoints(run.points, offset, run.side));
+    strokeWorldPath(ctx, view, bandRunOffsetPoints(run.points, offset, flipLaneSide(run.side)));
   }
   for (const twist of twists) {
-    const normal = bandSideNormal(twist.segment.d, twist.sideBefore);
-    strokePath([
-      { x: twist.entry.x + normal.x * offset, y: twist.entry.y + normal.y * offset },
-      { x: twist.exit.x - normal.x * offset, y: twist.exit.y - normal.y * offset }
-    ]);
-    strokePath([
-      { x: twist.entry.x - normal.x * offset, y: twist.entry.y - normal.y * offset },
-      { x: twist.exit.x + normal.x * offset, y: twist.exit.y + normal.y * offset }
-    ]);
+    const { primary, secondary } = bandTwistCrossPoints(twist, offset);
+    strokeWorldPath(ctx, view, primary);
+    strokeWorldPath(ctx, view, secondary);
   }
   ctx.restore();
 }
@@ -1831,6 +1802,13 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
   const bandHalf = WIRE_GRID / 2;
   const bandCyanOffset = bandHalf + (bandGapWidth + bandCyanWidth / 2) / scale;
   const bandGapOffset = bandHalf + bandGapWidth / 2 / scale;
+  const visibleBandGeometries = [];
+  for (const id of ids) {
+    const wire = state.wires[id];
+    if (!wire || !isBandWire(wire) || !wireVisible(wire.points, viewport)) continue;
+    if (!Array.isArray(wire.points) || wire.points.length < 2) continue;
+    visibleBandGeometries.push(bandBodyRuns(wire, state));
+  }
   // 先画完所有外沿，避免后一条线的外沿盖住相邻选中线的隔线。
   function drawLayer(color, extraWidth) {
     for (const id of ids) {
@@ -1841,10 +1819,8 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
     }
   }
   function drawBandLayer(color, lineWidth, offset) {
-    for (const id of ids) {
-      const wire = state.wires[id];
-      if (!wire || !isBandWire(wire) || !wireVisible(wire.points, viewport)) continue;
-      drawBandSelectionStroke(ctx, state, view, wire, color, lineWidth, offset);
+    for (const geometry of visibleBandGeometries) {
+      drawBandSelectionStroke(ctx, view, geometry, color, lineWidth, offset);
     }
   }
   drawLayer(WIRE_SELECTION_COLOR, 6);

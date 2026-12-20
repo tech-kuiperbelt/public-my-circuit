@@ -156,28 +156,30 @@ function hostEdgeNormal(host, point) {
   return null;
 }
 
-function junctionEdgeTrim(state, wire, side, offset) {
+function junctionBandHost(state, wire, side) {
   if (!state || !state.wires || !wire || !Array.isArray(wire.points) || wire.points.length < 2) return null;
   const end = side === 'A' ? wire.endA : wire.endB;
   if (!end || end.kind !== 'junction') return null;
   const host = state.wires[end.wireId];
   if (!host || !isBandWire(host) || !Array.isArray(host.points) || host.points.length < 2) return null;
+  return { end, host };
+}
+
+function junctionEdgeTrim(state, wire, side, offset) {
+  const junction = junctionBandHost(state, wire, side);
+  if (!junction) return null;
   const from = side === 'A' ? wire.points[0] : wire.points[wire.points.length - 2];
   const to = side === 'A' ? wire.points[1] : wire.points[wire.points.length - 1];
   const dx = Math.sign(to.x - from.x);
   const dy = Math.sign(to.y - from.y);
   if ((dx === 0 && dy === 0) || (dx !== 0 && dy !== 0)) return null;
-  const normal = hostEdgeNormal(host, end.point);
+  const normal = hostEdgeNormal(junction.host, junction.end.point);
   if (!normal) return null;
   return (normal.x * dx + normal.y * dy) * offset;
 }
 
 function junctionBodyTrim(state, wire, side) {
-  if (!state || !state.wires || !wire || !Array.isArray(wire.points) || wire.points.length < 2) return null;
-  const end = side === 'A' ? wire.endA : wire.endB;
-  if (!end || end.kind !== 'junction') return null;
-  const host = state.wires[end.wireId];
-  if (!host || !isBandWire(host) || !Array.isArray(host.points) || host.points.length < 2) return null;
+  if (!junctionBandHost(state, wire, side)) return null;
   // 选中描边在带体外侧，T 接点处收在宿主带体边缘，不伸入宿主带内。
   return side === 'A' ? WIRE_GRID / 2 : -WIRE_GRID / 2;
 }
@@ -193,6 +195,14 @@ function bandTrims(wire, state, compute) {
   return trims;
 }
 
+export function bandBodyRuns(wire, state) {
+  if (!wire || !Array.isArray(wire.points) || wire.points.length < 2) {
+    return { runs: [], twists: [] };
+  }
+  const trims = bandTrims(wire, state, junctionBodyTrim);
+  return buildBandEdgeRuns(wire.points, laneSideOf(wire), wireTwists(wire), trims);
+}
+
 export function bandEdgeGeometry(wire, state, scale, options = {}) {
   const edgeWidth = Number.isFinite(options.edgeWidth)
     ? options.edgeWidth
@@ -200,10 +210,14 @@ export function bandEdgeGeometry(wire, state, scale, options = {}) {
   const offset = Number.isFinite(options.offset)
     ? options.offset
     : Math.max(0, WIRE_GRID / 2 - edgeWidth / scale / 2);
-  const trims = options.junctionTrim === 'body'
-    ? bandTrims(wire, state, junctionBodyTrim)
-    : bandTrims(wire, state, (s, w, side) => junctionEdgeTrim(s, w, side, offset));
-  const { runs, twists } = buildBandEdgeRuns(wire.points, laneSideOf(wire), wireTwists(wire), trims);
+  const { runs, twists } = options.junctionTrim === 'body'
+    ? bandBodyRuns(wire, state)
+    : buildBandEdgeRuns(
+      wire.points,
+      laneSideOf(wire),
+      wireTwists(wire),
+      bandTrims(wire, state, (s, w, side) => junctionEdgeTrim(s, w, side, offset))
+    );
   return { edgeWidth, offset, runs, twists };
 }
 

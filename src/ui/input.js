@@ -175,6 +175,15 @@ function hitWire(state, view, screen) {
   return best;
 }
 
+function nearestDraggableWireEnd(state, view, world) {
+  const freeEnd = nearestFreeEnd(state, view, world);
+  const junctionEnd = nearestJunctionEnd(state, view, world);
+  if (junctionEnd && (!freeEnd || junctionEnd.dist <= freeEnd.dist)) {
+    return { end: junctionEnd, sourceKind: 'junction' };
+  }
+  return freeEnd ? { end: freeEnd, sourceKind: 'free' } : null;
+}
+
 export function attachInput(options) {
   const canvas = options.canvas;
   const app = options.app;
@@ -417,10 +426,6 @@ export function attachInput(options) {
     return activeWireWidth();
   }
 
-  function snapActiveWirePoint(point, width = activeWireWidth()) {
-    return snapPointByWidth(point, width);
-  }
-
   function hasIncompatibleWireTarget(state, view, world, width, definitions) {
     const other = width === 4 ? 1 : 4;
     if (nearestPin(state, view, world, { definitions, width: other })) return true;
@@ -478,7 +483,7 @@ export function attachInput(options) {
       setPinHover(target.kind === 'pin' ? target : null, screen);
     } else {
       // 从管脚/线身拖向空白处：按真实布线结果预览，松手后创建悬空线。
-      const freePoint = snapActiveWirePoint(cursor, width);
+      const freePoint = snapToWireGridPoint(cursor, width);
       const preview = previewCreateAnchoredFreeWire(state, armed.start, freePoint, {
         definitions: app.getDefinitions(),
         width
@@ -687,17 +692,13 @@ export function attachInput(options) {
 
   function freeDrawCommand(state, start, target, definitions, preview) {
     const width = activeWireWidth();
-    if (target.kind === 'pin') {
+    if (target.kind === 'pin' || target.kind === 'junction') {
       const command = preview ? previewCreateAnchoredFreeWire : createAnchoredFreeWire;
       return command(state, target.anchor, start, { definitions, width });
     }
     if (target.kind === 'end') {
       const command = preview ? previewExtendFreeWire : extendFreeWire;
       return command(state, target.wireId, target.side, start, { definitions });
-    }
-    if (target.kind === 'junction') {
-      const command = preview ? previewCreateAnchoredFreeWire : createAnchoredFreeWire;
-      return command(state, target.anchor, start, { definitions, width });
     }
     const command = preview ? previewCreateFreeWire : createFreeWire;
     return command(state, start, target.point, { definitions, width });
@@ -717,7 +718,15 @@ export function attachInput(options) {
     const state = app.getState();
     const definitions = app.getDefinitions();
     const target = freeDrawTarget(state, freeDraw.start, screen, definitions);
-    const signature = [target.kind, target.wireId, target.side, target.point.x, target.point.y].join(':');
+    const signature = [
+      target.kind,
+      target.anchor?.componentId,
+      target.anchor?.pinId,
+      target.wireId,
+      target.side,
+      target.point.x,
+      target.point.y
+    ].join(':');
     if (signature === freeDraw.signature) {
       return;
     }
@@ -726,13 +735,14 @@ export function attachInput(options) {
     const result = freeDrawCommand(state, freeDraw.start, target, definitions, true);
     // 锚定悬空线按宿主→空白返回，画线预览按用户的拖动方向显示。
     const points = result.ok
-      ? (target.kind === 'junction' ? result.points.slice().reverse() : result.points)
+      ? (target.kind === 'junction' || target.kind === 'pin' ? result.points.slice().reverse() : result.points)
       : rubberPoints(freeDraw.start, target.point);
     app.overlay.rubber = {
       points,
       status: result.ok ? 'valid' : 'invalid'
     };
     setHover(target.kind === 'free' ? null : target.point);
+    setPinHover(target.kind === 'pin' ? target.anchor : null, screen);
     app.render();
   }
 
@@ -742,6 +752,7 @@ export function attachInput(options) {
     app.overlay.rubber = null;
     app.overlay.wireStart = null;
     setHover(null);
+    setPinHover(null);
     if (!draw) {
       app.render();
       return;
@@ -1153,11 +1164,19 @@ export function attachInput(options) {
   }
 
   function cancelCopyForModeChange(nextMode) {
-    if (nextMode !== 'select') cancelLabelDrag();
+    let redraw = false;
+    if (nextMode !== 'select') {
+      cancelLabelDrag();
+      if (hoverEndpointKey || app.overlay.hoverEndpoint) {
+        hoverEndpointKey = '';
+        app.overlay.hoverEndpoint = null;
+        redraw = true;
+      }
+    }
     const mode = app.getMode();
-    if (nextMode === mode || copySession.phase === 'idle') return false;
-    if (copySession.phase === 'pending' || mode === 'copy') return clearCopyInteraction();
-    return false;
+    if (nextMode === mode || copySession.phase === 'idle') return redraw;
+    if (copySession.phase === 'pending' || mode === 'copy') return clearCopyInteraction() || redraw;
+    return redraw;
   }
 
   function cancelCopy() {
@@ -2158,13 +2177,11 @@ export function attachInput(options) {
     }
 
     // 先选端点所属导线；T 点属于支线，即使它落在宿主线身上。
-    const freeEnd = nearestFreeEnd(state, view, world);
-    const junctionEnd = nearestJunctionEnd(state, view, world);
-    const end = junctionEnd && (!freeEnd || junctionEnd.dist <= freeEnd.dist) ? junctionEnd : freeEnd;
-    if (end) {
-      commitSelection('wire', end.wireId);
+    const draggableEnd = nearestDraggableWireEnd(state, view, world);
+    if (draggableEnd) {
+      commitSelection('wire', draggableEnd.end.wireId);
       if (!app.isDraftStructureLocked()) {
-        startEndpointDrag(end, screen, end === junctionEnd ? 'junction' : 'free');
+        startEndpointDrag(draggableEnd.end, screen, draggableEnd.sourceKind);
         try {
           canvas.setPointerCapture(event.pointerId);
         } catch (err) {
@@ -2196,17 +2213,16 @@ export function attachInput(options) {
           return;
         }
       } else {
-        const anchor = resolveAnchor(state, view, world, { definitions: app.getDefinitions() });
-        if (anchor && anchor.kind === 'pin') {
-          commitSelection('component', anchor.componentId);
-          beginArm(screen, anchor, event.pointerId);
+        commitSelection('component', pinHit.anchor.componentId);
+        if (!app.isDraftStructureLocked()) {
+          beginArm(screen, pinHit.anchor, event.pointerId);
           try {
             canvas.setPointerCapture(event.pointerId);
           } catch (err) {
             // 某些环境不支持 pointer capture，忽略即可。
           }
-          return;
         }
+        return;
       }
     }
 
@@ -2347,33 +2363,38 @@ export function attachInput(options) {
       idleWorld = screenToWorld(screen, idleView);
       idleDefinitions = app.getDefinitions();
       idleConnectedPins = getConnectedPins(idleState);
-      const hoverWidth = app.getMode() === 'wire' ? activeWireWidth() : undefined;
-      idlePinHit = nearestPin(idleState, idleView, idleWorld, {
-        definitions: idleDefinitions,
-        connectedPins: idleConnectedPins,
-        width: hoverWidth
-      });
-      if (idlePinHit) {
-        setComponentHover(null, screen);
-        setPinHover(idlePinHit.anchor, screen);
-      } else {
-        setPinHover(null, screen);
-        setComponentHover(hitComponent(idleState, idleWorld, { definitions: idleDefinitions }), screen);
-      }
-      const hoveredPort = app.hitPort ? app.hitPort(screen, true) : null;
-      setPortHover(hoveredPort ? hoveredPort.id : null);
       let hoveredEndpoint = null;
       if (app.getMode() === 'select' && !app.isDraftStructureLocked()) {
-        const freeEnd = nearestFreeEnd(idleState, idleView, idleWorld);
-        const junctionEnd = nearestJunctionEnd(idleState, idleView, idleWorld);
-        const end = junctionEnd && (!freeEnd || junctionEnd.dist <= freeEnd.dist) ? junctionEnd : freeEnd;
-        if (end && isBandWire(idleState.wires[end.wireId])) {
-          hoveredEndpoint = end;
+        const draggableEnd = nearestDraggableWireEnd(idleState, idleView, idleWorld);
+        if (draggableEnd && isBandWire(idleState.wires[draggableEnd.end.wireId])) {
+          hoveredEndpoint = draggableEnd.end;
         }
       }
       setEndpointHover(hoveredEndpoint);
+      if (hoveredEndpoint) {
+        setPinHover(null, screen);
+        setComponentHover(null, screen);
+      } else {
+        const hoverWidth = app.getMode() === 'wire' ? activeWireWidth() : undefined;
+        idlePinHit = nearestPin(idleState, idleView, idleWorld, {
+          definitions: idleDefinitions,
+          connectedPins: idleConnectedPins,
+          width: hoverWidth
+        });
+        if (idlePinHit) {
+          setComponentHover(null, screen);
+          setPinHover(idlePinHit.anchor, screen);
+        } else {
+          setPinHover(null, screen);
+          setComponentHover(hitComponent(idleState, idleWorld, { definitions: idleDefinitions }), screen);
+        }
+      }
+      const hoveredPort = app.hitPort ? app.hitPort(screen, true) : null;
+      setPortHover(hoveredPort ? hoveredPort.id : null);
     } else if (!armed) {
-      setPinHover(null, screen);
+      if (!freeDraw) {
+        setPinHover(null, screen);
+      }
       setPortHover(null);
       setComponentHover(null, screen);
       setEndpointHover(null);
@@ -2396,9 +2417,6 @@ export function attachInput(options) {
     }
 
     if (panDrag) {
-      hoverPinKey = '';
-      hoverPortKey = '';
-      hoverComponentKey = '';
       const view = app.getView();
       app.setView({
         scale: view.scale,
@@ -2620,6 +2638,7 @@ export function attachInput(options) {
       app.overlay.rubber = null;
       app.overlay.wireStart = null;
       setHover(null);
+      setPinHover(null);
     }
     if (marquee) {
       marquee = null;
@@ -3037,6 +3056,8 @@ export function attachInput(options) {
       freeDraw = null;
       marquee = null;
       resetCopySession();
+      hoverEndpointKey = '';
+      app.overlay.hoverEndpoint = null;
       app.overlay.rubber = null;
       app.overlay.wireStart = null;
       app.overlay.marquee = null;
