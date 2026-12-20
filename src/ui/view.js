@@ -1,4 +1,5 @@
 import { netColorOfWire } from '../core/net-colors.js';
+import { formatByteHex, romByteAt } from '../core/rom.js';
 import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
 import { drawObjectLabels } from './object-labels.js';
@@ -627,6 +628,96 @@ function drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues
   }
 }
 
+// 256×8 ROM 芯片外观：深色芯片主体、居中 ROM 标题、实时寻址读数 HH→HH 与随旋转分布的 A/D 侧标。
+function drawRomSymbol(ctx, rect, component, evaluation, scale) {
+  const pad = Math.max(1.5, Math.min(rect.width, rect.height) * 0.06);
+  const bx = rect.x + pad;
+  const by = rect.y + pad;
+  const bw = Math.max(1, rect.width - pad * 2);
+  const bh = Math.max(1, rect.height - pad * 2);
+  const r = Math.min(Math.max(2, Math.min(bw, bh) * 0.08), bw / 2, bh / 2);
+  const centerX = rect.x + rect.width / 2;
+  const centerY = rect.y + rect.height / 2;
+  const rotation = ((component.rotation || 0) % 4 + 4) % 4;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(bx + r, by);
+  ctx.lineTo(bx + bw - r, by);
+  ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+  ctx.lineTo(bx + bw, by + bh - r);
+  ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+  ctx.lineTo(bx + r, by + bh);
+  ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+  ctx.lineTo(bx, by + r);
+  ctx.quadraticCurveTo(bx, by, bx + r, by);
+  ctx.closePath();
+  ctx.fillStyle = '#181c22';
+  ctx.fill();
+  ctx.strokeStyle = '#9aa4b2';
+  ctx.lineWidth = Math.max(1, Math.min(2, scale * 0.6));
+  ctx.stroke();
+
+  // 顶部芯片缺口与地址侧微弱强调条（随旋转变化，直观指示方向）。
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.rotate((rotation * Math.PI) / 2);
+  const halfW = bw / 2;
+  const halfH = bh / 2;
+  ctx.fillStyle = '#2d3a4b';
+  const barW = Math.max(1.5, Math.min(3.5, bw * 0.055));
+  ctx.fillRect(-halfW + 1, -halfH + r, barW, Math.max(1, bh - r * 2));
+  const notchR = Math.max(1.5, Math.min(5, Math.min(bw, bh) * 0.08));
+  ctx.beginPath();
+  ctx.arc(0, -halfH, notchR, 0, Math.PI);
+  ctx.strokeStyle = '#6f7e91';
+  ctx.lineWidth = Math.max(1, Math.min(1.6, scale * 0.5));
+  ctx.stroke();
+  ctx.restore();
+
+  // 旋转后的地址侧 (A) 与数据侧 (D) 方向标记（文字本身保持正立可读）。
+  const minDim = Math.min(bw, bh);
+  if (scale >= 0.85 && minDim >= 30) {
+    const angle = (rotation * Math.PI) / 2;
+    const cos = Math.round(Math.cos(angle));
+    const sin = Math.round(Math.sin(angle));
+    // 本地地址侧 (-1, 0)，数据侧 (+1, 0)。
+    const ax = -cos;
+    const ay = -sin;
+    const dx = cos;
+    const dy = sin;
+    ctx.fillStyle = '#7e8ea3';
+    ctx.font = 'bold ' + Math.max(7, Math.round(minDim * 0.14)) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('A', centerX + ax * (bw * 0.37), centerY + ay * (bh * 0.37));
+    ctx.fillText('D', centerX + dx * (bw * 0.37), centerY + dy * (bh * 0.37));
+  }
+
+  const hasReadout = Boolean(evaluation && evaluation.pinValue && rect.width >= 26 && scale >= 0.65);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e6edf5';
+  ctx.font = 'bold ' + Math.max(8, Math.round(minDim * 0.22)) + 'px sans-serif';
+  if (hasReadout) {
+    ctx.fillText('ROM', centerX, centerY - bh * 0.13, bw * 0.72);
+    let addr = 0;
+    for (let i = 0; i < 8; i += 1) {
+      if (evaluation.pinValue[component.id + ':a' + i] === 1) addr |= (1 << i);
+    }
+    const byte = typeof component.data === 'string' && component.data.length === 512
+      ? romByteAt(component.data, addr)
+      : 0;
+    const readout = formatByteHex(addr) + '→' + formatByteHex(byte);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold ' + Math.max(7, Math.round(minDim * 0.18)) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillText(readout, centerX, centerY + bh * 0.16, bw * 0.84);
+  } else {
+    ctx.fillText('ROM', centerX, centerY, bw * 0.8);
+  }
+  ctx.restore();
+}
+
 // 4 位插头：宽侧四个 passive 管脚、窄侧总线接口；不使用草图阴影纹理。
 function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, scale) {
   const h = size / 2;
@@ -1042,6 +1133,8 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     tint = '#322e24';
   } else if (isLedDisplayType(component.type)) {
     tint = '#141416';
+  } else if (component.type === 'ROM') {
+    tint = '#181c22';
   } else if (component.type === 'CUSTOM') {
     tint = '#252c33';
   }
@@ -1204,6 +1297,8 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.stroke();
   } else if (isLedDisplayType(component.type)) {
     drawLedDisplay(ctx, rect, component, evaluation, view.scale);
+  } else if (component.type === 'ROM') {
+    drawRomSymbol(ctx, rect, component, evaluation, view.scale);
   } else if (component.type === 'PLUG4') {
     drawPlug4Symbol(ctx, centerX, centerY, size, component.rotation || 0,
       definitionOptions.plugWireColor || null,

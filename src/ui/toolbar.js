@@ -194,6 +194,14 @@ const SEVEN_SEG_ICON = `
   <circle cx="17.2" cy="17.8" r="1.1" fill="currentColor" stroke="none"></circle>
 </svg>`.trim();
 const HEX_DISPLAY_ICON = iconMarkupWithBadge(SEVEN_SEG_ICON, 'H');
+const ROM_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <rect x="5" y="4" width="14" height="16" rx="1.8"></rect>
+  <path d="M2 7h3M2 10.3h3M2 13.7h3M2 17h3M19 7h3M19 10.3h3M19 13.7h3M19 17h3"></path>
+  <text x="12" y="13.8" text-anchor="middle" font-family="system-ui, sans-serif"
+        font-size="5.5" font-weight="700" fill="currentColor" stroke="none">ROM</text>
+</svg>`.trim();
 
 export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'CONST1', label: '1', title: '常量 1', icon: CONST1_ICON }),
@@ -212,7 +220,8 @@ export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'LAMP4', label: '灯4', title: '4-bit 灯泡（从上到下 bit 0～3）', icon: LAMP4_ICON, badge: '4', defaultPinned: false }),
   Object.freeze({ type: '7SEG_DISPLAY', label: '7SEG', title: '七段数码管（左侧 A～G、DP，高电平点亮）', icon: SEVEN_SEG_ICON, defaultPinned: false }),
   Object.freeze({ type: 'HEX_DISPLAY', label: 'HEX', title: '十六进制数码管（左侧 D0～D3，自动显示 0～F）', icon: HEX_DISPLAY_ICON, badge: 'H', defaultPinned: false }),
-  Object.freeze({ type: 'PLUG4', label: '插4', title: '4-bit 插头（左侧四脚对应 bit 0～3，右侧接 4 位数据线）', icon: PLUG4_ICON, badge: '4', defaultPinned: false })
+  Object.freeze({ type: 'PLUG4', label: '插4', title: '4-bit 插头（左侧四脚对应 bit 0～3，右侧接 4 位数据线）', icon: PLUG4_ICON, badge: '4', defaultPinned: false }),
+  Object.freeze({ type: 'ROM', label: 'ROM', title: '只读存储器（256×8，左侧 A0～A7，右侧 D0～D7）', icon: ROM_ICON, defaultPinned: false })
 ]);
 
 export const COMPONENT_TYPES = Object.freeze(

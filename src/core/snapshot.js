@@ -10,6 +10,7 @@ export { createSnapshotValidationCache } from './snapshot-validation-cache.js';
 import {
   CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
+import { isValidRomData, isValidRomNotes } from './rom.js';
 import { COMPONENT_PINS, componentPins, isPassivePin, isWireGridPoint } from './geometry.js';
 import {
   isBandLatticePoint,
@@ -28,7 +29,7 @@ import {
   portValue
 } from './ports.js';
 
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'CUSTOM']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'CUSTOM']);
 const OUTPUT_TYPES = new Set(['CONST1', 'TOGGLE', 'BUTTON', 'CLOCK', 'NOT', 'AND', 'OR', 'DELAY']);
 const STATUSES = new Set(['stable', 'oscillating', 'budget']);
 const GENERATED_ID = /^[cwf](\d+)$/;
@@ -192,6 +193,14 @@ function validateStateShape(state, options) {
     }
     if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.bits');
+    }
+    if (component.type === 'ROM') {
+      if (!isValidRomData(component.data)) {
+        return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.data');
+      }
+      if (hasOwn(component, 'notes') && !isValidRomNotes(component.notes)) {
+        return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.notes');
+      }
     }
     if (component.type === 'CLOCK') {
       if (typeof component.on !== 'boolean') {

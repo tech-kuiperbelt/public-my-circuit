@@ -18,6 +18,7 @@ const KNOWN_ACTIONS = new Set([
   'details',
   'clock-mode',
   'clock-period',
+  'edit-rom',
   'edit-label',
   'copy',
   'rotate-left',
@@ -34,6 +35,7 @@ export function supportsDoubleClickAction(type) {
 export function defaultDoubleClickAction(type) {
   if (type === 'CUSTOM') return 'details';
   if (type === 'CLOCK') return 'clock-period';
+  if (type === 'ROM') return 'edit-rom';
   return 'none';
 }
 
@@ -50,6 +52,8 @@ export function doubleClickActionOptions(type, options) {
   } else if (type === 'CLOCK') {
     list.push({ id: 'clock-mode', label: '自动/手动' });
     list.push({ id: 'clock-period', label: '设置周期…' });
+  } else if (type === 'ROM') {
+    list.push({ id: 'edit-rom', label: '编辑 ROM…' });
   }
   for (const item of COMMON_ACTION_OPTIONS) {
     list.push({ id: item.id, label: item.label });

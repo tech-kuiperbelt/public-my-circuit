@@ -4,6 +4,7 @@ import { addComponent, removeComponent, addWire, addFrame } from './state.js';
 import {
   FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
+import { isValidRomData, isValidRomNotes } from './rom.js';
 import { normalizeClockPeriod, resetClockValues } from './clock.js';
 import { REASONS } from './reasons.js';
 import { copyGrid, copySourceOrigin } from './copy-layout.js';
@@ -428,6 +429,8 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       rotation: item.rotation || 0,
       on: item.on,
       bits: item.bits && item.bits.slice(),
+      data: item.data,
+      notes: item.notes && clone(item.notes),
       label: item.label && clone(item.label),
       period: item.period,
       mode: item.mode,
@@ -528,6 +531,8 @@ function addCopiedComponents(draft, targets) {
       rotation: target.rotation,
       on: target.on,
       bits: target.bits,
+      data: target.data,
+      notes: target.notes,
       label: target.label,
       period: target.period,
       mode: target.mode,
@@ -930,6 +935,50 @@ export function setClockConfigCommand(state, id, config) {
 export function resetClocksCommand(state) {
   const reset = resetClockValues(state);
   return { ok: true, state: reset.state };
+}
+
+export function setRomContentCommand(state, id, patch) {
+  const component = state && state.components && state.components[id];
+  if (!component || component.type !== 'ROM' || !patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const hasData = Object.prototype.hasOwnProperty.call(patch, 'data');
+  const hasNotes = Object.prototype.hasOwnProperty.call(patch, 'notes');
+  if (!hasData && !hasNotes) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  if (hasData && !isValidRomData(patch.data)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  let nextNotes;
+  if (hasNotes) {
+    if (patch.notes === null || patch.notes === undefined) {
+      nextNotes = undefined;
+    } else if (typeof patch.notes === 'object' && !Array.isArray(patch.notes) && Object.keys(patch.notes).length === 0) {
+      nextNotes = undefined;
+    } else if (isValidRomNotes(patch.notes)) {
+      nextNotes = { ...patch.notes };
+    } else {
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
+  }
+  const draft = clone(state);
+  const target = draft.components[id];
+  const dataChanged = hasData && patch.data !== target.data;
+  if (hasData) {
+    target.data = patch.data;
+  }
+  if (hasNotes) {
+    if (nextNotes) {
+      target.notes = nextNotes;
+    } else {
+      delete target.notes;
+    }
+  }
+  if (!dataChanged) {
+    return { ok: true, state: draft, geometryOnly: true };
+  }
+  return { ok: true, state: draft };
 }
 
 

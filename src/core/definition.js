@@ -28,6 +28,7 @@ import { evaluateDynamic } from './dynamic.js';
 import { validateSnapshot } from './snapshot.js';
 import { isValidIconBadge } from './definition-metadata.js';
 import { isValidToggle4Bits } from './entities.js';
+import { isValidRomData, isValidRomNotes, romBitsAt } from './rom.js';
 
 export { ICON_BADGE_MAX_LENGTH } from './definition-metadata.js';
 
@@ -38,9 +39,9 @@ export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
   maxDepth: 32
 });
 
-const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
+const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
 const ALL_TYPES = new Set([
-  'CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY',
+  'CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'ROM',
   'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'PLUG4', 'CUSTOM'
 ]);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -130,6 +131,14 @@ function validateCircuitShape(circuit, library) {
     }
     if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.bits' };
+    }
+    if (component.type === 'ROM') {
+      if (!isValidRomData(component.data)) {
+        return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.data' };
+      }
+      if (Object.hasOwn(component, 'notes') && !isValidRomNotes(component.notes)) {
+        return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.notes' };
+      }
     }
     if (component.type === 'CUSTOM') {
       if (!isId(component.definitionId) || !getDefinition(library, component.definitionId)) {
@@ -618,6 +627,17 @@ function computeMeta(node, values) {
   if (type === 'DELAY') return [bit(values[0])];
   if (type === 'AND') return [bit(values[0]) & bit(values[1])];
   if (type === 'OR') return [bit(values[0]) | bit(values[1])];
+  if (type === 'ROM') {
+    const addr = bit(values[0]) |
+      (bit(values[1]) << 1) |
+      (bit(values[2]) << 2) |
+      (bit(values[3]) << 3) |
+      (bit(values[4]) << 4) |
+      (bit(values[5]) << 5) |
+      (bit(values[6]) << 6) |
+      (bit(values[7]) << 7);
+    return romBitsAt(node.component.data, addr);
+  }
   return [0];
 }
 

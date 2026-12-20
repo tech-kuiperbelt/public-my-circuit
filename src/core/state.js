@@ -7,6 +7,7 @@ import {
   FRAME_DEFAULT_COLOR,
   FRAME_DEFAULT_LABEL
 } from './entities.js';
+import { ROM_DEFAULT_DATA, isValidRomData, normalizeRomNotes } from './rom.js';
 
 export function createState() {
   return {
@@ -51,6 +52,11 @@ export function addComponent(state, type, cx, cy, opts) {
     component.period = normalizeClockPeriod(options.period);
     component.mode = options.mode === 'manual' ? 'manual' : 'auto';
     component.runCycles = isValidClockRunCycles(options.runCycles) ? options.runCycles : 1;
+  }
+  if (type === 'ROM') {
+    component.data = isValidRomData(options.data) ? options.data : ROM_DEFAULT_DATA;
+    const notes = normalizeRomNotes(options.notes);
+    if (notes) component.notes = notes;
   }
   if (options.label) component.label = JSON.parse(JSON.stringify(options.label));
   state.components[id] = component;

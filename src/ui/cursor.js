@@ -293,6 +293,25 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
+  if (type === 'ROM') {
+    withGlyph(ctx, function (g) {
+      roundedRect(g, 5, 4, 14, 16, 1.8);
+      g.stroke();
+      g.beginPath();
+      for (const y of [7, 10.3, 13.7, 17]) {
+        g.moveTo(2, y);
+        g.lineTo(5, y);
+        g.moveTo(19, y);
+        g.lineTo(22, y);
+      }
+      g.stroke();
+      g.font = 'bold 5.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('ROM', 12, 12.2);
+    });
+    return true;
+  }
   if (type === 'FRAME') {
     withGlyph(ctx, function (g) {
       g.save();

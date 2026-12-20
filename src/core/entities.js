@@ -12,7 +12,8 @@ export const ENTITY_TYPES = Object.freeze([
   'LAMP4',
   '7SEG_DISPLAY',
   'HEX_DISPLAY',
-  'PLUG4'
+  'PLUG4',
+  'ROM'
 ]);
 
 export const FOOTPRINT = Object.freeze({ width: 1, height: 1 });

@@ -12,7 +12,7 @@ import {
 import { sealEvaluation } from './readonly-evaluation.js';
 import { netConnectionSignature } from './topology-signature.js';
 
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const bit = value => value === 1 ? 1 : 0;
 
@@ -91,6 +91,7 @@ export function compileDefinitionTopology(definition, definitions) {
   const consumers = new Map();
   const netsByDriver = new Map();
   let hasToggle4 = false;
+  let hasRom = false;
 
   for (const id of ids) {
     const component = circuit.components[id];
@@ -150,6 +151,28 @@ export function compileDefinitionTopology(definition, definitions) {
         type: 'TOGGLE4',
         outKeys: [id + ':out0', id + ':out1', id + ':out2', id + ':out3']
       });
+      continue;
+    }
+    if (component.type === 'ROM') {
+      hasRom = true;
+      const inKeys = [];
+      const outKeys = [];
+      for (let bitIndex = 0; bitIndex < 8; bitIndex += 1) {
+        const inKey = id + ':a' + bitIndex;
+        staticInputDrivers[inKey] = null;
+        staticInputConnections[inKey] = null;
+        inKeys.push(inKey);
+        outKeys.push(id + ':d' + bitIndex);
+      }
+      const spec = {
+        id,
+        kind: 'rom',
+        type: 'ROM',
+        inKeys,
+        outKeys
+      };
+      componentSpecs.push(spec);
+      gateSpecById.set(id, spec);
       continue;
     }
     const inKeys = [];
@@ -278,6 +301,7 @@ export function compileDefinitionTopology(definition, definitions) {
     gates,
     hasCustom,
     hasToggle4,
+    hasRom,
     outIds,
     lampIds,
     pinKeys,

@@ -54,6 +54,12 @@ export function createComponentActions({
       details(state, id, component.definitionId)();
       return;
     }
+    if (action === 'edit-rom') {
+      if (component.type !== 'ROM' || !app.openRomWindow) return;
+      accept(selection, true);
+      app.openRomWindow(id);
+      return;
+    }
 
     if (app.isDraftStructureLocked()) return;
     if (component.type === 'CLOCK' && action === 'clock-mode' && app.openClockWindow) {

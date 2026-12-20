@@ -288,8 +288,11 @@ function buildGroupPlan(built, componentIds, indexOf, types, radj, adj, feedback
 }
 
 export function analyzeFeedback(state, built) {
-  if (Object.values(state.components).some(component => component.type === 'TOGGLE4')) {
-    return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT, detail: 'TOGGLE4' };
+  const unsupported = Object.values(state.components).find(
+    component => component.type === 'TOGGLE4' || component.type === 'ROM'
+  );
+  if (unsupported) {
+    return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT, detail: unsupported.type };
   }
   const prepared = prepareBuilt(built, state);
   for (const net of prepared.nets) {

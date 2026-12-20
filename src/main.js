@@ -3,11 +3,13 @@ import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
 import { createComponentDefinitionMenu } from './ui/component-definition-menu.js';
 import { createComponentPlacement } from './ui/component-placement.js';
 import { createClockWindows } from './ui/clock-windows.js';
+import { createRomWindows } from './ui/rom-windows.js';
 import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
 import { createInstanceCircuitWindows } from './ui/instance-circuit-windows.js';
 import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
 import { setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
-let clockWindows, operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
+let clockWindows, romWindows, operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
+let lastRomWorkspace = null;
 import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
 import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
@@ -38,7 +40,7 @@ import {
 } from './core/clock.js';
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
-import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand } from './core/commands.js';
+import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand, setRomContentCommand } from './core/commands.js';
 import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
 import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
@@ -271,6 +273,21 @@ const app = {
     clockWindows.open(id, {x: rect.left + point.x + 10, y: rect.top + point.y});
     syncClockWindows();
     return true;
+  },
+  openRomWindow(id) {
+    const rom = this.state.components[id];
+    if (rom?.type !== 'ROM') return false;
+    const bounds = componentBounds(rom, this.getDefinitions());
+    const point = worldToScreen({ x: bounds.x + bounds.w, y: bounds.y }, this.view);
+    const rect = canvas.getBoundingClientRect();
+    romWindows.open(id, { x: rect.left + point.x + 10, y: rect.top + point.y });
+    syncRomWindows();
+    return true;
+  },
+  setRomContent(id, patch) {
+    const rom = this.state.components[id];
+    if (rom?.type !== 'ROM') return false;
+    return this.commit(setRomContentCommand(this.state, id, patch));
   },
   editClockPeriod(componentId) {
     return editClockPeriod(componentId);
@@ -652,6 +669,9 @@ const app = {
     // 导入是结构合并，不应把现有主图纸的 CLOCK 相位和暂停状态一起重置。
     if (!options?.preserveClockRuntime) {
       clockWindows?.closeAll();
+      if (!options?.preserveHistory) {
+        romWindows?.closeAll();
+      }
       resetClockRuntime(clockRuntime);
       scheduledComponents = null;
       clockRuntime.paused = false;
@@ -902,6 +922,23 @@ function syncClockWindows() {
   clockWindows?.sync(app.draft ? null : app.state, app.getClockStatus, app.canEdit());
 }
 
+romWindows = createRomWindows({
+  onChange: (id, patch) => app.setRomContent(id, patch)
+});
+
+function syncRomWindows() {
+  const workspace = app.draft || null;
+  if (workspace !== lastRomWorkspace) {
+    romWindows?.closeAll();
+    lastRomWorkspace = workspace;
+  }
+  const editable = Boolean(
+    session?.canEdit() &&
+    (!app.draft || (canEditDraftStructure(app.draft) && !app.draft.inspection))
+  );
+  romWindows?.sync(app.state, app.evaluation, editable);
+}
+
 operationPanelWindows = createOperationPanelWindows({
   app,
   getAnchor: path => {
@@ -1079,6 +1116,7 @@ function renderFrame(timestamp = performance.now()) {
     scheduledComponents = app.state.components;
   }
   syncClockWindows();
+  syncRomWindows();
   syncOperationPanelWindows();
   instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
   render(
@@ -2017,6 +2055,7 @@ session = createSessionController({
     syncHistoryTools();
     syncOperationPanelWindows(true);
     syncClockWindows();
+    syncRomWindows();
     ensureSimulationLoop();
   },
   captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
@@ -2101,7 +2140,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window, .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
+  if (event.target.closest?.('.operation-window, .rom-window, .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
   if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {

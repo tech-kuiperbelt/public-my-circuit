@@ -925,6 +925,8 @@ export function attachInput(options) {
         period: component.period,
         mode: component.mode,
         runCycles: component.runCycles,
+        data: component.data,
+        notes: component.notes ? { ...component.notes } : undefined,
         label: component.label ? JSON.parse(JSON.stringify(component.label)) : undefined
       });
     }
@@ -2813,6 +2815,16 @@ export function attachInput(options) {
       if (panel) items.push({ label: '操作面板', onSelect: panel });
       if (circuit) items.push({ label: '内部电路', onSelect: circuit });
       items.push({ label: '详细', onSelect: details });
+    }
+    const singleRom = selection && selection.kind === 'component'
+      ? state.components[selection.id]
+      : null;
+    if (singleRom && singleRom.type === 'ROM' && app.openRomWindow) {
+      const editable = !app.isDraftStructureLocked() && (!app.canEdit || app.canEdit());
+      items.push({
+        label: editable ? '编辑 ROM…' : '查看 ROM…',
+        onSelect: () => app.openRomWindow(singleRom.id)
+      });
     }
     if (app.isDraftStructureLocked()) {
       if (items.length > 0) {

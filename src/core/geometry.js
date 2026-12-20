@@ -27,7 +27,8 @@ export function componentDefinition(component, definitions) {
 
 export const COMPONENT_SIZES = Object.freeze({
   '7SEG_DISPLAY': Object.freeze({ rows: 2, cols: 1 }),
-  HEX_DISPLAY: Object.freeze({ rows: 2, cols: 1 })
+  HEX_DISPLAY: Object.freeze({ rows: 2, cols: 1 }),
+  ROM: Object.freeze({ rows: 2, cols: 2 })
 });
 
 export function componentSize(component, definitions) {
@@ -213,6 +214,24 @@ export const COMPONENT_PINS = Object.freeze({
       width: 4,
       offset: Object.freeze({ x: 22, y: 10 })
     })
+  ]),
+  ROM: Object.freeze([
+    Object.freeze({ id: 'a0', label: 'A0', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 4 }) }),
+    Object.freeze({ id: 'a1', label: 'A1', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 8 }) }),
+    Object.freeze({ id: 'a2', label: 'A2', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 12 }) }),
+    Object.freeze({ id: 'a3', label: 'A3', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 16 }) }),
+    Object.freeze({ id: 'a4', label: 'A4', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 24 }) }),
+    Object.freeze({ id: 'a5', label: 'A5', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 28 }) }),
+    Object.freeze({ id: 'a6', label: 'A6', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 32 }) }),
+    Object.freeze({ id: 'a7', label: 'A7', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 36 }) }),
+    Object.freeze({ id: 'd0', label: 'D0', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 4 }) }),
+    Object.freeze({ id: 'd1', label: 'D1', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 8 }) }),
+    Object.freeze({ id: 'd2', label: 'D2', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 12 }) }),
+    Object.freeze({ id: 'd3', label: 'D3', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 16 }) }),
+    Object.freeze({ id: 'd4', label: 'D4', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 24 }) }),
+    Object.freeze({ id: 'd5', label: 'D5', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 28 }) }),
+    Object.freeze({ id: 'd6', label: 'D6', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 32 }) }),
+    Object.freeze({ id: 'd7', label: 'D7', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 36 }) })
   ])
 });
 

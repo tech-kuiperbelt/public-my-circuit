@@ -16,6 +16,7 @@ export { getDefinitionCompactSchema, getDefinitionStaticTables };
 // one gate evaluation, while their internal circuit runs through the same
 // evaluateDynamic loop with its own independent budgets and inherited history.
 import { COMPONENT_PINS, PLUG4_TYPE, componentPins, isPassivePin } from './geometry.js';
+import { romByteAt } from './rom.js';
 import { buildNets } from './nets.js';
 import {
   bindingNetId,
@@ -32,7 +33,7 @@ export const DEFAULT_DYNAMIC_LIMITS = Object.freeze({
   roundBudget: 10000,
   historyBudget: 8 * 1024 * 1024
 });
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
 const EMPTY_OBJECT = sealEvaluation({});
 const EMPTY_ARRAY = sealEvaluation([]);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -44,6 +45,28 @@ function isCustom(component) {
 
 function isGate(component) {
   return Boolean(component) && (GATES.has(component.type) || isCustom(component));
+}
+
+function romAddressFromPins(pinValue, id) {
+  return bit(pinValue[id + ':a0']) |
+    (bit(pinValue[id + ':a1']) << 1) |
+    (bit(pinValue[id + ':a2']) << 2) |
+    (bit(pinValue[id + ':a3']) << 3) |
+    (bit(pinValue[id + ':a4']) << 4) |
+    (bit(pinValue[id + ':a5']) << 5) |
+    (bit(pinValue[id + ':a6']) << 6) |
+    (bit(pinValue[id + ':a7']) << 7);
+}
+
+function romOutputByteFromPins(pinValue, id) {
+  return bit(pinValue[id + ':d0']) |
+    (bit(pinValue[id + ':d1']) << 1) |
+    (bit(pinValue[id + ':d2']) << 2) |
+    (bit(pinValue[id + ':d3']) << 3) |
+    (bit(pinValue[id + ':d4']) << 4) |
+    (bit(pinValue[id + ':d5']) << 5) |
+    (bit(pinValue[id + ':d6']) << 6) |
+    (bit(pinValue[id + ':d7']) << 7);
 }
 
 function clone(value) {
@@ -124,6 +147,10 @@ function semanticSignatureWithCycle(evaluation, state, definitions, stack, compi
     } else if (component.type === 'TOGGLE4') {
       const pv = evaluation.pinValue;
       head += '' + pv[id + ':out0'] + pv[id + ':out1'] + pv[id + ':out2'] + pv[id + ':out3'];
+    } else if (component.type === 'ROM') {
+      const pv = evaluation.pinValue;
+      head += '' + pv[id + ':d0'] + pv[id + ':d1'] + pv[id + ':d2'] + pv[id + ':d3'] +
+        pv[id + ':d4'] + pv[id + ':d5'] + pv[id + ':d6'] + pv[id + ':d7'];
     } else {
       head += own(evaluation.componentOutput, id) ? evaluation.componentOutput[id] : '-';
     }
@@ -239,11 +266,11 @@ function oscillatingFeedback(built, lastChangedRound, startRound) {
 }
 
 function buildRoundSignature(
-  ids, state, componentOutput, pinValue, pending, hasToggle4,
+  ids, state, componentOutput, pinValue, pending, hasToggle4, hasRom,
   hasCustom, customIds, internal, compiled, definitions, emptySeen
 ) {
   let sigHead = '';
-  if (!hasToggle4) {
+  if (!hasToggle4 && !hasRom) {
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i];
       sigHead += own(componentOutput, id) ? componentOutput[id] : '-';
@@ -251,9 +278,15 @@ function buildRoundSignature(
   } else {
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i];
-      if (state.components[id].type === 'TOGGLE4') {
+      const type = state.components[id].type;
+      if (type === 'TOGGLE4') {
         sigHead += '' + pinValue[id + ':out0'] + pinValue[id + ':out1'] +
           pinValue[id + ':out2'] + pinValue[id + ':out3'];
+      } else if (type === 'ROM') {
+        sigHead += '' + pinValue[id + ':d0'] + pinValue[id + ':d1'] +
+          pinValue[id + ':d2'] + pinValue[id + ':d3'] +
+          pinValue[id + ':d4'] + pinValue[id + ':d5'] +
+          pinValue[id + ':d6'] + pinValue[id + ':d7'];
       } else {
         sigHead += own(componentOutput, id) ? componentOutput[id] : '-';
       }
@@ -429,6 +462,25 @@ export function evaluateDynamic(state, previous, limits, options) {
         pinValue[outKeys[3]] = bits[3] ? 1 : 0;
         continue;
       }
+      if (spec.kind === 'rom') {
+        const oldPv = old.pinValue;
+        const outKeys = spec.outKeys;
+        const inKeys = spec.inKeys;
+        const inherited = Boolean(
+          (sameTypes || (oldTypes && oldTypes[id] === 'ROM')) &&
+          oldPv &&
+          own(oldPv, outKeys[0]) && own(oldPv, outKeys[1]) &&
+          own(oldPv, outKeys[2]) && own(oldPv, outKeys[3]) &&
+          own(oldPv, outKeys[4]) && own(oldPv, outKeys[5]) &&
+          own(oldPv, outKeys[6]) && own(oldPv, outKeys[7])
+        );
+        for (let j = 0; j < 8; j += 1) {
+          pinValue[inKeys[j]] = 0;
+          pinValue[outKeys[j]] = inherited ? bit(oldPv[outKeys[j]]) : 0;
+        }
+        if (!inherited) pending.add(id);
+        continue;
+      }
       if (spec.kind === 'lamp') {
         pinValue[spec.inKey] = 0;
         continue;
@@ -526,6 +578,28 @@ export function evaluateDynamic(state, previous, limits, options) {
         for (let index = 0; index < 4; index += 1) {
           pinValue[id + ':out' + index] = component.bits[index] ? 1 : 0;
         }
+        continue;
+      }
+
+      if (component.type === 'ROM') {
+        const oldPv = old.pinValue;
+        const inherited = Boolean(
+          old.componentTypes && old.componentTypes[id] === 'ROM' &&
+          oldPv &&
+          own(oldPv, id + ':d0') && own(oldPv, id + ':d1') &&
+          own(oldPv, id + ':d2') && own(oldPv, id + ':d3') &&
+          own(oldPv, id + ':d4') && own(oldPv, id + ':d5') &&
+          own(oldPv, id + ':d6') && own(oldPv, id + ':d7')
+        );
+        for (let bitIndex = 0; bitIndex < 8; bitIndex += 1) {
+          const inKey = id + ':a' + bitIndex;
+          pinValue[inKey] = 0;
+          inputDrivers[inKey] = null;
+          inputConnections[inKey] = null;
+          const outKey = id + ':d' + bitIndex;
+          pinValue[outKey] = inherited ? bit(oldPv[outKey]) : 0;
+        }
+        if (!inherited) pending.add(id);
         continue;
       }
 
@@ -689,6 +763,12 @@ export function evaluateDynamic(state, previous, limits, options) {
           break;
         }
       }
+      if (!pending.has(id) && gSpec.kind === 'rom') {
+        const addr = romAddressFromPins(pinValue, id);
+        if (romByteAt(state.components[id].data, addr) !== romOutputByteFromPins(pinValue, id)) {
+          pending.add(id);
+        }
+      }
     }
   } else {
     for (const id of gates) {
@@ -717,13 +797,21 @@ export function evaluateDynamic(state, previous, limits, options) {
             !oldInputDrivers || inputDrivers[key] !== oldInputDrivers[key] ||
             !oldInputConnections || inputConnections[key] !== oldInputConnections[key]) pending.add(id);
       }
+      if (!pending.has(id) && component.type === 'ROM') {
+        const addr = romAddressFromPins(pinValue, id);
+        if (romByteAt(component.data, addr) !== romOutputByteFromPins(pinValue, id)) {
+          pending.add(id);
+        }
+      }
     }
   }
+
+  const hasRom = compiled ? compiled.hasRom : ids.some(id => state.components[id].type === 'ROM');
 
   function snapshot(round, processed, changed) {
     if (tracing) {
       const entry = { round, pending: processed.slice(), changed: changed.slice(), componentOutput: Object.assign({}, componentOutput) };
-      if (hasCustom) entry.pinValue = Object.assign({}, pinValue);
+      if (hasCustom || hasRom) entry.pinValue = Object.assign({}, pinValue);
       trace.push(entry);
     }
   }
@@ -767,7 +855,7 @@ export function evaluateDynamic(state, previous, limits, options) {
     // historyBytes counts UTF-16 signature payload, excluding JS Map overhead.
     const signature = hasFeedback
       ? buildRoundSignature(
-        ids, state, componentOutput, pinValue, pending, hasToggle4,
+        ids, state, componentOutput, pinValue, pending, hasToggle4, hasRom,
         hasCustom, customIds, internal, compiled, definitions, emptySeen
       )
       : null;
@@ -790,6 +878,8 @@ export function evaluateDynamic(state, previous, limits, options) {
     let nextMetaIds = null;
     let nextMetaVals = null;
     let nextMetaOutKeys = null;
+    let nextRomOutKeys = null;
+    let nextRomOutVals = null;
     let nextCustomList = null;
     // All reads happen before any writes. No identity, position, or queue priority.
     for (let f = 0; f < frontier.length; f += 1) {
@@ -901,6 +991,27 @@ export function evaluateDynamic(state, previous, limits, options) {
         continue;
       }
 
+      if (component.type === 'ROM') {
+        const addr = romAddressFromPins(pinValue, id);
+        const byte = romByteAt(component.data, addr);
+        let anyChanged = false;
+        for (let bitIndex = 0; bitIndex < 8; bitIndex += 1) {
+          const outKey = id + ':d' + bitIndex;
+          const nextBit = (byte >>> bitIndex) & 1;
+          if (nextBit !== pinValue[outKey]) {
+            if (!nextRomOutKeys) {
+              nextRomOutKeys = [];
+              nextRomOutVals = [];
+            }
+            nextRomOutKeys.push(outKey);
+            nextRomOutVals.push(nextBit);
+            anyChanged = true;
+          }
+        }
+        if (anyChanged) changed.push(id);
+        continue;
+      }
+
       const gSpec = compiled ? compiled.gateSpecById.get(id) : null;
       let value;
       if (gSpec) {
@@ -950,6 +1061,11 @@ export function evaluateDynamic(state, previous, limits, options) {
         pinValue[nextMetaOutKeys[i]] = nextMetaVals[i];
       }
     }
+    if (nextRomOutKeys) {
+      for (let i = 0; i < nextRomOutKeys.length; i += 1) {
+        pinValue[nextRomOutKeys[i]] = nextRomOutVals[i];
+      }
+    }
     if (nextCustomList) {
       for (let i = 0; i < nextCustomList.length; i += 1) {
         const entry = nextCustomList[i];
@@ -967,6 +1083,13 @@ export function evaluateDynamic(state, previous, limits, options) {
         const outKey = nextMetaOutKeys[i];
         if (lastChangedRound) lastChangedRound.set(outKey, stats.rounds);
         publish(outKey, nextMetaVals[i]);
+      }
+    }
+    if (nextRomOutKeys) {
+      for (let i = 0; i < nextRomOutKeys.length; i += 1) {
+        const outKey = nextRomOutKeys[i];
+        if (lastChangedRound) lastChangedRound.set(outKey, stats.rounds);
+        publish(outKey, nextRomOutVals[i]);
       }
     }
     if (nextCustomList) {
