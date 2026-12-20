@@ -7,6 +7,7 @@ import { createComponentActions } from './component-actions.js';
 import {
   CELL,
   componentBounds,
+  componentPins,
   pointInBounds,
   snapToWireGrid
 } from '../core/geometry.js';
@@ -16,6 +17,7 @@ import {
   bandCellRect,
   bandCellsForPoints,
   isBandWire,
+  pinWidth,
   snapPointByWidth,
   snapToWireGridByWidth,
   wireWidth
@@ -219,6 +221,7 @@ export function attachInput(options) {
   let copySession = { phase: 'idle' };
   let armed = null;
   let hoverKey = '';
+  let hoverEndpointKey = '';
   let hoverPinKey = '';
   let hoverPortKey = '';
   let hoverComponentKey = '';
@@ -242,6 +245,24 @@ export function attachInput(options) {
     }
     hoverKey = key;
     app.overlay.hoverAnchor = point ? { x: point.x, y: point.y } : null;
+    app.render();
+  }
+
+  function setEndpointHover(endpoint) {
+    const key = endpoint
+      ? endpoint.wireId + ':' + endpoint.side + ':' + endpoint.point.x + ',' + endpoint.point.y
+      : '';
+    if (key === hoverEndpointKey) {
+      return;
+    }
+    hoverEndpointKey = key;
+    app.overlay.hoverEndpoint = endpoint
+      ? {
+        wireId: endpoint.wireId,
+        side: endpoint.side,
+        point: { x: endpoint.point.x, y: endpoint.point.y }
+      }
+      : null;
     app.render();
   }
 
@@ -281,6 +302,7 @@ export function attachInput(options) {
   function clearOverlays() {
     app.overlay.preview = null;
     app.overlay.hoverAnchor = null;
+    app.overlay.hoverEndpoint = null;
     app.overlay.dragGhost = null;
     app.overlay.wireStart = null;
     app.overlay.rubber = null;
@@ -296,6 +318,7 @@ export function attachInput(options) {
     app.overlay.frameDrag = null;
     resetCopySession();
     hoverKey = '';
+    hoverEndpointKey = '';
     hoverPinKey = '';
     hoverPortKey = '';
     hoverComponentKey = '';
@@ -378,6 +401,22 @@ export function attachInput(options) {
     return app.mode === 'wire' && app.tool === 'WIRE4' ? 4 : 1;
   }
 
+  // 起笔接线宽度由起点类型决定：管脚跟随定义宽度，junction 跟随宿主线宽；
+  // 选择模式下直接拖拽 4 位端口也能拉出 4 位线，而不是固定 1 位。
+  function anchorWireWidth(state, anchor) {
+    if (anchor && anchor.kind === 'pin') {
+      const component = state.components[anchor.componentId];
+      const pin = (componentPins(component, app.getDefinitions()) || [])
+        .find(item => item.id === anchor.pinId);
+      return pin ? pinWidth(pin) : 1;
+    }
+    if (anchor && anchor.kind === 'junction') {
+      const host = state.wires && state.wires[anchor.wireId];
+      return host ? wireWidth(host) : 1;
+    }
+    return activeWireWidth();
+  }
+
   function snapActiveWirePoint(point, width = activeWireWidth()) {
     return snapPointByWidth(point, width);
   }
@@ -392,9 +431,9 @@ export function attachInput(options) {
   }
 
   // 起笔接线的目标与端点拖动对称：free 端须在邻近线身之前参与比较。
-  function armedTarget(state, view, world) {
+  function armedTarget(state, view, world, width) {
     const definitions = app.getDefinitions();
-    const width = activeWireWidth();
+    if (width === undefined) width = activeWireWidth();
     const pin = nearestPin(state, view, world, { definitions, width });
     if (pin) return pin.anchor;
     const end = nearestFreeEnd(state, view, world, { width });
@@ -405,9 +444,9 @@ export function attachInput(options) {
     return body ? body.anchor : null;
   }
 
-  function armedConnect(state, start, target, preview) {
+  function armedConnect(state, start, target, preview, width) {
     const definitions = app.getDefinitions();
-    const width = activeWireWidth();
+    if (width === undefined) width = activeWireWidth();
     if (target.kind === 'free') {
       const command = preview ? previewConnectFreeEnd : connectFreeEnd;
       const result = command(state, target.wireId, target.side, start, { definitions });
@@ -424,10 +463,11 @@ export function attachInput(options) {
     const state = app.getState();
     const view = app.getView();
     const cursor = screenToWorld(screen, view);
-    const target = armedTarget(state, view, cursor);
+    const width = armed.width;
+    const target = armedTarget(state, view, cursor, width);
     let rubber;
     if (target) {
-      const preview = armedConnect(state, armed.start, target, true);
+      const preview = armedConnect(state, armed.start, target, true, width);
       if (preview.ok) {
         rubber = { points: preview.points, status: 'valid' };
       } else {
@@ -438,10 +478,10 @@ export function attachInput(options) {
       setPinHover(target.kind === 'pin' ? target : null, screen);
     } else {
       // 从管脚/线身拖向空白处：按真实布线结果预览，松手后创建悬空线。
-      const freePoint = snapActiveWirePoint(cursor);
+      const freePoint = snapActiveWirePoint(cursor, width);
       const preview = previewCreateAnchoredFreeWire(state, armed.start, freePoint, {
         definitions: app.getDefinitions(),
-        width: activeWireWidth()
+        width
       });
       rubber = preview.ok
         ? { points: preview.points, status: 'valid' }
@@ -479,9 +519,10 @@ export function attachInput(options) {
     hoverKey = '';
   }
 
-  function beginArm(screen, anchor, pointerId) {
+  function beginArm(screen, anchor, pointerId, width) {
     armed = {
       start: anchor,
+      width: width !== undefined ? width : anchorWireWidth(app.getState(), anchor),
       downScreen: { x: screen.x, y: screen.y },
       pointerId
     };
@@ -494,8 +535,8 @@ export function attachInput(options) {
     app.render();
   }
 
-  function commitConnect(start, end, keepActive) {
-    const result = armedConnect(app.getState(), start, end, false);
+  function commitConnect(start, end, keepActive, width) {
+    const result = armedConnect(app.getState(), start, end, false, width);
     // 结构合法不等于运行策略接受（反馈环 A 校验在 commit 内），
     // 只有真正提交成功后才更新选择/模式，避免指向不存在的线。
     if (app.commit(result)) {
@@ -511,8 +552,8 @@ export function attachInput(options) {
     return snapPointByWidth(point, width);
   }
 
-  function commitAnchoredFreeWire(start, screen, keepActive) {
-    const width = activeWireWidth();
+  function commitAnchoredFreeWire(start, screen, keepActive, armedWidth) {
+    const width = armedWidth !== undefined ? armedWidth : activeWireWidth();
     const world = screenToWorld(screen, app.getView());
     const point = snapToWireGridPoint(world, width);
     const result = createAnchoredFreeWire(app.getState(), start, point, {
@@ -536,15 +577,16 @@ export function attachInput(options) {
     const definitions = app.getDefinitions();
 
     if (armed) {
-      const anchor = armedTarget(state, view, world);
+      const armedWidth = armed.width;
+      const anchor = armedTarget(state, view, world, armedWidth);
       const start = armed.start;
       const keepActive = isKeepActive(event);
       disarm();
       if (!anchor) {
-        commitAnchoredFreeWire(start, screen, keepActive);
+        commitAnchoredFreeWire(start, screen, keepActive, armedWidth);
         return;
       }
-      commitConnect(start, anchor, keepActive);
+      commitConnect(start, anchor, keepActive, armedWidth);
       return;
     }
 
@@ -580,7 +622,7 @@ export function attachInput(options) {
       return;
     }
 
-    beginArm(screen, anchor, event.pointerId);
+    beginArm(screen, anchor, event.pointerId, width);
     try {
       canvas.setPointerCapture(event.pointerId);
     } catch (err) {
@@ -610,39 +652,45 @@ export function attachInput(options) {
 
     const state = app.getState();
     const view = app.getView();
-    const end = armedTarget(state, view, screenToWorld(screen, view));
+    const width = armed.width;
+    const end = armedTarget(state, view, screenToWorld(screen, view), width);
     const start = armed.start;
     const keepActive = isKeepActive(event);
     disarm();
     if (!end) {
       // 松手在空白处：保留起点拓扑锚点，创建一条 free 端的悬空线。
-      commitAnchoredFreeWire(start, screen, keepActive);
+      commitAnchoredFreeWire(start, screen, keepActive, width);
       return;
     }
-    commitConnect(start, end, keepActive);
+    commitConnect(start, end, keepActive, width);
   }
 
   function freeDrawTarget(state, start, screen, definitions) {
     const view = app.getView();
     const world = screenToWorld(screen, view);
     const width = activeWireWidth();
+    const pin = nearestPin(state, view, world, { definitions, width });
     const end = nearestFreeEnd(state, view, world, { width });
     const body = nearestWirePoint(state, view, world, { width });
-    if (end || body) {
-      const pin = nearestPin(state, view, world, { definitions, width });
-      const hit = end && (!body || end.dist <= body.dist) ? end : body;
-      if (!pin || hit.dist < pin.dist) {
-        if (hit === end) {
-          return { kind: 'end', point: end.point, wireId: end.wireId, side: end.side };
-        }
-        return { kind: 'junction', point: body.anchor.point, wireId: body.anchor.wireId, anchor: body.anchor };
+    const hit = end && (!body || end.dist <= body.dist) ? end : body;
+    if (pin && (!hit || pin.dist <= hit.dist)) {
+      return { kind: 'pin', point: pin.anchor.point, anchor: pin.anchor };
+    }
+    if (hit) {
+      if (hit === end) {
+        return { kind: 'end', point: end.point, wireId: end.wireId, side: end.side };
       }
+      return { kind: 'junction', point: body.anchor.point, wireId: body.anchor.wireId, anchor: body.anchor };
     }
     return { kind: 'free', point: freeLineEnd(start, world, width) };
   }
 
   function freeDrawCommand(state, start, target, definitions, preview) {
     const width = activeWireWidth();
+    if (target.kind === 'pin') {
+      const command = preview ? previewCreateAnchoredFreeWire : createAnchoredFreeWire;
+      return command(state, target.anchor, start, { definitions, width });
+    }
     if (target.kind === 'end') {
       const command = preview ? previewExtendFreeWire : extendFreeWire;
       return command(state, target.wireId, target.side, start, { definitions });
@@ -1439,6 +1487,7 @@ export function attachInput(options) {
   }
 
   function startEndpointDrag(hit, screen, sourceKind = 'free') {
+    setEndpointHover(null);
     endpointDrag = {
       wireId: hit.wireId,
       side: hit.side,
@@ -2313,10 +2362,21 @@ export function attachInput(options) {
       }
       const hoveredPort = app.hitPort ? app.hitPort(screen, true) : null;
       setPortHover(hoveredPort ? hoveredPort.id : null);
+      let hoveredEndpoint = null;
+      if (app.getMode() === 'select' && !app.isDraftStructureLocked()) {
+        const freeEnd = nearestFreeEnd(idleState, idleView, idleWorld);
+        const junctionEnd = nearestJunctionEnd(idleState, idleView, idleWorld);
+        const end = junctionEnd && (!freeEnd || junctionEnd.dist <= freeEnd.dist) ? junctionEnd : freeEnd;
+        if (end && isBandWire(idleState.wires[end.wireId])) {
+          hoveredEndpoint = end;
+        }
+      }
+      setEndpointHover(hoveredEndpoint);
     } else if (!armed) {
       setPinHover(null, screen);
       setPortHover(null);
       setComponentHover(null, screen);
+      setEndpointHover(null);
     }
 
     if (portDrag) {
@@ -2917,6 +2977,7 @@ export function attachInput(options) {
     hoverPinKey = '';
     hoverPortKey = '';
     hoverComponentKey = '';
+    setEndpointHover(null);
     if (app.setHoverPin) {
       app.setHoverPin(null);
     }

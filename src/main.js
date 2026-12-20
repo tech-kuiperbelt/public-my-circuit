@@ -230,6 +230,7 @@ const app = {
   overlay: {
     preview: null,
     hoverAnchor: null,
+    hoverEndpoint: null,
     hoverPin: null,
     hoverPortId: null,
     dragGhost: null,
@@ -1097,6 +1098,7 @@ function renderFrame(timestamp = performance.now()) {
       selection: app.selection,
       preview: app.overlay.preview,
       hoverAnchor: app.overlay.hoverAnchor,
+      hoverEndpoint: app.overlay.hoverEndpoint,
       hoverPin: app.overlay.hoverPin,
       dragGhost: app.overlay.dragGhost,
       wireStart: app.overlay.wireStart,

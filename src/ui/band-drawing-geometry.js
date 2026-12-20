@@ -172,10 +172,20 @@ function junctionEdgeTrim(state, wire, side, offset) {
   return (normal.x * dx + normal.y * dy) * offset;
 }
 
-function bandEdgeTrims(wire, state, offset) {
+function junctionBodyTrim(state, wire, side) {
+  if (!state || !state.wires || !wire || !Array.isArray(wire.points) || wire.points.length < 2) return null;
+  const end = side === 'A' ? wire.endA : wire.endB;
+  if (!end || end.kind !== 'junction') return null;
+  const host = state.wires[end.wireId];
+  if (!host || !isBandWire(host) || !Array.isArray(host.points) || host.points.length < 2) return null;
+  // 选中描边在带体外侧，T 接点处收在宿主带体边缘，不伸入宿主带内。
+  return side === 'A' ? WIRE_GRID / 2 : -WIRE_GRID / 2;
+}
+
+function bandTrims(wire, state, compute) {
   if (!state || !wire) return null;
-  const start = junctionEdgeTrim(state, wire, 'A', offset);
-  const end = junctionEdgeTrim(state, wire, 'B', offset);
+  const start = compute(state, wire, 'A');
+  const end = compute(state, wire, 'B');
   if (start === null && end === null) return null;
   const trims = {};
   if (start !== null) trims.start = start;
@@ -183,10 +193,16 @@ function bandEdgeTrims(wire, state, offset) {
   return trims;
 }
 
-export function bandEdgeGeometry(wire, state, scale) {
-  const edgeWidth = Math.max(1, Math.min(4, scale));
-  const offset = Math.max(0, WIRE_GRID / 2 - edgeWidth / scale / 2);
-  const trims = bandEdgeTrims(wire, state, offset);
+export function bandEdgeGeometry(wire, state, scale, options = {}) {
+  const edgeWidth = Number.isFinite(options.edgeWidth)
+    ? options.edgeWidth
+    : Math.max(1, Math.min(4, scale));
+  const offset = Number.isFinite(options.offset)
+    ? options.offset
+    : Math.max(0, WIRE_GRID / 2 - edgeWidth / scale / 2);
+  const trims = options.junctionTrim === 'body'
+    ? bandTrims(wire, state, junctionBodyTrim)
+    : bandTrims(wire, state, (s, w, side) => junctionEdgeTrim(s, w, side, offset));
   const { runs, twists } = buildBandEdgeRuns(wire.points, laneSideOf(wire), wireTwists(wire), trims);
   return { edgeWidth, offset, runs, twists };
 }
