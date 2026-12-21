@@ -38,6 +38,7 @@ const FLAG_EXACT_WIRE = 2;
 const FLAG_EXACT_BLOCKED = 4;
 const FLAG_CLEAR_BLOCKED = 8;
 const FLAG_EDGE_PENALTY = 16;
+const FLAG_BAND_BLOCKED = 32;
 
 function pointKey(x, y) {
   return x + ',' + y;
@@ -256,18 +257,55 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
     }
   }
 
-  // 4 位线占用的闭合格子不能与普通导线共用边界；普通线自动布线保守绕开其角点。
+  // 4 位线占用的闭合格子不能与普通导线共用边界；
+  // 允许普通导线在 4 位线直段严格内部垂直直穿，端点/折点/交叉口保持硬阻断。
+  const bandHard = new Set();
+  const bandGates = new Map();
+  function addBandGate(gx, gy, mask) {
+    const key = gridKey(gx, gy);
+    bandGates.set(key, (bandGates.get(key) || 0) | mask);
+  }
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
     if (wireWidth(wire) !== 4) continue;
     const cells = bandCellsForPoints(wire.points);
     if (!cells) continue;
-    for (const cell of cells) {
-      for (const dx of [0, 1]) {
-        for (const dy of [0, 1]) {
-          pinSet.add(gridKey(cell.ix + dx, cell.iy + dy));
+    const points = wire.points || [];
+    for (let i = 1; i < points.length; i += 1) {
+      const ca = bandCellOfPoint(points[i - 1]);
+      const cb = bandCellOfPoint(points[i]);
+      if (!ca || !cb) continue;
+      if (ca.iy === cb.iy && ca.ix !== cb.ix) {
+        const ix0 = Math.min(ca.ix, cb.ix);
+        const ix1 = Math.max(ca.ix, cb.ix);
+        const iy = ca.iy;
+        bandHard.add(gridKey(ix0, iy));
+        bandHard.add(gridKey(ix0, iy + 1));
+        bandHard.add(gridKey(ix1 + 1, iy));
+        bandHard.add(gridKey(ix1 + 1, iy + 1));
+        for (let gx = ix0 + 1; gx <= ix1; gx += 1) {
+          addBandGate(gx, iy, 4 | 8);
+          addBandGate(gx, iy + 1, 4 | 8);
+        }
+      } else if (ca.ix === cb.ix && ca.iy !== cb.iy) {
+        const iy0 = Math.min(ca.iy, cb.iy);
+        const iy1 = Math.max(ca.iy, cb.iy);
+        const ix = ca.ix;
+        bandHard.add(gridKey(ix, iy0));
+        bandHard.add(gridKey(ix + 1, iy0));
+        bandHard.add(gridKey(ix, iy1 + 1));
+        bandHard.add(gridKey(ix + 1, iy1 + 1));
+        for (let gy = iy0 + 1; gy <= iy1; gy += 1) {
+          addBandGate(ix, gy, 1 | 2);
+          addBandGate(ix + 1, gy, 1 | 2);
         }
       }
+    }
+  }
+  for (const [key, mask] of bandGates) {
+    if (bandHard.has(key) || ((mask & (1 | 2)) !== 0 && (mask & (4 | 8)) !== 0)) {
+      bandHard.add(key);
+      bandGates.delete(key);
     }
   }
 
@@ -314,7 +352,7 @@ function buildObstacles(state, ignoreNetOf, definitionOptions = {}) {
     }
   }
 
-  return { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty };
+  return { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty, bandHard, bandGates };
 }
 
 // 严格校验：路径与其它导线的每一个接触点都必须是“直穿 + 垂直 + 非顶点/端点 + 单线”。
@@ -378,7 +416,7 @@ export function route(state, start, goal, opts) {
   }
 
   const obstacles = buildObstacles(state, ignoreNetOf, { definitions: (opts || {}).definitions });
-  const { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty } = obstacles;
+  const { boundsList, pinSet, pinClearance, exactWire, clearance, edgePenalty, bandHard, bandGates } = obstacles;
   const { meta, gateMasks } = buildWireMeta(state);
 
   if (isInsideComponent(start, boundsList) || isInsideComponent(goal, boundsList)) {
@@ -428,6 +466,7 @@ export function route(state, start, goal, opts) {
     const cellCount = W * H;
     const cellFlags = new Uint8Array(cellCount);
     const gateMask = new Uint8Array(cellCount);
+    const bandGateMask = new Uint8Array(cellCount);
     const edgeBlocked = new Uint8Array(cellCount);
 
     function markSet(set, flag, skipFn) {
@@ -494,6 +533,7 @@ export function route(state, start, goal, opts) {
 
     markSet(pinSet, FLAG_HARD_BLOCKED, key => key === startKey || key === goalKey);
     markSet(pinClearance, FLAG_HARD_BLOCKED, key => allowNear.has(key));
+    markSet(bandHard, FLAG_HARD_BLOCKED);
     markSet(exactWire, FLAG_EXACT_WIRE);
     markSet(exactWire, FLAG_EXACT_BLOCKED, key => allowSet.has(key));
     markSet(clearance, FLAG_CLEAR_BLOCKED, key => allowNear.has(key));
@@ -507,7 +547,17 @@ export function route(state, start, goal, opts) {
       gateMask[(gy - gy0) * W + (gx - gx0)] = mask;
     }
 
-    return { gx0, gx1, gy0, gy1, W, H, cellFlags, gateMask, edgeBlocked };
+    for (const [key, mask] of bandGates) {
+      const gx = Math.floor(key / GRID_STRIDE) - GRID_OFFSET;
+      if (gx < gx0 || gx > gx1) continue;
+      const gy = (key % GRID_STRIDE) - GRID_OFFSET;
+      if (gy < gy0 || gy > gy1) continue;
+      const idx = (gy - gy0) * W + (gx - gx0);
+      cellFlags[idx] |= FLAG_BAND_BLOCKED;
+      bandGateMask[idx] = mask;
+    }
+
+    return { gx0, gx1, gy0, gy1, W, H, cellFlags, gateMask, bandGateMask, edgeBlocked };
   }
 
   function search(grid, useCrossing) {
@@ -515,18 +565,26 @@ export function route(state, start, goal, opts) {
       return { ok: true, points: [{ x: startX, y: startY }] };
     }
 
-    const { gx0, gy0, W, H, cellFlags, gateMask, edgeBlocked } = grid;
+    const { gx0, gy0, W, H, cellFlags, gateMask, bandGateMask, edgeBlocked } = grid;
     const sLx = startGx - gx0;
     const sLy = startGy - gy0;
     const gLx = goalGx - gx0;
     const gLy = goalGy - gy0;
+    const startCell = sLy * W + sLx;
     const goalCell = gLy * W + gLx;
+    if ((cellFlags[startCell] & (FLAG_HARD_BLOCKED | FLAG_BAND_BLOCKED)) !== 0 ||
+        (cellFlags[goalCell] & (FLAG_HARD_BLOCKED | FLAG_BAND_BLOCKED)) !== 0) {
+      return { ok: false, reason: REASONS.NO_ROUTE };
+    }
 
     function isBlocked(cell, dir) {
       const flags = cellFlags[cell];
       if ((flags & FLAG_HARD_BLOCKED) !== 0) return true;
       const bit = 1 << dir;
       if ((edgeBlocked[cell] & bit) !== 0) return true;
+      if ((flags & FLAG_BAND_BLOCKED) !== 0) {
+        if (!useCrossing || (bandGateMask[cell] & bit) === 0) return true;
+      }
       const gate = useCrossing && ((gateMask[cell] & bit) !== 0);
       if (!gate && (flags & (FLAG_EXACT_BLOCKED | FLAG_CLEAR_BLOCKED)) !== 0) return true;
       return false;
@@ -570,7 +628,10 @@ export function route(state, start, goal, opts) {
       const cCost = (useCrossing && (flags & FLAG_EXACT_WIRE) !== 0 && (gateMask[nCell] & (1 << dir)) !== 0)
         ? CROSS_COST
         : 0;
-      const cost = 1000 + eCost + cCost;
+      const bCost = (useCrossing && (flags & FLAG_BAND_BLOCKED) !== 0)
+        ? (CROSS_COST >> 1)
+        : 0;
+      const cost = 1000 + eCost + cCost + bCost;
       const nState = (nCell << 2) | dir;
       if (best[nState] <= cost) continue;
       best[nState] = cost;
@@ -607,8 +668,10 @@ export function route(state, start, goal, opts) {
       const curDir = curState & 3;
       const curLy = (curCell / W) | 0;
       const curLx = curCell - curLy * W;
+      const curBandCrossing = useCrossing && ((cellFlags[curCell] & FLAG_BAND_BLOCKED) !== 0);
 
       for (let dir = 0; dir < 4; dir += 1) {
+        if (curBandCrossing && dir !== curDir) continue;
         const nx = curLx + DIR_DX[dir];
         const ny = curLy + DIR_DY[dir];
         if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
@@ -620,7 +683,10 @@ export function route(state, start, goal, opts) {
         const cCost = (useCrossing && (flags & FLAG_EXACT_WIRE) !== 0 && (gateMask[nCell] & (1 << dir)) !== 0)
           ? CROSS_COST
           : 0;
-        const cost = curCost + 1000 + turn + eCost + cCost;
+        const bCost = (useCrossing && (flags & FLAG_BAND_BLOCKED) !== 0)
+          ? (CROSS_COST >> 1)
+          : 0;
+        const cost = curCost + 1000 + turn + eCost + cCost + bCost;
         const nState = (nCell << 2) | dir;
         if (best[nState] <= cost) continue;
         best[nState] = cost;

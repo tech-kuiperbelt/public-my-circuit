@@ -164,12 +164,15 @@ function hitWire(state, view, screen) {
           world.y >= rect.y && world.y <= rect.y + rect.h;
       });
     }
+    let wireBest = null;
     for (let i = 0; i < points.length - 1; i += 1) {
       const dist = distanceToSegment(world, points[i], points[i + 1]);
-      const effective = insideBand ? 0 : dist;
-      if ((insideBand || dist <= tolerance) && (!best || effective < best.dist)) {
-        best = { id: wireId, index: i, dist: effective };
+      if ((insideBand || dist <= tolerance) && (!wireBest || dist < wireBest.dist)) {
+        wireBest = { id: wireId, index: i, dist };
       }
+    }
+    if (wireBest && (!best || wireBest.dist < best.dist)) {
+      best = wireBest;
     }
   }
   return best;
@@ -694,7 +697,12 @@ export function attachInput(options) {
     const width = activeWireWidth();
     if (target.kind === 'pin' || target.kind === 'junction') {
       const command = preview ? previewCreateAnchoredFreeWire : createAnchoredFreeWire;
-      return command(state, target.anchor, start, { definitions, width });
+      // 锚定悬空线按 target→start 存储（与用户拖动方向相反），4 位线将 laneSide 设为 right，
+      // 使 0 位侧保持在用户画线方向的左侧，与空白处自由画线一致。
+      const options = width === 4
+        ? { definitions, width, laneSide: 'right' }
+        : { definitions, width };
+      return command(state, target.anchor, start, options);
     }
     if (target.kind === 'end') {
       const command = preview ? previewExtendFreeWire : extendFreeWire;
