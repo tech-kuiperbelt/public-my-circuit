@@ -671,12 +671,21 @@ export function route(state, start, goal, opts) {
   return { ok: false, reason: REASONS.NO_ROUTE };
 }
 
+const BAND_GATE_V = 1;
+const BAND_GATE_H = 2;
+const BAND_MUST_DOWN = 4;
+const BAND_MUST_UP = 8;
+const BAND_MUST_RIGHT = 16;
+const BAND_MUST_LEFT = 32;
+const BAND_CROSS_COST = 75;
+
 // 4 位数据线在格心网格上的自动布线。
 // 路径节点是布线格中心（坐标 2 mod 4）；障碍格按完整闭合格子判定：
 // - 元件边界/内部、管脚点；
 // - 其它 4 位线的占用格及其共享边（至少间隔一个空格）；
 // - 普通导线经过/贴靠的格子边界。
-// 本阶段 band 自动布线保守避开交叉；手动连接仍允许垂直桥交叉。
+// 允许垂直直穿普通导线和其它 4 位线的直段内部（由 allowCrossing 控制，默认开启），
+// 并在必要时回退到无交叉严格路由。
 export function routeBand(state, start, goal, opts = {}) {
   if (!isBandLatticePoint(start) || !isBandLatticePoint(goal)) {
     return { ok: false, reason: REASONS.NO_ROUTE };
@@ -691,14 +700,27 @@ export function routeBand(state, start, goal, opts = {}) {
   }
   const definitions = opts.definitions;
   const ignored = new Set(opts.ignoreNetOf || []);
-  const blocked = new Set();
-  function blockCell(ix, iy) {
-    blocked.add(ix + ',' + iy);
+  const allowCrossing = opts.allowCrossing !== false;
+  const hardBlocked = new Set();
+  const strictBlocked = new Set();
+  const gateFlags = new Map();
+
+  function blockHard(ix, iy) {
+    const key = ix + ',' + iy;
+    hardBlocked.add(key);
+    strictBlocked.add(key);
   }
-  function markBlockedRange(cx0, cx1, cy0, cy1, test) {
+  function blockStrict(ix, iy) {
+    strictBlocked.add(ix + ',' + iy);
+  }
+  function addBandGate(ix, iy, flag) {
+    const key = ix + ',' + iy;
+    gateFlags.set(key, (gateFlags.get(key) || 0) | flag);
+  }
+  function markRange(cx0, cx1, cy0, cy1, test, fn) {
     for (let iy = cy0; iy <= cy1; iy += 1) {
       for (let ix = cx0; ix <= cx1; ix += 1) {
-        if (test(ix, iy)) blockCell(ix, iy);
+        if (test(ix, iy)) fn(ix, iy);
       }
     }
   }
@@ -710,12 +732,12 @@ export function routeBand(state, start, goal, opts = {}) {
     const x1 = Math.floor((bounds.x + bounds.w) / WIRE_GRID);
     const y0 = Math.floor((bounds.y - WIRE_GRID) / WIRE_GRID);
     const y1 = Math.floor((bounds.y + bounds.h) / WIRE_GRID);
-    markBlockedRange(x0 - 1, x1 + 1, y0 - 1, y1 + 1, function (ix, iy) {
+    markRange(x0 - 1, x1 + 1, y0 - 1, y1 + 1, function (ix, iy) {
       return closedRectsConflict(
         { x: ix * WIRE_GRID, y: iy * WIRE_GRID, w: WIRE_GRID, h: WIRE_GRID },
         bounds
       );
-    });
+    }, blockHard);
     for (const def of componentPins(component, definitions) || []) {
       const pin = pinWorld(component, def.id, definitions);
       const bx = Math.floor(pin.x / WIRE_GRID);
@@ -723,7 +745,7 @@ export function routeBand(state, start, goal, opts = {}) {
       for (const ix of [bx - 1, bx]) {
         for (const iy of [by - 1, by]) {
           const rect = { x: ix * WIRE_GRID, y: iy * WIRE_GRID, w: WIRE_GRID, h: WIRE_GRID };
-          if (pointInClosedRect(pin, rect)) blockCell(ix, iy);
+          if (pointInClosedRect(pin, rect)) blockHard(ix, iy);
         }
       }
     }
@@ -735,15 +757,63 @@ export function routeBand(state, start, goal, opts = {}) {
       const cells = bandCellsForPoints(wire.points);
       if (!cells) continue;
       for (const cell of cells) {
-        blockCell(cell.ix, cell.iy);
-        blockCell(cell.ix - 1, cell.iy);
-        blockCell(cell.ix + 1, cell.iy);
-        blockCell(cell.ix, cell.iy - 1);
-        blockCell(cell.ix, cell.iy + 1);
+        blockStrict(cell.ix, cell.iy);
+        blockStrict(cell.ix - 1, cell.iy);
+        blockStrict(cell.ix + 1, cell.iy);
+        blockStrict(cell.ix, cell.iy - 1);
+        blockStrict(cell.ix, cell.iy + 1);
+      }
+      const points = wire.points || [];
+      const interiorKeys = new Set();
+      for (let i = 1; i < points.length; i += 1) {
+        const ca = bandCellOfPoint(points[i - 1]);
+        const cb = bandCellOfPoint(points[i]);
+        if (!ca || !cb) continue;
+        if (ca.iy === cb.iy && ca.ix !== cb.ix) {
+          const x0 = Math.min(ca.ix, cb.ix);
+          const x1 = Math.max(ca.ix, cb.ix);
+          for (let ix = x0 + 1; ix <= x1 - 1; ix += 1) {
+            interiorKeys.add(ix + ',' + ca.iy);
+            addBandGate(ix, ca.iy - 1, BAND_GATE_V | BAND_MUST_DOWN);
+            addBandGate(ix, ca.iy, BAND_GATE_V | BAND_MUST_DOWN | BAND_MUST_UP);
+            addBandGate(ix, ca.iy + 1, BAND_GATE_V | BAND_MUST_UP);
+          }
+        } else if (ca.ix === cb.ix && ca.iy !== cb.iy) {
+          const y0 = Math.min(ca.iy, cb.iy);
+          const y1 = Math.max(ca.iy, cb.iy);
+          for (let iy = y0 + 1; iy <= y1 - 1; iy += 1) {
+            interiorKeys.add(ca.ix + ',' + iy);
+            addBandGate(ca.ix - 1, iy, BAND_GATE_H | BAND_MUST_RIGHT);
+            addBandGate(ca.ix, iy, BAND_GATE_H | BAND_MUST_RIGHT | BAND_MUST_LEFT);
+            addBandGate(ca.ix + 1, iy, BAND_GATE_H | BAND_MUST_LEFT);
+          }
+        }
+      }
+      for (const point of points) {
+        const cv = bandCellOfPoint(point);
+        if (!cv) continue;
+        blockHard(cv.ix, cv.iy);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cv.ix + dx;
+          const ny = cv.iy + dy;
+          if (!interiorKeys.has(nx + ',' + ny)) {
+            blockHard(nx, ny);
+          }
+        }
       }
       continue;
     }
     const points = (wire && wire.points) || [];
+    for (const point of points) {
+      const bx = Math.floor(point.x / WIRE_GRID);
+      const by = Math.floor(point.y / WIRE_GRID);
+      for (const ix of [bx - 1, bx]) {
+        for (const iy of [by - 1, by]) {
+          const rect = { x: ix * WIRE_GRID, y: iy * WIRE_GRID, w: WIRE_GRID, h: WIRE_GRID };
+          if (pointInClosedRect(point, rect)) blockHard(ix, iy);
+        }
+      }
+    }
     for (let i = 1; i < points.length; i += 1) {
       const a = points[i - 1];
       const b = points[i];
@@ -751,11 +821,35 @@ export function routeBand(state, start, goal, opts = {}) {
       const maxX = Math.max(a.x, b.x);
       const minY = Math.min(a.y, b.y);
       const maxY = Math.max(a.y, b.y);
+      if (a.y === b.y && a.x !== b.x && (a.y % WIRE_GRID) === 0) {
+        const gy = a.y / WIRE_GRID;
+        const ix0 = Math.floor(minX / WIRE_GRID);
+        const ix1 = Math.ceil(maxX / WIRE_GRID) - 1;
+        for (let ix = ix0; ix <= ix1; ix += 1) {
+          blockStrict(ix, gy - 1);
+          blockStrict(ix, gy);
+          addBandGate(ix, gy - 1, BAND_GATE_V | BAND_MUST_DOWN);
+          addBandGate(ix, gy, BAND_GATE_V | BAND_MUST_UP);
+        }
+        continue;
+      }
+      if (a.x === b.x && a.y !== b.y && (a.x % WIRE_GRID) === 0) {
+        const gx = a.x / WIRE_GRID;
+        const iy0 = Math.floor(minY / WIRE_GRID);
+        const iy1 = Math.ceil(maxY / WIRE_GRID) - 1;
+        for (let iy = iy0; iy <= iy1; iy += 1) {
+          blockStrict(gx - 1, iy);
+          blockStrict(gx, iy);
+          addBandGate(gx - 1, iy, BAND_GATE_H | BAND_MUST_RIGHT);
+          addBandGate(gx, iy, BAND_GATE_H | BAND_MUST_LEFT);
+        }
+        continue;
+      }
       const ix0 = Math.floor(minX / WIRE_GRID) - 1;
       const ix1 = Math.floor(maxX / WIRE_GRID) + 1;
       const iy0 = Math.floor(minY / WIRE_GRID) - 1;
       const iy1 = Math.floor(maxY / WIRE_GRID) + 1;
-      markBlockedRange(ix0, ix1, iy0, iy1, function (ix, iy) {
+      markRange(ix0, ix1, iy0, iy1, function (ix, iy) {
         const rx0 = ix * WIRE_GRID;
         const ry0 = iy * WIRE_GRID;
         const rx1 = rx0 + WIRE_GRID;
@@ -769,7 +863,7 @@ export function routeBand(state, start, goal, opts = {}) {
           return Math.min(maxY, ry1) - Math.max(minY, ry0) > 0;
         }
         return false;
-      });
+      }, blockHard);
     }
   }
 
@@ -777,8 +871,10 @@ export function routeBand(state, start, goal, opts = {}) {
   const goalKey = goalCell.ix + ',' + goalCell.iy;
   const margins = opts.margin === undefined ? [40, 80, 160, 320] : [opts.margin];
   const maxNodes = opts.maxNodes === undefined ? 200000 : opts.maxNodes;
+  const totalMaxNodes = maxNodes * 2;
   let totalExpanded = 0;
-  for (const margin of margins) {
+
+  function search(margin, useCrossing) {
     const minX = Math.min(start.x, goal.x) - margin;
     const maxX = Math.max(start.x, goal.x) + margin;
     const minY = Math.min(start.y, goal.y) - margin;
@@ -800,10 +896,17 @@ export function routeBand(state, start, goal, opts = {}) {
     function idxOf(ix, iy, dir) {
       return (((iy - gy0) * W + (ix - gx0)) << 2) | (dir & 3);
     }
-    function isBlockedCell(ix, iy) {
+    function canEnter(ix, iy, nd) {
       const key = ix + ',' + iy;
-      if (key === startKey || key === goalKey) return false;
-      return blocked.has(key);
+      if (key === startKey || key === goalKey) return true;
+      if (!useCrossing) return !strictBlocked.has(key);
+      if (hardBlocked.has(key)) return false;
+      const gate = gateFlags.get(key) || 0;
+      if (gate === 0) return true;
+      if ((gate & BAND_GATE_V) !== 0 && (gate & BAND_GATE_H) !== 0) return false;
+      if ((gate & BAND_GATE_V) !== 0) return nd === 2 || nd === 3;
+      if ((gate & BAND_GATE_H) !== 0) return nd === 0 || nd === 1;
+      return true;
     }
     for (let dir = 0; dir < 4; dir += 1) {
       const stateId = idxOf(startCell.ix, startCell.iy, dir);
@@ -820,7 +923,7 @@ export function routeBand(state, start, goal, opts = {}) {
       const curCost = popped.cost;
       if (visited[cur]) continue;
       if (curCost !== best[cur]) continue;
-      if (expanded + 1 > maxNodes || totalExpanded + 1 > maxNodes * 2) {
+      if (expanded + 1 > maxNodes || totalExpanded + 1 > totalMaxNodes) {
         return { ok: false, reason: REASONS.NO_ROUTE };
       }
       visited[cur] = 1;
@@ -834,14 +937,22 @@ export function routeBand(state, start, goal, opts = {}) {
         found = cur;
         break;
       }
+      const cGate = (useCrossing && curCost > 0) ? (gateFlags.get(cx + ',' + cy) || 0) : 0;
       for (let nd = 0; nd < 4; nd += 1) {
-        if (nd === ((dir + 2) % 4) && curCost > 0) continue;
+        if (nd === (dir ^ 1) && curCost > 0) continue;
+        if (cGate !== 0) {
+          if (dir === 2 && (cGate & BAND_MUST_DOWN) !== 0 && nd !== 2) continue;
+          if (dir === 3 && (cGate & BAND_MUST_UP) !== 0 && nd !== 3) continue;
+          if (dir === 0 && (cGate & BAND_MUST_RIGHT) !== 0 && nd !== 0) continue;
+          if (dir === 1 && (cGate & BAND_MUST_LEFT) !== 0 && nd !== 1) continue;
+        }
         const nx = cx + DIR_DX[nd];
         const ny = cy + DIR_DY[nd];
         if (nx < gx0 || nx > gx1 || ny < gy0 || ny > gy1) continue;
-        if (isBlockedCell(nx, ny)) continue;
+        if (!canEnter(nx, ny, nd)) continue;
         const next = idxOf(nx, ny, nd);
-        const stepCost = 4 + (nd === dir ? 0 : 1);
+        const crossPenalty = (useCrossing && gateFlags.has(nx + ',' + ny)) ? BAND_CROSS_COST : 0;
+        const stepCost = 1000 + (nd === dir ? 0 : 1) + crossPenalty;
         const gCost = curCost + stepCost;
         if (gCost < best[next]) {
           best[next] = gCost;
@@ -851,7 +962,7 @@ export function routeBand(state, start, goal, opts = {}) {
         }
       }
     }
-    if (found === -1) continue;
+    if (found === -1) return { ok: false, reason: REASONS.NO_ROUTE };
     const cells = [];
     let cursor = found;
     while (cursor !== -1) {
@@ -862,8 +973,18 @@ export function routeBand(state, start, goal, opts = {}) {
       cursor = prev[cursor];
     }
     cells.reverse();
-    const points = simplify(cells);
-    return { ok: true, points };
+    return { ok: true, points: simplify(cells) };
+  }
+
+  for (const margin of margins) {
+    if (allowCrossing) {
+      const relaxed = search(margin, true);
+      if (relaxed.ok) return relaxed;
+      if (totalExpanded >= totalMaxNodes) return relaxed;
+    }
+    const strict = search(margin, false);
+    if (strict.ok) return strict;
+    if (totalExpanded >= totalMaxNodes) return strict;
   }
   return { ok: false, reason: REASONS.NO_ROUTE };
 }

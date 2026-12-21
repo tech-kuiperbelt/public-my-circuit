@@ -20,7 +20,7 @@ import { createController } from "./ui/encapsulation-controller.js";
 import { createPreview } from "./ui/encapsulation-preview.js";
 import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
 import { createPanel } from "./ui/encapsulation-panel.js";
-import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure } from "./ui/encapsulation-model.js";
+import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure, extractLibraryErrorPortId, resolveDraftSaveErrorTarget } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import { createState } from './core/state.js';
@@ -245,7 +245,8 @@ const app = {
     copyGhost: null,
     frameDraw: null,
     frameDrag: null,
-    portDrag: null
+    portDrag: null,
+    saveErrorHighlight: null
   },
   evaluation: { ok: true, lampOn: {} },
   session: null,
@@ -326,6 +327,7 @@ const app = {
     const changed = Object.keys(before).some(field => !deepEqual(before[field], draft[field]));
     if (changed) {
       draft.history.record(before);
+      this.overlay.saveErrorHighlight = null;
     }
     syncHistoryTools();
     return result === undefined ? true : result;
@@ -352,6 +354,7 @@ const app = {
         restoreDraftHistory(draft, snapshot);
         this.state = draft.state;
         this.evaluation = draft.evaluation;
+        this.overlay.saveErrorHighlight = null;
         releaseRestoredOperationButtons();
         this.selection = { kind: null, id: null };
         for (const key of Object.keys(this.overlay)) this.overlay[key] = null;
@@ -767,6 +770,7 @@ const app = {
     }
     this.state = committed.state;
     this.evaluation = committed.evaluation;
+    this.overlay.saveErrorHighlight = null;
     if (this.draft) {
       if (preparedDraft) {
         this.draft.operationPanel = preparedDraft.operationPanel;
@@ -1023,6 +1027,8 @@ const controller = createController({
   encapIconBadge,
   encapName,
   encapSave,
+  clearSaveErrorHighlight,
+  focusDraftSaveError,
   formatLibraryError,
   hidePinTooltip,
   onDefinitionSaved: markNewDefinition,
@@ -1150,7 +1156,8 @@ function renderFrame(timestamp = performance.now()) {
       frameDrag: app.overlay.frameDrag,
       portAnnotations: draftPortAnnotations(app.draft),
       selectedPortId: app.selection.kind === 'port' ? app.selection.id : null,
-      hoverPortId: app.overlay.hoverPortId
+      hoverPortId: app.overlay.hoverPortId,
+      saveErrorHighlight: app.overlay.saveErrorHighlight
     },
     app.evaluation
   );
@@ -1199,7 +1206,100 @@ function updatePlacementHint() {
   }
 }
 
-function formatLibraryError(result) {
+function clearSaveErrorHighlight() {
+  if (!app.overlay.saveErrorHighlight) return;
+  app.overlay.saveErrorHighlight = null;
+  app.render();
+}
+
+function saveErrorFocusPoint(draft, target) {
+  if (!draft || !target) return null;
+  if (target.portId) {
+    const ann = draftPortAnnotations(draft).find(item => item.id === target.portId);
+    if (ann && ann.point) return ann.point;
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const wireId of target.wireIds || []) {
+    const wire = draft.state && draft.state.wires ? draft.state.wires[wireId] : null;
+    for (const point of (wire && wire.points) || []) {
+      if (point.x < minX) minX = point.x;
+      if (point.y < minY) minY = point.y;
+      if (point.x > maxX) maxX = point.x;
+      if (point.y > maxY) maxY = point.y;
+    }
+  }
+  for (const point of target.pinPoints || []) {
+    if (point.x < minX) minX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y > maxY) maxY = point.y;
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
+function focusDraftSaveError(target) {
+  const draft = app.draft;
+  if (!draft || !target) return;
+  app.overlay.saveErrorHighlight = {
+    portId: target.portId || null,
+    wireIds: Array.isArray(target.wireIds) ? target.wireIds.slice() : [],
+    pinPoints: Array.isArray(target.pinPoints) ? target.pinPoints.map(p => ({ x: p.x, y: p.y })) : []
+  };
+  if (target.portId && (draft.ports || []).some(port => port.id === target.portId)) {
+    app.setSelection({ kind: 'port', id: target.portId });
+  }
+  const focusPoint = saveErrorFocusPoint(draft, target);
+  if (focusPoint) {
+    const canvasRect = canvas.getBoundingClientRect();
+    const windowRect = encapCanvasWindow && encapCanvasWindow.getBoundingClientRect().width > 0
+      ? encapCanvasWindow.getBoundingClientRect()
+      : canvasRect;
+    let left = Math.max(0, windowRect.left - canvasRect.left);
+    let top = Math.max(0, windowRect.top - canvasRect.top);
+    let right = Math.min(canvasRect.width, windowRect.right - canvasRect.left);
+    let bottom = Math.min(canvasRect.height, windowRect.bottom - canvasRect.top);
+    let width = right - left;
+    let height = bottom - top;
+    if (width <= 0 || height <= 0) {
+      left = 0;
+      top = 0;
+      width = canvasRect.width;
+      height = canvasRect.height;
+    }
+    if (width > 0 && height > 0) {
+      const screen = worldToScreen(focusPoint, app.view);
+      const marginX = Math.min(48, width * 0.2);
+      const marginY = Math.min(48, height * 0.2);
+      if (screen.x < left + marginX || screen.x > left + width - marginX ||
+          screen.y < top + marginY || screen.y > top + height - marginY) {
+        const scale = app.view.scale || 1;
+        app.setView({
+          scale,
+          pan: {
+            x: left + width / 2 - focusPoint.x * scale,
+            y: top + height / 2 - focusPoint.y * scale
+          }
+        });
+      }
+    }
+  }
+  app.render();
+  if (target.portId && panel && panel.revealDraftPort) {
+    panel.revealDraftPort(target.portId);
+  }
+}
+
+function portLabelForError(draft, result) {
+  const portId = extractLibraryErrorPortId(result);
+  if (!portId) return null;
+  const port = draft && Array.isArray(draft.ports)
+    ? draft.ports.find(item => item.id === portId)
+    : null;
+  return port && port.name ? port.name : portId;
+}
+
+function formatLibraryError(result, draft = app.draft) {
   if (!result) return '未知错误';
   if (result.reason === 'REFERENCED') {
     return '定义正被实例引用，不能删除或修改内部结构';
@@ -1212,10 +1312,50 @@ function formatLibraryError(result) {
   }
   if (result.reason === 'REVISION') return '元件库已被其他页面修改，请重试';
   if (result.reason === 'SESSION_FLUSH_FAILED') return '主图纸保存失败，请先处理';
-  if (result.reason === 'INITIAL_NOT_STABLE') return '初态不是 stable，不能保存';
-  if (result.reason === 'INITIAL_INPUT_NONZERO') return '封装输入必须为 0';
-  if (result.status === 'unsat') return '电路不满足 L1 SAT_ALL，不能保存';
-  if (result.status === 'undecided') return 'L1 无法判定（UNDECIDED），不能保存';
+  const portName = portLabelForError(draft, result);
+  if (result.reason === 'OUTPUT_PORT_UNDRIVEN') {
+    return portName
+      ? '输出管脚「' + portName + '」没有接到任何信号源，已标红该线路，请接上输出端后再保存'
+      : '存在未接信号源的输出管脚，请接上输出端后再保存';
+  }
+  if (result.reason === 'INPUT_PORT_DRIVEN') {
+    return portName
+      ? '输入管脚「' + portName + '」已接到内部输出端，不能再作外部输入，已标红冲突线路'
+      : '存在已接内部输出端的输入管脚，不能保存';
+  }
+  if (result.reason === 'DUPLICATE_PORT_NET') {
+    return portName
+      ? '输入管脚「' + portName + '」与其它输入管脚连在同一条线上，已标红该线路，请分开后再保存'
+      : '存在多个输入管脚连在同一条线上，请分开后再保存';
+  }
+  if (result.reason === 'PORT_UNBOUND') {
+    return portName
+      ? '管脚「' + portName + '」对应的连接已失效，请重新标注或移除该管脚'
+      : '存在失效的管脚标注，请重新标注或移除';
+  }
+  if (result.reason === 'INVALID_PORTS' && typeof result.detail === 'string' && result.detail.startsWith('width:')) {
+    return portName
+      ? '管脚「' + portName + '」不支持绑定 4 位数据线或插头，请改绑普通 1 位管脚或导线'
+      : '封装管脚不支持绑定 4 位数据线或插头';
+  }
+  if (result.reason === 'SECOND_DRIVER') {
+    return '标红的线路存在两个输出端同时驱动冲突，请断开其中一个后再保存';
+  }
+  if (result.reason === 'INITIAL_NOT_STABLE') {
+    return '当前电路仍在持续变化（存在振荡），请先消除振荡后再保存';
+  }
+  if (result.reason === 'INITIAL_INPUT_NONZERO') {
+    return '保存前所有输入端须为低电平（0），请检查输入状态';
+  }
+  if (result.reason === 'RECURSIVE_DEFINITION') {
+    return '存在循环嵌套引用，元件不能直接或间接包含自身';
+  }
+  if (result.status === 'unsat') {
+    return '电路存在无法稳定的反馈环路，部分输入组合没有稳定结果，不能保存';
+  }
+  if (result.status === 'undecided') {
+    return '电路反馈结构过于复杂，超出保存校验范围，请简化反馈环路或拆分封装';
+  }
   return result.detail || result.reason || '保存失败';
 }
 

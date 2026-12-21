@@ -1,6 +1,6 @@
 import { normalizeNetColors } from '../core/net-colors.js';
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
-import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
+import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, resolveDraftSaveErrorTarget, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
 import { normalizeIconBadge } from "./component-icons.js";
 import { createState } from '../core/state.js';
 import { evaluateDynamic } from '../core/dynamic.js';
@@ -511,6 +511,7 @@ export function createController(context) {
     const hasClock = Object.values(draft.state.components || {}).some(function (component) {
       return component && component.type === 'CLOCK';
     });
+    context.clearSaveErrorHighlight?.();
     if (hasClock) {
       context.toast.show('封装电路暂不支持 CLOCK；请先从内部电路移除');
       return;
@@ -518,6 +519,9 @@ export function createController(context) {
     const layout = validateDraftPorts(draft);
     if (!layout.ok) {
       context.toast.show(layout.reason);
+      if (layout.portId) {
+        context.focusDraftSaveError?.({ portId: layout.portId, wireIds: [], pinPoints: [] });
+      }
       return;
     }
     const zeroInputs = draft.ports.filter(function (port) {
@@ -535,7 +539,7 @@ export function createController(context) {
       return;
     }
     if (initial.status !== 'stable' || (initial.pending && initial.pending.length > 0)) {
-      context.toast.show('当前电路不是 stable，不能保存定义');
+      context.toast.show('当前电路仍在持续变化（存在振荡），请先消除振荡后再保存');
       return;
     }
     const isNew = !draft.definitionId;
@@ -550,7 +554,11 @@ export function createController(context) {
         ? await context.session.updateDefinition(candidate)
         : await context.session.createDefinition(candidate);
       if (!result.ok) {
-        context.toast.show(context.formatLibraryError(result));
+        context.toast.show(context.formatLibraryError(result, draft));
+        const target = resolveDraftSaveErrorTarget(draft, result);
+        if (target) {
+          context.focusDraftSaveError?.(target);
+        }
         return;
       }
       context.toast.show(draft.definitionId ? '定义已更新' : '定义已保存');

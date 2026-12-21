@@ -1952,6 +1952,97 @@ function drawBandSelectionStroke(ctx, view, geometry, color, lineWidth, offset) 
   ctx.restore();
 }
 
+function drawSaveErrorHighlight(ctx, state, view, errorHighlight, wireBridges, viewport) {
+  if (!errorHighlight || !Array.isArray(errorHighlight.wireIds) || errorHighlight.wireIds.length === 0) {
+    return;
+  }
+  const scale = view.scale || 1;
+  const bandWidth = Math.max(2, Math.min(4.5, scale * 1.1));
+  const bandOffset = WIRE_GRID / 2 + bandWidth / (2 * scale);
+  const haloColor = 'rgba(255, 77, 94, 0.35)';
+  const coreColor = '#ff4d5e';
+
+  const ordinary = [];
+  const bands = [];
+  for (const wireId of errorHighlight.wireIds) {
+    const wire = state.wires[wireId];
+    if (!wire || !Array.isArray(wire.points) || wire.points.length < 2) continue;
+    if (!wireVisible(wire.points, viewport)) continue;
+    if (isBandWire(wire)) {
+      const geometry = bandBodyRuns(wire, state);
+      if (geometry) bands.push(geometry);
+    } else {
+      ordinary.push({ id: wireId, wire });
+    }
+  }
+
+  for (const item of ordinary) {
+    strokePolyline(ctx, item.wire.points, view, haloColor, WIRE_WIDTH + 6, null, wireBridges.get(item.id));
+  }
+  for (const item of ordinary) {
+    strokePolyline(ctx, item.wire.points, view, coreColor, WIRE_WIDTH + 1.5, null, wireBridges.get(item.id));
+  }
+  for (const geometry of bands) {
+    drawBandSelectionStroke(ctx, view, geometry, haloColor, bandWidth + 4, bandOffset);
+    drawBandSelectionStroke(ctx, view, geometry, coreColor, bandWidth, bandOffset);
+  }
+
+  // 突出问题 net 的悬空端与 T 接点，方便直接看到断点位置。
+  ctx.save();
+  for (const item of ordinary) {
+    const { wire } = item;
+    const ends = [
+      { end: wire.endA, point: wire.points[0] },
+      { end: wire.endB, point: wire.points[wire.points.length - 1] }
+    ];
+    for (const entry of ends) {
+      if (!entry.end || !entry.point || !pointVisible(entry.point, viewport)) continue;
+      if (entry.end.kind !== 'free' && entry.end.kind !== 'junction') continue;
+      const screen = worldToScreen(entry.point, view);
+      if (entry.end.kind === 'junction') {
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = coreColor;
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y, 6.2, 0, Math.PI * 2);
+        ctx.fillStyle = haloColor;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f1318';
+        ctx.fill();
+        ctx.strokeStyle = coreColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawSaveErrorPins(ctx, view, errorHighlight, viewport) {
+  if (!errorHighlight || !Array.isArray(errorHighlight.pinPoints) || errorHighlight.pinPoints.length === 0) {
+    return;
+  }
+  ctx.save();
+  for (const point of errorHighlight.pinPoints) {
+    if (!point || !pointVisible(point, viewport)) continue;
+    const screen = worldToScreen(point, view);
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 77, 94, 0.28)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y, 6.5, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ff4d5e';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBridges, pulse, viewport) {
   if (!selection) {
     return;
@@ -2529,6 +2620,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   }
   drawWireCrossings(ctx, state, view, getWireCrossings(state), wireColor, oscillatingWires, pulse, viewport, frameBandCells);
   drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
+  drawSaveErrorHighlight(ctx, state, view, overlay.saveErrorHighlight, wireBridges, viewport);
 
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
@@ -2545,6 +2637,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport, insertedPlugIds);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
+  drawSaveErrorPins(ctx, view, overlay.saveErrorHighlight, viewport);
   drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId, floatingValues);
   drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 

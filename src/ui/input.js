@@ -2976,6 +2976,9 @@ export function attachInput(options) {
 
     if (event.key === 'Escape') {
       cancelInputGestures();
+      if (app.overlay && app.overlay.saveErrorHighlight) {
+        app.overlay.saveErrorHighlight = null;
+      }
       app.setMode('select');
       app.render();
       return;

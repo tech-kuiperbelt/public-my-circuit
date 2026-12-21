@@ -487,17 +487,111 @@ export function normalizeDraftPorts(draft) {
 export function validateDraftPorts(draft) {
   const used = new Set();
   for (const port of draft.ports) {
-    if (!port.name || !port.name.trim()) return { ok: false, reason: '管脚名称不能为空' };
-    if (port.direction !== 'in' && port.direction !== 'out') return { ok: false, reason: '管脚方向无效' };
+    if (!port.name || !port.name.trim()) return { ok: false, reason: '管脚名称不能为空', portId: port.id };
+    if (port.direction !== 'in' && port.direction !== 'out') return { ok: false, reason: '管脚方向无效', portId: port.id };
     if (!port.side || !Number.isInteger(port.slot) ||
         !slotOffset(draft.rows, draft.cols, port.side, port.slot)) {
-      return { ok: false, reason: '管脚槽位无效' };
+      return { ok: false, reason: '管脚槽位无效', portId: port.id };
     }
     const key = port.side + ':' + port.slot;
-    if (used.has(key)) return { ok: false, reason: '槽位重复' };
+    if (used.has(key)) return { ok: false, reason: '槽位重复', portId: port.id };
     used.add(key);
   }
   return { ok: true };
+}
+
+const PORT_DETAIL_REASONS = new Set([
+  'OUTPUT_PORT_UNDRIVEN',
+  'INPUT_PORT_DRIVEN',
+  'DUPLICATE_PORT_NET',
+  'PORT_UNBOUND'
+]);
+
+export function extractLibraryErrorPortId(result) {
+  if (!result || typeof result.detail !== 'string' || !result.detail) return null;
+  if (PORT_DETAIL_REASONS.has(result.reason)) {
+    return result.detail;
+  }
+  if (result.reason === 'INVALID_PORTS') {
+    const colon = result.detail.indexOf(':');
+    if (colon > 0 && colon < result.detail.length - 1) {
+      return result.detail.slice(colon + 1);
+    }
+  }
+  return null;
+}
+
+function safePinWorld(state, library, componentId, pinId) {
+  const component = state && state.components ? state.components[componentId] : null;
+  if (!component) return null;
+  try {
+    return pinWorld(component, pinId, library);
+  } catch (err) {
+    return null;
+  }
+}
+
+export function resolveDraftSaveErrorTarget(draft, result) {
+  if (!draft || !draft.state || !result) return null;
+  const ports = Array.isArray(draft.ports) ? draft.ports : [];
+  const portId = extractLibraryErrorPortId(result);
+  const port = portId ? ports.find(item => item.id === portId) || null : null;
+  const portName = port ? (port.name || port.id) : portId;
+  const wireIds = [];
+  const pinPoints = [];
+
+  if (port && port.binding) {
+    if (result.reason === 'INVALID_PORTS' && port.binding.kind === 'wire') {
+      if (draft.state.wires && draft.state.wires[port.binding.wireId]) {
+        wireIds.push(port.binding.wireId);
+      }
+    } else {
+      let built = null;
+      try {
+        built = buildNets(draft.state, { definitions: draft.library, includeBarePins: true });
+      } catch (err) {
+        built = null;
+      }
+      if (built) {
+        const netId = bindingNetId(built, port.binding);
+        const net = netId !== undefined ? built.nets.find(item => item.id === netId) : null;
+        if (net) {
+          for (const wireId of net.wireIds || []) {
+            if (draft.state.wires && draft.state.wires[wireId]) wireIds.push(wireId);
+          }
+          if (wireIds.length === 0 && port.binding.kind === 'pin') {
+            const point = safePinWorld(draft.state, draft.library, port.binding.componentId, port.binding.pinId);
+            if (point) pinPoints.push(point);
+          }
+        }
+      }
+    }
+    return { portId: port.id, portName, wireIds, pinPoints };
+  }
+
+  if (result.reason === 'SECOND_DRIVER' && typeof result.detail === 'string' && result.detail) {
+    let built = null;
+    try {
+      built = buildNets(draft.state, { definitions: draft.library, includeBarePins: true });
+    } catch (err) {
+      built = null;
+    }
+    const net = built ? built.nets.find(item => item.id === result.detail) : null;
+    if (net) {
+      for (const wireId of net.wireIds || []) {
+        if (draft.state.wires && draft.state.wires[wireId]) wireIds.push(wireId);
+      }
+      for (const driver of net.driverPins || []) {
+        const point = safePinWorld(draft.state, draft.library, driver.componentId, driver.pinId);
+        if (point) pinPoints.push(point);
+      }
+      if (wireIds.length > 0 || pinPoints.length > 0) {
+        return { portId: null, portName: null, wireIds, pinPoints };
+      }
+    }
+  }
+
+  return portId ? { portId, portName, wireIds, pinPoints } : null;
 }
 
 export function captureDraftBaseline(draft) {
