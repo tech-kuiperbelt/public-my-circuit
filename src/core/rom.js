@@ -109,6 +109,87 @@ export function setRomByte(data, address, byte) {
   return base.slice(0, index) + hex + base.slice(index + 2);
 }
 
+export function insertRomRows(data, notes, index, count = 1) {
+  const base = isValidRomData(data) ? data : ROM_DEFAULT_DATA;
+  const noteMap = notes && typeof notes === 'object' && !Array.isArray(notes) ? notes : null;
+  if (!Number.isInteger(index) || index < 0 || index >= ROM_BYTE_COUNT) {
+    return { data: base, notes: normalizeRomNotes(noteMap), inserted: 0, droppedNonEmpty: false };
+  }
+  const n = Number.isInteger(count) ? Math.max(0, Math.min(count, ROM_BYTE_COUNT - index)) : 0;
+  if (n === 0) {
+    return { data: base, notes: normalizeRomNotes(noteMap), inserted: 0, droppedNonEmpty: false };
+  }
+
+  let droppedNonEmpty = false;
+  for (let addr = ROM_BYTE_COUNT - n; addr < ROM_BYTE_COUNT; addr += 1) {
+    if (romByteAt(base, addr) !== 0 || (noteMap && typeof noteMap[String(addr)] === 'string' && noteMap[String(addr)].trim())) {
+      droppedNonEmpty = true;
+      break;
+    }
+  }
+
+  const head = base.slice(0, index * 2);
+  const blank = '00'.repeat(n);
+  const shifted = base.slice(index * 2, (ROM_BYTE_COUNT - n) * 2);
+  const nextData = head + blank + shifted;
+
+  const nextNotes = {};
+  if (noteMap) {
+    for (const [rawKey, val] of Object.entries(noteMap)) {
+      const addr = Number(rawKey);
+      if (String(addr) !== rawKey || !Number.isInteger(addr) || addr < 0 || addr >= ROM_BYTE_COUNT) continue;
+      if (addr < index) {
+        nextNotes[String(addr)] = val;
+      } else if (addr + n < ROM_BYTE_COUNT) {
+        nextNotes[String(addr + n)] = val;
+      }
+    }
+  }
+
+  return {
+    data: nextData,
+    notes: normalizeRomNotes(nextNotes),
+    inserted: n,
+    droppedNonEmpty
+  };
+}
+
+export function deleteRomRows(data, notes, index, count = 1) {
+  const base = isValidRomData(data) ? data : ROM_DEFAULT_DATA;
+  const noteMap = notes && typeof notes === 'object' && !Array.isArray(notes) ? notes : null;
+  if (!Number.isInteger(index) || index < 0 || index >= ROM_BYTE_COUNT) {
+    return { data: base, notes: normalizeRomNotes(noteMap), deleted: 0 };
+  }
+  const n = Number.isInteger(count) ? Math.max(0, Math.min(count, ROM_BYTE_COUNT - index)) : 0;
+  if (n === 0) {
+    return { data: base, notes: normalizeRomNotes(noteMap), deleted: 0 };
+  }
+
+  const head = base.slice(0, index * 2);
+  const shifted = base.slice((index + n) * 2);
+  const tail = '00'.repeat(n);
+  const nextData = head + shifted + tail;
+
+  const nextNotes = {};
+  if (noteMap) {
+    for (const [rawKey, val] of Object.entries(noteMap)) {
+      const addr = Number(rawKey);
+      if (String(addr) !== rawKey || !Number.isInteger(addr) || addr < 0 || addr >= ROM_BYTE_COUNT) continue;
+      if (addr < index) {
+        nextNotes[String(addr)] = val;
+      } else if (addr >= index + n) {
+        nextNotes[String(addr - n)] = val;
+      }
+    }
+  }
+
+  return {
+    data: nextData,
+    notes: normalizeRomNotes(nextNotes),
+    deleted: n
+  };
+}
+
 function parseByteToken(token) {
   if (BIN8_RE.test(token)) {
     return parseInt(token, 2);
@@ -130,7 +211,7 @@ function parseAddressToken(token) {
 }
 
 function isCommentPrefix(token) {
-  return token.startsWith('#') || token.startsWith('//') || token.startsWith('--');
+  return token.startsWith('#') || token.startsWith('//') || token.startsWith('--') || token.startsWith(';');
 }
 
 function stripCommentMarker(text) {
@@ -138,7 +219,7 @@ function stripCommentMarker(text) {
   if (trimmed.startsWith('//') || trimmed.startsWith('--')) {
     return trimmed.slice(2).trim();
   }
-  if (trimmed.startsWith('#')) {
+  if (trimmed.startsWith('#') || trimmed.startsWith(';')) {
     return trimmed.slice(1).trim();
   }
   return trimmed;

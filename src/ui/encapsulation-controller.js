@@ -1,6 +1,6 @@
 import { normalizeNetColors } from '../core/net-colors.js';
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
-import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, resolveDraftSaveErrorTarget, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate } from "./encapsulation-model.js";
+import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, resolveDraftSaveErrorTarget, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate, suggestCopiedDefinitionName } from "./encapsulation-model.js";
 import { normalizeIconBadge } from "./component-icons.js";
 import { createState } from '../core/state.js';
 import { evaluateDynamic } from '../core/dynamic.js';
@@ -278,6 +278,144 @@ export function createController(context) {
     context.updateRuntimeStatus();
     context.app.render();
     context.toast.show('已进入编辑模式');
+  }
+
+  async function copyEncapsulationToNewDraft() {
+    const draft = context.app.draft;
+    if (!draft || !context.session) {
+      return;
+    }
+    if (draft.inspection) {
+      context.toast.show('振荡现场已冻结，不能另存为新元件');
+      return;
+    }
+    if (draft.parent) {
+      context.toast.show('请返回主图纸后再另存为新元件');
+      return;
+    }
+    if (!context.session.canEdit()) {
+      context.toast.show('当前页面没有编辑权');
+      context.syncDraftPanel();
+      return;
+    }
+    const flushed = await context.session.flush();
+    if (!flushed.ok) {
+      context.toast.show('主图纸尚未保存：' + (flushed.saveError || flushed.reason || '未知错误'));
+      return;
+    }
+    const library = context.session.getLibrary();
+    let sourceName;
+    let state;
+    let evaluation;
+    let ports;
+    let rows;
+    let cols;
+    let icon;
+    let iconBadge;
+    let operationPanel;
+    let inputs = {};
+    if (draft.readOnly && draft.definitionId) {
+      const definition = library.definitions[draft.definitionId];
+      if (!definition || !definition.circuit || !definition.initialEvaluation) {
+        context.toast.show('定义数据不完整，无法复制');
+        return;
+      }
+      sourceName = definition.name || '新元件';
+      state = normalizeNetColors(cloneValue(definition.circuit), library.definitions);
+      evaluation = cloneValue(definition.initialEvaluation);
+      ports = cloneValue(definition.ports || []);
+      rows = definition.size && definition.size.rows ? definition.size.rows : 1;
+      cols = definition.size && definition.size.cols ? definition.size.cols : 1;
+      icon = definition.icon || null;
+      iconBadge = definition.icon ? (definition.iconBadge || null) : null;
+      operationPanel = definition.operationPanel ? cloneValue(definition.operationPanel) : undefined;
+      for (const port of ports) {
+        if (port.direction === 'in') inputs[port.id] = 0;
+      }
+    } else {
+      sourceName = (context.encapName && context.encapName.value.trim()) || draft.name || '新元件';
+      state = normalizeNetColors(cloneValue(draft.state), library.definitions);
+      evaluation = cloneValue(draft.evaluation);
+      ports = cloneValue(draft.ports || []);
+      rows = draft.rows || 1;
+      cols = draft.cols || 1;
+      icon = draft.icon || null;
+      iconBadge = icon
+        ? (context.encapIconBadge ? normalizeIconBadge(context.encapIconBadge.value) : (draft.iconBadge || null))
+        : null;
+      operationPanel = draft.operationPanel ? cloneValue(draft.operationPanel) : undefined;
+      inputs = cloneValue(draft.inputs || {});
+      for (const port of ports) {
+        if (port.direction === 'in' && !Object.prototype.hasOwnProperty.call(inputs, port.id)) {
+          inputs[port.id] = 0;
+        }
+      }
+    }
+    const name = suggestCopiedDefinitionName(sourceName, library);
+    if (context.iconPicker) context.iconPicker.close();
+    context.clearSaveErrorHighlight?.();
+    if (context.input && context.input.cancel) {
+      context.input.cancel();
+    }
+    context.resetPreviewInteraction();
+    context.hidePinTooltip();
+    context.app.releaseOperationButtons?.();
+    const draftLibrary = { definitions: Object.assign({}, library.definitions) };
+    const nextDraft = {
+      history: createEditHistory(10),
+      definitionId: null,
+      name,
+      icon,
+      iconBadge,
+      rows,
+      cols,
+      ports,
+      operationPanel,
+      inputs,
+      state,
+      evaluation,
+      library: draftLibrary,
+      readOnly: false,
+      canEditDefinition: true,
+      metadataOnly: false,
+      editBlockedReason: null,
+      inspection: null,
+      nextPortNumber: 1,
+      previewZoom: draft.previewZoom || 1,
+      parent: null,
+      previous: draft.previous
+    };
+    for (const port of nextDraft.ports) {
+      const match = /^p(\d+)$/.exec(port.id);
+      if (match) nextDraft.nextPortNumber = Math.max(nextDraft.nextPortNumber, Number(match[1]) + 1);
+    }
+    normalizeDraftPorts(nextDraft);
+    nextDraft.baseline = captureDraftBaseline(nextDraft);
+    initializeDraftOperationPanel(nextDraft, library);
+    context.app.draft = nextDraft;
+    context.app.state = nextDraft.state;
+    context.app.evaluation = nextDraft.evaluation;
+    context.app.selection = { kind: null, id: null };
+    context.app.mode = 'select';
+    context.app.placeType = null;
+    context.app.placeDefinitionId = null;
+    context.app.tool = null;
+    for (const key of Object.keys(context.app.overlay || {})) context.app.overlay[key] = null;
+    if (context.encapName) context.encapName.value = nextDraft.name;
+    context.refreshComponentSurfaces();
+    context.componentBar.setActive(null);
+    context.toolBar.setActive(null);
+    if (!context.initializeDraftView) context.syncDraftPanel();
+    context.app.view = context.initializeDraftView
+      ? context.initializeDraftView(null)
+      : context.draftInitialView(nextDraft);
+    context.clearWorkbenchPreview();
+    context.revealWorkbenchCanvas();
+    context.updateCursor();
+    context.updatePlacementHint();
+    context.updateRuntimeStatus();
+    context.app.render();
+    context.toast.show('已切换为新元件「' + name + '」，点击“保存”后写入元件库');
   }
 
   function resetEncapCloseDialogButtons() {
@@ -596,5 +734,5 @@ export function createController(context) {
     }
   }
 
-  return { cancelEncapCloseDialog, closeEncapsulationEditor, deleteDefinition, discardEncapCloseDialog, openEncapsulationEditor, requestCloseEncapsulationEditor, saveEncapCloseDialog, saveEncapsulationEditor, switchEncapsulationToEdit };
+  return { cancelEncapCloseDialog, closeEncapsulationEditor, copyEncapsulationToNewDraft, deleteDefinition, discardEncapCloseDialog, openEncapsulationEditor, requestCloseEncapsulationEditor, saveEncapCloseDialog, saveEncapsulationEditor, switchEncapsulationToEdit };
 }

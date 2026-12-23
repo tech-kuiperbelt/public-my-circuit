@@ -1,3 +1,6 @@
+import { sampleKeyboard, deviceData } from './device-transition.js';
+import { isDisplayType } from './display.js';
+import { createDisplaySampler } from './display-sampling.js';
 import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
 import {
   compileDefinitionTopology,
@@ -33,7 +36,7 @@ export const DEFAULT_DYNAMIC_LIMITS = Object.freeze({
   roundBudget: 10000,
   historyBudget: 8 * 1024 * 1024
 });
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'KEYBOARD8']);
 const EMPTY_OBJECT = sealEvaluation({});
 const EMPTY_ARRAY = sealEvaluation([]);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -144,6 +147,8 @@ function semanticSignatureWithCycle(evaluation, state, definitions, stack, compi
           head += 'C' + sub.signature;
         }
       }
+    } else if (component.type === 'GAMEPAD8' || component.type === 'KEYBOARD8') {
+      head += JSON.stringify(evaluation.devices[id]);
     } else if (component.type === 'TOGGLE4') {
       const pv = evaluation.pinValue;
       head += '' + pv[id + ':out0'] + pv[id + ':out1'] + pv[id + ':out2'] + pv[id + ':out3'];
@@ -331,6 +336,8 @@ function sealStableEvaluationResult(result, hasCustom) {
   freezeTrustedNode(result.inputConnections);
   freezeTrustedNode(result.pending);
   freezeTrustedNode(result.stats);
+  if (result.devices) sealEvaluation(result.devices);
+  if (result.displays) sealEvaluation(result.displays);
   if (hasCustom) {
     const internal = result.internal;
     for (const id of Object.keys(internal)) {
@@ -387,6 +394,7 @@ export function evaluateDynamic(state, previous, limits, options) {
     ? (shareStaticTables ? compiled.staticInputConnections : { ...compiled.staticInputConnections })
     : {};
   const internal = {};
+  let displayIds = compiled?.displayIds;
   const old = previous || {};
   const oldInternal = old.internal && typeof old.internal === 'object' ? old.internal : {};
   const pending = new Set();
@@ -395,6 +403,58 @@ export function evaluateDynamic(state, previous, limits, options) {
       const pid = old.pending[i];
       if (state.components[pid] && isGate(state.components[pid])) pending.add(pid);
     }
+  }
+  let devices;
+  let events;
+  if (opts.deviceEvents !== undefined) {
+    const invalid = { ok: false, reason: 'INVALID_INSTANCE_CONTROL' };
+    if (!Array.isArray(opts.deviceEvents)) return invalid;
+    for (const event of opts.deviceEvents) {
+      if (!Array.isArray(event?.path) || !event.path.length) return invalid;
+      let circuit = state;
+      for (let i = 0; i < event.path.length; i++) {
+        const id = event.path[i];
+        if (typeof id !== 'string' || !circuit || !own(circuit.components, id)) return invalid;
+        const target = circuit.components[id];
+        if (i < event.path.length - 1) {
+          if (!isCustom(target)) return invalid;
+          circuit = getDefinition(definitions, target.definitionId)?.circuit;
+        } else if (target.type === 'GAMEPAD8') {
+          if (!Number.isInteger(event.mask) || event.mask < 0 || event.mask > 255) return invalid;
+        } else if (target.type !== 'KEYBOARD8' || !Number.isInteger(event.byte) ||
+                   event.byte < 0 || event.byte > 127) return invalid;
+      }
+      const [id, ...path] = event.path;
+      events ??= new Map();
+      if (!events.has(id)) events.set(id, []);
+      events.get(id).push({ path, byte: event.byte, mask: event.mask });
+      if (isGate(state.components[id])) pending.add(id);
+    }
+  }
+  function initializeDevice(id, type) {
+    const previousDevice = old.componentTypes?.[id] === type && old.devices?.[id];
+    let device;
+    if (type === 'GAMEPAD8') {
+      device = { mask: events?.get(id)?.at(-1)?.mask ?? previousDevice?.mask ?? 0 };
+      events?.delete(id);
+    } else {
+      device = previousDevice
+        ? (sealResult && isSealedEvaluation(previousDevice)
+          ? previousDevice
+          : { queue: previousDevice.queue.slice(), prevAck: previousDevice.prevAck })
+        : { queue: [], prevAck: 0 };
+      pinValue[id + ':ready'] = Number(device.queue.length > 0);
+      for (const key of [id + ':ack', id + ':clr']) {
+        pinValue[key] = 0;
+        if (!compiled) {
+          inputDrivers[key] = null;
+          inputConnections[key] = null;
+        }
+      }
+    }
+    (devices ??= {})[id] = device;
+    const data = deviceData(device);
+    for (let i = 0; i < 8; i++) pinValue[id + ':d' + i] = (data >>> i) & 1;
   }
   const consumers = compiled ? compiled.consumers : new Map();
   const netsByDriver = compiled ? compiled.netsByDriver : new Map();
@@ -412,6 +472,10 @@ export function evaluateDynamic(state, previous, limits, options) {
       const spec = specs[i];
       const id = spec.id;
       const component = state.components[id];
+      if (spec.kind === 'keyboard' || spec.kind === 'gamepad') {
+        initializeDevice(id, component.type);
+        continue;
+      }
       if (spec.kind === 'custom') {
         const definition = spec.definition;
         const inheritedEntry = oldInternal[id];
@@ -532,6 +596,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         };
       }
       componentTypes[id] = component.type;
+      if (isDisplayType(component.type)) (displayIds ??= []).push(id);
 
       if (isCustom(component)) {
         const definition = getDefinition(definitions, component.definitionId);
@@ -574,6 +639,10 @@ export function evaluateDynamic(state, previous, limits, options) {
         continue;
       }
 
+      if (component.type === 'GAMEPAD8' || component.type === 'KEYBOARD8') {
+        initializeDevice(id, component.type);
+        continue;
+      }
       if (component.type === 'TOGGLE4') {
         for (let index = 0; index < 4; index += 1) {
           pinValue[id + ':out' + index] = component.bits[index] ? 1 : 0;
@@ -712,6 +781,18 @@ export function evaluateDynamic(state, previous, limits, options) {
     }
   }
 
+  // Rewiring to an already-high ACK establishes a baseline without a read.
+  if (devices) {
+    for (const id of Object.keys(devices)) {
+      const key = id + ':ack';
+      if (devices[id].queue && (!old.devices?.[id] || old.inputDrivers?.[key] !== inputDrivers[key])) {
+        devices[id] = { ...devices[id], prevAck: pinValue[key] };
+      }
+    }
+  }
+  const sampler = displayIds?.length
+    ? createDisplaySampler(displayIds, componentTypes, pinValue, inputDrivers, old, opts.displayObserver)
+    : null;
   const oldPinValue = old.pinValue;
   const oldInputDrivers = old.inputDrivers;
   const oldInputConnections = old.inputConnections;
@@ -811,7 +892,8 @@ export function evaluateDynamic(state, previous, limits, options) {
   function snapshot(round, processed, changed) {
     if (tracing) {
       const entry = { round, pending: processed.slice(), changed: changed.slice(), componentOutput: Object.assign({}, componentOutput) };
-      if (hasCustom || hasRom) entry.pinValue = Object.assign({}, pinValue);
+      if (devices) entry.devices = { ...devices };
+      if (hasCustom || hasRom || devices) entry.pinValue = Object.assign({}, pinValue);
       trace.push(entry);
     }
   }
@@ -842,6 +924,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         const target = targets[i];
         pinValue[target.key] = value;
         if (isGate(state.components[target.id])) pending.add(target.id);
+        else if (sampler) sampler.mark(target.id);
       }
     }
   }
@@ -857,7 +940,7 @@ export function evaluateDynamic(state, previous, limits, options) {
       ? buildRoundSignature(
         ids, state, componentOutput, pinValue, pending, hasToggle4, hasRom,
         hasCustom, customIds, internal, compiled, definitions, emptySeen
-      )
+      ) + (devices ? JSON.stringify(Object.values(devices)) : '') + (events?.size ? '!' : '')
       : null;
     if (hasFeedback && seen.has(signature)) {
       status = 'oscillating';
@@ -878,8 +961,9 @@ export function evaluateDynamic(state, previous, limits, options) {
     let nextMetaIds = null;
     let nextMetaVals = null;
     let nextMetaOutKeys = null;
-    let nextRomOutKeys = null;
-    let nextRomOutVals = null;
+    let nextMultiOutKeys = null;
+    let nextMultiOutVals = null;
+    let nextDevices;
     let nextCustomList = null;
     // All reads happen before any writes. No identity, position, or queue priority.
     for (let f = 0; f < frontier.length; f += 1) {
@@ -911,6 +995,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         defStack.push(component.definitionId);
         const innerResult = evaluateDynamic(definition.circuit, entry.evaluation, limits, {
           definitions,
+          deviceEvents: events?.get(id),
           controlState: component.controlState,
           includeBarePins: true,
           shareStaticTables,
@@ -921,6 +1006,7 @@ export function evaluateDynamic(state, previous, limits, options) {
           // Each level reports its own relative path; the caller prepends its
           // instance id. This keeps flattened diagnostics free of duplicates.
           instancePath: [],
+          displayObserver: opts.displayObserver,
           _sharedDefStack: defStack
         });
         defStack.pop();
@@ -991,20 +1077,28 @@ export function evaluateDynamic(state, previous, limits, options) {
         continue;
       }
 
-      if (component.type === 'ROM') {
-        const addr = romAddressFromPins(pinValue, id);
-        const byte = romByteAt(component.data, addr);
+      if (component.type === 'ROM' || component.type === 'KEYBOARD8') {
+        const keyboard = component.type === 'KEYBOARD8';
+        let byte;
+        if (keyboard) {
+          const next = sampleKeyboard(devices[id], pinValue[id + ':ack'], pinValue[id + ':clr'],
+            events?.get(id)?.map(event => event.byte));
+          (nextDevices ??= {})[id] = next;
+          byte = deviceData(next) | (next.queue.length ? 256 : 0);
+        } else {
+          byte = romByteAt(component.data, romAddressFromPins(pinValue, id));
+        }
         let anyChanged = false;
-        for (let bitIndex = 0; bitIndex < 8; bitIndex += 1) {
-          const outKey = id + ':d' + bitIndex;
+        for (let bitIndex = 0; bitIndex < (keyboard ? 9 : 8); bitIndex += 1) {
+          const outKey = bitIndex === 8 ? id + ':ready' : id + ':d' + bitIndex;
           const nextBit = (byte >>> bitIndex) & 1;
           if (nextBit !== pinValue[outKey]) {
-            if (!nextRomOutKeys) {
-              nextRomOutKeys = [];
-              nextRomOutVals = [];
+            if (!nextMultiOutKeys) {
+              nextMultiOutKeys = [];
+              nextMultiOutVals = [];
             }
-            nextRomOutKeys.push(outKey);
-            nextRomOutVals.push(nextBit);
+            nextMultiOutKeys.push(outKey);
+            nextMultiOutVals.push(nextBit);
             anyChanged = true;
           }
         }
@@ -1049,6 +1143,9 @@ export function evaluateDynamic(state, previous, limits, options) {
       break;
     }
 
+    // All event targets were scheduled in the first frontier.
+    events = undefined;
+    if (nextDevices) Object.assign(devices, nextDevices);
     pending.clear();
     stats.rounds += 1;
     stats.gateEvals += frontier.length;
@@ -1061,9 +1158,9 @@ export function evaluateDynamic(state, previous, limits, options) {
         pinValue[nextMetaOutKeys[i]] = nextMetaVals[i];
       }
     }
-    if (nextRomOutKeys) {
-      for (let i = 0; i < nextRomOutKeys.length; i += 1) {
-        pinValue[nextRomOutKeys[i]] = nextRomOutVals[i];
+    if (nextMultiOutKeys) {
+      for (let i = 0; i < nextMultiOutKeys.length; i += 1) {
+        pinValue[nextMultiOutKeys[i]] = nextMultiOutVals[i];
       }
     }
     if (nextCustomList) {
@@ -1085,11 +1182,11 @@ export function evaluateDynamic(state, previous, limits, options) {
         publish(outKey, nextMetaVals[i]);
       }
     }
-    if (nextRomOutKeys) {
-      for (let i = 0; i < nextRomOutKeys.length; i += 1) {
-        const outKey = nextRomOutKeys[i];
+    if (nextMultiOutKeys) {
+      for (let i = 0; i < nextMultiOutKeys.length; i += 1) {
+        const outKey = nextMultiOutKeys[i];
         if (lastChangedRound) lastChangedRound.set(outKey, stats.rounds);
-        publish(outKey, nextRomOutVals[i]);
+        publish(outKey, nextMultiOutVals[i]);
       }
     }
     if (nextCustomList) {
@@ -1103,6 +1200,7 @@ export function evaluateDynamic(state, previous, limits, options) {
         }
       }
     }
+    if (sampler) sampler.flush();
     if (tracing) snapshot(stats.rounds, frontier, changed);
   }
 
@@ -1141,7 +1239,12 @@ export function evaluateDynamic(state, previous, limits, options) {
     pending: finalPending,
     stats
   };
+  if (devices) result.devices = devices;
   if (hasCustom) result.internal = internal;
+  if (sampler) {
+    result.displays = sampler.displays;
+    sampler.finish(result);
+  }
   if (failure) result.failure = failure;
   if (cycle) result.cycle = cycle;
   if (status === 'oscillating') {

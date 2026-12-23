@@ -1,3 +1,4 @@
+import { validMapping } from './devices.js';
 import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
@@ -11,6 +12,9 @@ import {
   CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
 import { isValidRomData, isValidRomNotes } from './rom.js';
+import { isValidToneConfig } from './tone.js';
+import { isValidBuzzerConfig } from './buzzer.js';
+import { isDisplayType, isValidDisplayState } from './display.js';
 import { COMPONENT_PINS, componentPins, isPassivePin, isWireGridPoint } from './geometry.js';
 import {
   isBandLatticePoint,
@@ -29,7 +33,7 @@ import {
   portValue
 } from './ports.js';
 
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'CUSTOM']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'KEYBOARD8', 'CUSTOM']);
 const OUTPUT_TYPES = new Set(['CONST1', 'TOGGLE', 'BUTTON', 'CLOCK', 'NOT', 'AND', 'OR', 'DELAY']);
 const STATUSES = new Set(['stable', 'oscillating', 'budget']);
 const GENERATED_ID = /^[cwf](\d+)$/;
@@ -191,6 +195,9 @@ function validateStateShape(state, options) {
         typeof component.on !== 'boolean') {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.on');
     }
+    if (component.type === 'GAMEPAD8' && !validMapping(component.mapping)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.mapping');
+    }
     if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.bits');
     }
@@ -201,6 +208,12 @@ function validateStateShape(state, options) {
       if (hasOwn(component, 'notes') && !isValidRomNotes(component.notes)) {
         return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.notes');
       }
+    }
+    if (component.type === 'TONE_GENERATOR' && !isValidToneConfig(component)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.toneConfig');
+    }
+    if (component.type === 'BUZZER' && !isValidBuzzerConfig(component)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'components.' + id + '.buzzerConfig');
     }
     if (component.type === 'CLOCK') {
       if (typeof component.on !== 'boolean') {
@@ -444,6 +457,8 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
 
   const outputIds = [];
   const lampIds = [];
+  const displayIds = [];
+  const deviceIds = [];
   const customIds = [];
   for (const id of componentIds) {
     const type = state.components[id].type;
@@ -451,6 +466,10 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
       outputIds.push(id);
     } else if (type === 'LAMP') {
       lampIds.push(id);
+    } else if (type === 'GAMEPAD8' || type === 'KEYBOARD8') {
+      deviceIds.push(id);
+    } else if (isDisplayType(type)) {
+      displayIds.push(id);
     } else if (type === 'CUSTOM') {
       customIds.push(id);
     }
@@ -577,6 +596,58 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
         : 0;
     if (evaluation.netValue[net.id] !== expected) {
       return fail(SNAPSHOT_REASONS.INCONSISTENT, 'netValue.' + net.id);
+    }
+  }
+
+  if ((deviceIds.length || evaluation.devices !== undefined) && !sameKeys(evaluation.devices, deviceIds)) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'devices');
+  }
+  for (const id of deviceIds) {
+    const entry = evaluation.devices[id];
+    const pins = evaluation.pinValue;
+    let data;
+    if (state.components[id].type === 'GAMEPAD8') {
+      if (!sameKeys(entry, ['mask']) || !Number.isInteger(entry.mask) || entry.mask < 0 || entry.mask > 255) {
+        return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'devices.' + id);
+      }
+      data = entry.mask;
+    } else {
+      if (!sameKeys(entry, ['queue', 'prevAck']) || !isBit(entry.prevAck) ||
+          !Array.isArray(entry.queue) || entry.queue.length > 16 ||
+          !Array.from(entry.queue).every(value => Number.isInteger(value) && value >= 0 && value <= 127)) {
+        return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'devices.' + id);
+      }
+      data = entry.queue[0] ?? 0;
+      if (pins[id + ':ready'] !== Number(entry.queue.length > 0) ||
+          (evaluation.status === 'stable' &&
+           (pins[id + ':ack'] !== entry.prevAck || (pins[id + ':clr'] && entry.queue.length)))) {
+        return fail(SNAPSHOT_REASONS.INCONSISTENT, 'devices.' + id);
+      }
+    }
+    for (let bit = 0; bit < 8; bit++) {
+      if (pins[id + ':d' + bit] !== ((data >> bit) & 1)) {
+        return fail(SNAPSHOT_REASONS.INCONSISTENT, 'devices.' + id);
+      }
+    }
+  }
+
+  if ((displayIds.length || evaluation.displays !== undefined) &&
+      !sameKeys(evaluation.displays, displayIds)) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'displays');
+  }
+  for (const id of displayIds) {
+    const type = state.components[id].type;
+    const entry = evaluation.displays[id];
+    if (!isValidDisplayState(type, entry)) {
+      return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'displays.' + id);
+    }
+    const pins = evaluation.pinValue;
+    const consistent = type === 'DISPLAY_64x32'
+      ? entry.prevClk === pins[id + ':clk'] &&
+        (!pins[id + ':clr'] || entry.rows.every(row => row === '0000000000000000'))
+      : entry.prevSclk === pins[id + ':sclk'] && entry.prevLat === pins[id + ':lat'];
+    if (!consistent) {
+      return fail(SNAPSHOT_REASONS.INCONSISTENT, 'displays.' + id);
     }
   }
 

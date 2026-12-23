@@ -90,6 +90,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     if (dragging?.win === win) dragging = null;
     win.element.remove();
     windows.delete(win);
+    app.closePanelDevice?.(win.path);
   }
   function clamp(win) {
     const width = win.element.offsetWidth || 200;
@@ -189,6 +190,13 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
           button.addEventListener('click', () => input(win, item.componentId, { type: 'toggle' }));
         }
         nodes.push(button);
+        cell.appendChild(button);
+      } else if (['GAMEPAD8','KEYBOARD8'].includes(component.type)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'operation-window-hit';
+        button.setAttribute('aria-label', '打开 ' + item.label);
+        button.addEventListener('click', () => app.openDevice([...win.path, item.componentId]));
         cell.appendChild(button);
       } else if (component.type === 'TOGGLE4') {
         for (const point of operationPanelControlPoints(component, item.rotation, { x: 0, y: 0, width: SLOT, height: SLOT }, definitions)) {
@@ -370,6 +378,9 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   window.addEventListener('blur', onBlur);
   window.addEventListener('resize', onResize);
   return {
+    devicePaths: () => [...windows].filter(win => win.workspace === app.draft).flatMap(win =>
+      win.controls.filter(({item}) => ['GAMEPAD8','KEYBOARD8'].includes(item.component.type))
+        .map(({item}) => [...win.path, item.componentId])),
     layer, bringToFront, canOpen, open, render, releaseAll,
     destroy() {
       releaseAll();

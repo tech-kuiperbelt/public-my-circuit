@@ -1,3 +1,4 @@
+import { componentHelpItem } from './component-help.js';
 import { getDefinition } from '../core/definition-source.js';
 import { operationPanelItems } from './operation-panel-layout.js';
 import {
@@ -45,6 +46,8 @@ export function createComponentDefinitionMenu({
     if (type === 'CUSTOM') {
       items.push({ label: '详细', onSelect() { openEncapsulationEditor(definitionId); } });
     }
+    const help = componentHelpItem(app, type);
+    if (help) items.push(help);
     const action = buildDoubleClickActionMenuItem(item);
     if (action) items.push(action);
     if (allowUnpin) {

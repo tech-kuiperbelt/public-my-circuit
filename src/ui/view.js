@@ -1,5 +1,10 @@
+import {drawDeviceSymbol,isDevice} from './device-layout.js';
+import { isDisplayType } from '../core/display.js';
+import { drawDisplayBody } from './display-renderer.js';
 import { netColorOfWire } from '../core/net-colors.js';
 import { formatByteHex, romByteAt } from '../core/rom.js';
+import { decodeToneState } from '../core/tone.js';
+import { decodeBuzzerState } from '../core/buzzer.js';
 import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
 import { drawObjectLabels } from './object-labels.js';
@@ -718,6 +723,177 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
   ctx.restore();
 }
 
+// Tone Generator 可编程音调发生器外观：深色圆角芯片底框、居中立式双单元音箱线稿、发声波纹与静音标记。
+function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
+  const pad = Math.max(1.5, Math.min(rect.width, rect.height) * 0.06);
+  const bx = rect.x + pad;
+  const by = rect.y + pad;
+  const bw = Math.max(1, rect.width - pad * 2);
+  const bh = Math.max(1, rect.height - pad * 2);
+  const r = Math.min(Math.max(2, Math.min(bw, bh) * 0.08), bw / 2, bh / 2);
+  const centerX = rect.x + rect.width / 2;
+  const centerY = rect.y + rect.height / 2;
+  const decoded = decodeToneState(component, evaluation && evaluation.pinValue, component.id);
+  const active = decoded.enabled && decoded.gain > 0;
+  const muted = decoded.muted;
+
+  ctx.save();
+  roundedRectPath(ctx, bx, by, bw, bh, r);
+  ctx.fillStyle = active ? '#1c2630' : '#181c22';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#ffd166' : '#9aa4b2';
+  ctx.lineWidth = Math.max(1, Math.min(2, scale * 0.6));
+  ctx.stroke();
+
+  // 居中立式双单元音箱线稿（基于 24×24 坐标系缩放到元件主体内）
+  const iconSize = Math.min(bw, bh) * 0.74;
+  const k = iconSize / 24;
+  ctx.translate(centerX - iconSize / 2, centerY - iconSize / 2);
+  ctx.scale(k, k);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const strokeW = Math.max(1.3, 1.8 / Math.max(0.5, k * 0.5));
+  ctx.lineWidth = strokeW;
+  const mainStroke = active ? '#ffe082' : (muted ? '#7d8a96' : '#dce6f0');
+  ctx.strokeStyle = mainStroke;
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.14)' : 'rgba(255, 255, 255, 0.05)';
+
+  // 音箱箱体
+  roundedRectPath(ctx, 5, 2.5, 14, 19, 2.2);
+  ctx.fill();
+  ctx.stroke();
+
+  // 上方高音单元
+  ctx.beginPath();
+  ctx.arc(12, 7.5, 2.1, 0, Math.PI * 2);
+  ctx.fillStyle = active ? 'rgba(127, 209, 255, 0.25)' : 'rgba(15, 20, 26, 0.6)';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#7fd1ff' : mainStroke;
+  ctx.stroke();
+
+  // 下方低音单元
+  ctx.beginPath();
+  ctx.arc(12, 15.2, 4, 0, Math.PI * 2);
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.22)' : 'rgba(15, 20, 26, 0.6)';
+  ctx.fill();
+  ctx.strokeStyle = mainStroke;
+  ctx.stroke();
+
+  // 低音单元中心防尘帽
+  ctx.beginPath();
+  ctx.arc(12, 15.2, 1.35, 0, Math.PI * 2);
+  ctx.fillStyle = active ? '#ffd166' : mainStroke;
+  ctx.fill();
+
+  if (muted) {
+    ctx.strokeStyle = '#ff6b6b';
+    ctx.lineWidth = strokeW * 1.15;
+    ctx.beginPath();
+    ctx.moveTo(15.5, 15.5);
+    ctx.lineTo(21.2, 21.2);
+    ctx.moveTo(21.2, 15.5);
+    ctx.lineTo(15.5, 21.2);
+    ctx.stroke();
+  } else if (active) {
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = strokeW * 0.9;
+    ctx.beginPath();
+    ctx.arc(19.6, 12, 2.6, -0.78, 0.78);
+    ctx.stroke();
+    ctx.strokeStyle = '#7fd1ff';
+    ctx.beginPath();
+    ctx.arc(4.4, 12, 2.6, Math.PI - 0.78, Math.PI + 0.78);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// Buzzer 有源蜂鸣器外观：居中喇叭线稿 + 静音标记 / 发声动态声波弧。
+function drawBuzzerSymbol(ctx, rect, component, evaluation, scale, animTime, paused) {
+  const pad = Math.max(1, Math.min(rect.width, rect.height) * 0.06);
+  const bx = rect.x + pad;
+  const by = rect.y + pad;
+  const bw = Math.max(1, rect.width - pad * 2);
+  const bh = Math.max(1, rect.height - pad * 2);
+  const r = Math.min(Math.max(1.5, Math.min(bw, bh) * 0.1), bw / 2, bh / 2);
+  const centerX = rect.x + rect.width / 2;
+  const centerY = rect.y + rect.height / 2;
+  const decoded = decodeBuzzerState(component, evaluation && evaluation.pinValue, component.id);
+  const active = decoded.sounding && !paused;
+  const muted = decoded.muted;
+
+  ctx.save();
+  roundedRectPath(ctx, bx, by, bw, bh, r);
+  ctx.fillStyle = active ? '#1c2630' : '#181c22';
+  ctx.fill();
+  ctx.strokeStyle = active ? '#ffd166' : '#9aa4b2';
+  ctx.lineWidth = Math.max(0.8, Math.min(1.8, scale * 0.5));
+  ctx.stroke();
+
+  // 居中喇叭线稿（基于 24×24 坐标系缩放到元件主体内）
+  const iconSize = Math.min(bw, bh) * 0.76;
+  const k = iconSize / 24;
+  ctx.translate(centerX - iconSize / 2, centerY - iconSize / 2);
+  ctx.scale(k, k);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const strokeW = Math.max(1.5, 2 / Math.max(0.4, k * 0.65));
+  ctx.lineWidth = strokeW;
+  ctx.strokeStyle = active ? '#ffe082' : (muted ? '#7d8a96' : '#dce6f0');
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.18)' : 'rgba(255, 255, 255, 0.06)';
+
+  ctx.beginPath();
+  ctx.moveTo(2.8, 9.3);
+  ctx.lineTo(7.1, 9.3);
+  ctx.lineTo(12.4, 5);
+  ctx.lineTo(12.4, 19);
+  ctx.lineTo(7.1, 14.7);
+  ctx.lineTo(2.8, 14.7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  if (muted) {
+    ctx.strokeStyle = '#ff6b6b';
+    ctx.beginPath();
+    ctx.moveTo(15.6, 9.2);
+    ctx.lineTo(20.8, 14.8);
+    ctx.moveTo(20.8, 9.2);
+    ctx.lineTo(15.6, 14.8);
+    ctx.stroke();
+  } else if (active) {
+    if (Number.isFinite(animTime)) {
+      const period = 900;
+      for (let i = 0; i < 2; i += 1) {
+        const phase = ((animTime + i * (period / 2)) % period) / period;
+        const waveR = 3.2 + phase * 6.2;
+        const alpha = Math.max(0, Math.min(1, (1 - phase) * 0.95));
+        ctx.strokeStyle = 'rgba(255, 209, 102, ' + alpha.toFixed(3) + ')';
+        ctx.lineWidth = Math.max(1.2, strokeW * (1 - phase * 0.25));
+        ctx.beginPath();
+        ctx.arc(13, 12, waveR, -0.72, 0.72);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.arc(13, 12, 3.8, -0.72, 0.72);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.7)';
+      ctx.beginPath();
+      ctx.arc(13, 12, 6.8, -0.72, 0.72);
+      ctx.stroke();
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(180, 198, 214, 0.45)';
+    ctx.beginPath();
+    ctx.arc(13, 12, 3.8, -0.68, 0.68);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // 4 位插头：宽侧四个 passive 管脚、窄侧总线接口；不使用草图阴影纹理。
 function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, scale) {
   const h = size / 2;
@@ -1115,6 +1291,7 @@ function drawLedDisplay(ctx, rect, component, evaluation, scale) {
 
 function drawComponent(ctx, component, view, evaluation, definitionOptions = {}) {
   const rect = componentScreenBounds(component, view, { definitions: definitionOptions.definitions });
+  if (isDevice(component)) return drawDeviceSymbol(ctx,rect,component,evaluation);
   const origin = { x: rect.x, y: rect.y };
   const size = Math.min(rect.width, rect.height);
   const centerX = rect.x + rect.width / 2;
@@ -1131,9 +1308,15 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     tint = '#2b3345';
   } else if (component.type === 'LAMP' || component.type === 'LAMP4') {
     tint = '#322e24';
+  } else if (isDisplayType(component.type)) {
+    tint = '#19232d';
   } else if (isLedDisplayType(component.type)) {
     tint = '#141416';
   } else if (component.type === 'ROM') {
+    tint = '#181c22';
+  } else if (component.type === 'TONE_GENERATOR') {
+    tint = '#181c22';
+  } else if (component.type === 'BUZZER') {
     tint = '#181c22';
   } else if (component.type === 'CUSTOM') {
     tint = '#252c33';
@@ -1295,10 +1478,17 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.strokeStyle = on ? '#fff3b0' : '#777';
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.stroke();
+  } else if (isDisplayType(component.type)) {
+    drawDisplayBody(ctx, rect, component, view.scale);
   } else if (isLedDisplayType(component.type)) {
     drawLedDisplay(ctx, rect, component, evaluation, view.scale);
   } else if (component.type === 'ROM') {
     drawRomSymbol(ctx, rect, component, evaluation, view.scale);
+  } else if (component.type === 'TONE_GENERATOR') {
+    drawToneGeneratorSymbol(ctx, rect, component, evaluation, view.scale);
+  } else if (component.type === 'BUZZER') {
+    drawBuzzerSymbol(ctx, rect, component, evaluation, view.scale,
+      definitionOptions.animTime, Boolean(definitionOptions.paused));
   } else if (component.type === 'PLUG4') {
     drawPlug4Symbol(ctx, centerX, centerY, size, component.rotation || 0,
       definitionOptions.plugWireColor || null,
@@ -1491,7 +1681,18 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
       if (solidPassive) {
         solidPins.push({ world, def, high });
       } else {
-        drawPinShape(ctx, world, view, def, high, false);
+        const dimmedTonePin = component.type === 'TONE_GENERATOR' && (
+          (def.id[0] === 't' && !component.externalTone) ||
+          (def.id[0] === 'v' && !component.externalVolume)
+        );
+        if (dimmedTonePin) {
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          drawPinShape(ctx, world, view, def, high, false);
+          ctx.restore();
+        } else {
+          drawPinShape(ctx, world, view, def, high, false);
+        }
       }
       if (component.type !== 'CUSTOM' || !def.label) {
         continue;
@@ -2630,7 +2831,9 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
       definitions: defs,
       clockPulseCount: overlay.clockPulseCount,
       plugWireColor: plugVisual ? plugVisual.color : null,
-      plugWireReversed: plugVisual ? plugVisual.reversed : false
+      plugWireReversed: plugVisual ? plugVisual.reversed : false,
+      animTime: overlay.reducedMotion ? null : overlay.oscillationTimeMs,
+      paused: Boolean(overlay.paused)
     });
   }
   if (view.scale >= PIN_MIN_SCALE) {

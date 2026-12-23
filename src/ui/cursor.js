@@ -293,6 +293,23 @@ function drawComponentGlyph(type, ctx) {
     });
     return true;
   }
+  if (type === 'DISPLAY_64x32' || type === 'DOT_MATRIX_64x32') {
+    withGlyph(ctx, function (g) {
+      roundedRect(g, 2, 4, 20, 14, 2);
+      g.stroke();
+      if (type === 'DOT_MATRIX_64x32') {
+        for (const y of [7, 13]) {
+          for (let x = 5; x < 20; x += 3) g.fillRect(x, y, 1.5, 1.5);
+        }
+        g.fillRect(5, 10, 14, 1.5);
+      } else {
+        g.fillRect(6, 11, 12, 3);
+        g.fillRect(9, 8, 6, 3);
+        g.fillRect(9, 20, 6, 2);
+      }
+    });
+    return true;
+  }
   if (type === 'ROM') {
     withGlyph(ctx, function (g) {
       roundedRect(g, 5, 4, 14, 16, 1.8);
@@ -309,6 +326,43 @@ function drawComponentGlyph(type, ctx) {
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('ROM', 12, 12.2);
+    });
+    return true;
+  }
+  if (type === 'TONE_GENERATOR') {
+    withGlyph(ctx, function (g) {
+      g.beginPath();
+      g.roundRect ? g.roundRect(5, 2.5, 14, 19, 2.2) : g.rect(5, 2.5, 14, 19);
+      g.stroke();
+      g.beginPath();
+      g.arc(12, 7.5, 2, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(12, 15.2, 3.8, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(12, 15.2, 1.1, 0, Math.PI * 2);
+      g.fill();
+    });
+    return true;
+  }
+  if (type === 'BUZZER') {
+    withGlyph(ctx, function (g) {
+      g.beginPath();
+      g.moveTo(4, 9.5);
+      g.lineTo(8, 9.5);
+      g.lineTo(13, 5.5);
+      g.lineTo(13, 18.5);
+      g.lineTo(8, 14.5);
+      g.lineTo(4, 14.5);
+      g.closePath();
+      g.stroke();
+      g.beginPath();
+      g.arc(13.5, 12, 3.6, -0.75, 0.75);
+      g.stroke();
+      g.beginPath();
+      g.arc(13.5, 12, 6.4, -0.75, 0.75);
+      g.stroke();
     });
     return true;
   }

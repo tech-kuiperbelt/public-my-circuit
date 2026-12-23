@@ -1,3 +1,8 @@
+import {DEFAULT_MAPPING} from '../core/devices.js';
+import {attachDevices} from './device-input.js';
+import {isDevice} from './device-layout.js';
+import { componentHelpItem } from './component-help.js';
+import { isDisplayType } from '../core/display.js';
 import { NET_COLORS, netColorOfWire } from '../core/net-colors.js';
 import { setObjectLabelCommand } from '../core/labels.js';
 import { objectLabel, hitObjectLabel, snapLabelOffset, suggestedEndpointLabel } from './object-labels.js';
@@ -191,6 +196,7 @@ export function attachInput(options) {
   const canvas = options.canvas;
   const app = options.app;
   const toast = options.toast;
+  const devices = attachDevices(app,canvas,toast);
   const menu = options.menu;
   const frameForm = options.frameForm;
   const labelContext = canvas.getContext?.('2d');
@@ -346,6 +352,7 @@ export function attachInput(options) {
   }
 
   function cancelInputGestures(options) {
+    devices.cancel(!!options?.discardButton);
     cancelLabelDrag();
     releaseActiveButton({ discard: Boolean(options && options.discardButton) });
     cancelRubberFrame();
@@ -1756,6 +1763,12 @@ export function attachInput(options) {
     const preview = result.points && (!result.ok || result.delta !== 0)
       ? { points: result.points, branches: result.branches, status: result.ok ? 'valid' : 'invalid' }
       : null;
+    const source = app.getState().wires[wireDrag.wireId];
+    if (preview && wireWidth(source) === 4) {
+      preview.band = true;
+      preview.laneSide = source.laneSide || 'left';
+      preview.twists = result.twists || [];
+    }
     const signature = JSON.stringify(preview);
     if (signature === wireDrag.signature) {
       return;
@@ -1915,6 +1928,7 @@ export function attachInput(options) {
     }
 
     const screen = eventScreenPoint(event, canvas);
+    if (app.getMode() !== 'select' || event.ctrlKey || event.metaKey) devices.leave();
     if (app.isDraftStructureLocked() && app.getMode() !== 'select' && app.getMode() !== 'inspect') {
       app.setMode('select');
     }
@@ -2156,6 +2170,10 @@ export function attachInput(options) {
     // BUTTON 同样是操作区：按住为 1，松开由 pointerup/cancel/blur 释放。
     const switchId = hitComponent(state, world, { definitions: app.getDefinitions() });
     const switchComponent = state.components[switchId];
+    if (isDevice(switchComponent) && !app.isDraftStructureLocked() &&
+        !nearestPin(state, view, world, {definitions: app.getDefinitions()})) {
+      devices.press([switchId], null, event);
+    } else devices.leave();
     const switchBit = hitToggle4Switch(switchComponent, world);
     if (!app.isDraftStructureLocked() && switchBit !== null) {
       if (app.commit(toggleComponentBit(state, switchId, switchBit))) app.render();
@@ -2705,6 +2723,10 @@ export function attachInput(options) {
     if (!componentId) {
       return;
     }
+    if (isDevice(state.components[componentId]) && !app.isDraftStructureLocked()) {
+      app.openDevice([componentId]);
+      return;
+    }
     componentActions.doubleClick(state, componentId, (selection, redraw) => {
       event.preventDefault();
       if (selection) app.setSelection(selection);
@@ -2824,16 +2846,43 @@ export function attachInput(options) {
       if (circuit) items.push({ label: '内部电路', onSelect: circuit });
       items.push({ label: '详细', onSelect: details });
     }
-    const singleRom = selection && selection.kind === 'component'
+    const selectedDevice = selection && selection.kind === 'component'
       ? state.components[selection.id]
       : null;
-    if (singleRom && singleRom.type === 'ROM' && app.openRomWindow) {
+    if (isDevice(selectedDevice) && !app.isDraftStructureLocked()) {
+      items.push({label:'放大操作…',onSelect:()=>app.openDevice([selectedDevice.id])});
+      if (selectedDevice.type==='GAMEPAD8') {
+        items.push({label:'按键映射…',onSelect:()=>app.editMapping([selectedDevice.id])});
+        items.push({label:'恢复默认映射',onSelect:()=>app.mapDevice([selectedDevice.id],DEFAULT_MAPPING)});
+      }
+    }
+    if (isDisplayType(selectedDevice?.type) && app.openDisplayWindow) {
+      items.push({ label: '查看显示器…', onSelect: () => app.openDisplayWindow(selectedDevice.id) });
+    }
+    if (selectedDevice && selectedDevice.type === 'ROM' && app.openRomWindow) {
       const editable = !app.isDraftStructureLocked() && (!app.canEdit || app.canEdit());
       items.push({
         label: editable ? '编辑 ROM…' : '查看 ROM…',
-        onSelect: () => app.openRomWindow(singleRom.id)
+        onSelect: () => app.openRomWindow(selectedDevice.id)
       });
     }
+    if (selectedDevice && selectedDevice.type === 'TONE_GENERATOR' && app.openToneWindow) {
+      items.push({
+        label: '声音设置…',
+        onSelect: () => app.openToneWindow(selectedDevice.id)
+      });
+    }
+    if (selectedDevice && selectedDevice.type === 'BUZZER' && app.openBuzzerWindow) {
+      items.push({
+        label: '蜂鸣器设置…',
+        onSelect: () => app.openBuzzerWindow(selectedDevice.id)
+      });
+    }
+    let helpType = selectedDevice?.type;
+    if (selection?.kind === 'wire') helpType = isBandWire(state.wires[selection.id]) ? 'WIRE4' : 'WIRE';
+    if (selection?.kind === 'frame') helpType = 'FRAME';
+    const help = componentHelpItem(app, helpType);
+    if (help) items.push(help);
     if (app.isDraftStructureLocked()) {
       if (items.length > 0) {
         menu.openAt(event.clientX, event.clientY, items);
@@ -2932,6 +2981,7 @@ export function attachInput(options) {
   }
 
   function handleKeyDown(event) {
+    if (devices.key(event)) return;
     const target = event.target;
     const isEditable =
       target &&
@@ -3001,6 +3051,7 @@ export function attachInput(options) {
   }
 
   function handleKeyUp(event) {
+    devices.keyup(event);
     if (event.code === 'Space') {
       spaceHeld = false;
     }

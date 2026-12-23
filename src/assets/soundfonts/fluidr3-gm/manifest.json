@@ -1,0 +1,923 @@
+{
+  "source": "FluidR3_GM.sf2",
+  "license": "MIT",
+  "copyright": "Copyright (c) 2000-2002, 2008 Frank Wen",
+  "sampleRate": 22050,
+  "instruments": {
+    "4": {
+      "id": 4,
+      "slug": "piano",
+      "name": "Piano",
+      "sf2Preset": "Yamaha Grand Piano",
+      "bank": 0,
+      "program": 0,
+      "isDrum": false,
+      "file": "piano.wav",
+      "regions": [
+        {
+          "root": 30,
+          "cents": 0,
+          "start": 0.0,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 38,
+          "cents": 0,
+          "start": 1.00998,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 46,
+          "cents": 0,
+          "start": 2.01995,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 54,
+          "cents": 0,
+          "start": 3.02993,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 62,
+          "cents": 0,
+          "start": 4.03991,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 70,
+          "cents": 0,
+          "start": 5.04989,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 78,
+          "cents": 0,
+          "start": 6.05986,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 90,
+          "cents": 0,
+          "start": 7.06984,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 99,
+          "cents": 0,
+          "start": 8.07982,
+          "duration": 0.56612,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    },
+    "5": {
+      "id": 5,
+      "slug": "guitar",
+      "name": "Guitar",
+      "sf2Preset": "Nylon String Guitar",
+      "bank": 0,
+      "program": 24,
+      "isDrum": false,
+      "file": "guitar.wav",
+      "regions": [
+        {
+          "root": 40,
+          "cents": -5,
+          "start": 0.0,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 50,
+          "cents": 0,
+          "start": 0.90998,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 55,
+          "cents": 11,
+          "start": 1.81995,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 59,
+          "cents": -3,
+          "start": 2.72993,
+          "duration": 1.41878,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 69,
+          "cents": -8,
+          "start": 4.15868,
+          "duration": 0.83973,
+          "loop": true,
+          "loopStart": 4.98655,
+          "loopEnd": 4.99741
+        },
+        {
+          "root": 76,
+          "cents": -13,
+          "start": 5.00839,
+          "duration": 0.71365,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 84,
+          "cents": -13,
+          "start": 5.73202,
+          "duration": 0.44957,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    },
+    "6": {
+      "id": 6,
+      "slug": "violin",
+      "name": "Violin",
+      "sf2Preset": "Violin",
+      "bank": 0,
+      "program": 40,
+      "isDrum": false,
+      "file": "violin.wav",
+      "regions": [
+        {
+          "root": 56,
+          "cents": 15,
+          "start": 0.0,
+          "duration": 1.45442,
+          "loop": true,
+          "loopStart": 1.26925,
+          "loopEnd": 1.45342
+        },
+        {
+          "root": 62,
+          "cents": -5,
+          "start": 1.4644,
+          "duration": 0.93288,
+          "loop": true,
+          "loopStart": 2.20238,
+          "loopEnd": 2.39626
+        },
+        {
+          "root": 68,
+          "cents": -5,
+          "start": 2.40726,
+          "duration": 1.28671,
+          "loop": true,
+          "loopStart": 3.51826,
+          "loopEnd": 3.69297
+        },
+        {
+          "root": 77,
+          "cents": -5,
+          "start": 3.70395,
+          "duration": 1.18567,
+          "loop": true,
+          "loopStart": 4.70148,
+          "loopEnd": 4.88851
+        },
+        {
+          "root": 86,
+          "cents": -20,
+          "start": 4.89959,
+          "duration": 1.481,
+          "loop": true,
+          "loopStart": 6.20347,
+          "loopEnd": 6.37959
+        },
+        {
+          "root": 92,
+          "cents": 0,
+          "start": 6.39057,
+          "duration": 1.13986,
+          "loop": true,
+          "loopStart": 7.35277,
+          "loopEnd": 7.52943
+        },
+        {
+          "root": 98,
+          "cents": 20,
+          "start": 7.54041,
+          "duration": 0.76073,
+          "loop": true,
+          "loopStart": 8.11583,
+          "loopEnd": 8.30014
+        }
+      ]
+    },
+    "7": {
+      "id": 7,
+      "slug": "cello",
+      "name": "Cello",
+      "sf2Preset": "Cello",
+      "bank": 0,
+      "program": 42,
+      "isDrum": false,
+      "file": "cello.wav",
+      "regions": [
+        {
+          "root": 37,
+          "cents": -10,
+          "start": 0.0,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 46,
+          "cents": 9,
+          "start": 1.00998,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 58,
+          "cents": 0,
+          "start": 2.01995,
+          "duration": 1.41696,
+          "loop": true,
+          "loopStart": 3.21716,
+          "loopEnd": 3.43591
+        },
+        {
+          "root": 67,
+          "cents": 0,
+          "start": 3.44689,
+          "duration": 1.51147,
+          "loop": true,
+          "loopStart": 4.77961,
+          "loopEnd": 4.95736
+        },
+        {
+          "root": 79,
+          "cents": 14,
+          "start": 4.96834,
+          "duration": 1.30934,
+          "loop": true,
+          "loopStart": 6.08265,
+          "loopEnd": 6.27668
+        },
+        {
+          "root": 88,
+          "cents": 7,
+          "start": 6.28766,
+          "duration": 1.0,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    },
+    "8": {
+      "id": 8,
+      "slug": "flute",
+      "name": "Flute",
+      "sf2Preset": "Flute",
+      "bank": 0,
+      "program": 73,
+      "isDrum": false,
+      "file": "flute.wav",
+      "regions": [
+        {
+          "root": 61,
+          "cents": 0,
+          "start": 0.0,
+          "duration": 0.91211,
+          "loop": true,
+          "loopStart": 0.6595,
+          "loopEnd": 0.91111
+        },
+        {
+          "root": 67,
+          "cents": 0,
+          "start": 0.92209,
+          "duration": 0.87184,
+          "loop": true,
+          "loopStart": 1.56633,
+          "loopEnd": 1.79286
+        },
+        {
+          "root": 71,
+          "cents": 2,
+          "start": 1.8039,
+          "duration": 0.6156,
+          "loop": true,
+          "loopStart": 2.18463,
+          "loopEnd": 2.4185
+        },
+        {
+          "root": 78,
+          "cents": -11,
+          "start": 2.42948,
+          "duration": 0.67927,
+          "loop": true,
+          "loopStart": 2.87018,
+          "loopEnd": 3.10775
+        },
+        {
+          "root": 80,
+          "cents": -11,
+          "start": 3.11873,
+          "duration": 0.49941,
+          "loop": true,
+          "loopStart": 3.37431,
+          "loopEnd": 3.61714
+        },
+        {
+          "root": 90,
+          "cents": -32,
+          "start": 3.62812,
+          "duration": 0.67927,
+          "loop": true,
+          "loopStart": 4.05368,
+          "loopEnd": 4.30639
+        }
+      ]
+    },
+    "9": {
+      "id": 9,
+      "slug": "trumpet",
+      "name": "Trumpet",
+      "sf2Preset": "Trumpet",
+      "bank": 0,
+      "program": 56,
+      "isDrum": false,
+      "file": "trumpet.wav",
+      "regions": [
+        {
+          "root": 60,
+          "cents": -400,
+          "start": 0.0,
+          "duration": 0.41619,
+          "loop": true,
+          "loopStart": 0.16293,
+          "loopEnd": 0.41488
+        },
+        {
+          "root": 60,
+          "cents": -700,
+          "start": 0.42617,
+          "duration": 0.38145,
+          "loop": true,
+          "loopStart": 0.60817,
+          "loopEnd": 0.80662
+        },
+        {
+          "root": 60,
+          "cents": -1200,
+          "start": 0.8176,
+          "duration": 0.52662,
+          "loop": true,
+          "loopStart": 1.14118,
+          "loopEnd": 1.34322
+        },
+        {
+          "root": 60,
+          "cents": -1900,
+          "start": 1.3542,
+          "duration": 0.45098,
+          "loop": true,
+          "loopStart": 1.59522,
+          "loopEnd": 1.80418
+        },
+        {
+          "root": 60,
+          "cents": -2800,
+          "start": 1.81515,
+          "duration": 0.42141,
+          "loop": true,
+          "loopStart": 2.08393,
+          "loopEnd": 2.23556
+        },
+        {
+          "root": 60,
+          "cents": -3600,
+          "start": 2.24653,
+          "duration": 0.42943,
+          "loop": true,
+          "loopStart": 2.45624,
+          "loopEnd": 2.67496
+        }
+      ]
+    },
+    "10": {
+      "id": 10,
+      "slug": "saxophone",
+      "name": "Saxophone",
+      "sf2Preset": "Alto Sax",
+      "bank": 0,
+      "program": 65,
+      "isDrum": false,
+      "file": "saxophone.wav",
+      "regions": [
+        {
+          "root": 50,
+          "cents": 25,
+          "start": 0.0,
+          "duration": 0.70662,
+          "loop": true,
+          "loopStart": 0.46387,
+          "loopEnd": 0.70562
+        },
+        {
+          "root": 56,
+          "cents": 27,
+          "start": 0.7166,
+          "duration": 0.88059,
+          "loop": true,
+          "loopStart": 1.37023,
+          "loopEnd": 1.59519
+        },
+        {
+          "root": 62,
+          "cents": 32,
+          "start": 1.60717,
+          "duration": 0.86181,
+          "loop": true,
+          "loopStart": 2.24501,
+          "loopEnd": 2.46698
+        },
+        {
+          "root": 68,
+          "cents": 4,
+          "start": 2.47896,
+          "duration": 0.60544,
+          "loop": true,
+          "loopStart": 2.85505,
+          "loopEnd": 3.0824
+        },
+        {
+          "root": 74,
+          "cents": 8,
+          "start": 3.09438,
+          "duration": 0.69741,
+          "loop": true,
+          "loopStart": 3.57588,
+          "loopEnd": 3.78982
+        },
+        {
+          "root": 80,
+          "cents": 23,
+          "start": 3.80177,
+          "duration": 0.74104,
+          "loop": true,
+          "loopStart": 4.33421,
+          "loopEnd": 4.54083
+        }
+      ]
+    },
+    "11": {
+      "id": 11,
+      "slug": "bass",
+      "name": "Bass",
+      "sf2Preset": "Acoustic Bass",
+      "bank": 0,
+      "program": 32,
+      "isDrum": false,
+      "file": "bass.wav",
+      "regions": [
+        {
+          "root": 28,
+          "cents": 0,
+          "start": 0.0,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 36,
+          "cents": 0,
+          "start": 0.90998,
+          "duration": 1.18912,
+          "loop": true,
+          "loopStart": 2.08327,
+          "loopEnd": 2.0981
+        },
+        {
+          "root": 41,
+          "cents": 0,
+          "start": 2.10907,
+          "duration": 1.21252,
+          "loop": true,
+          "loopStart": 3.30868,
+          "loopEnd": 3.32016
+        },
+        {
+          "root": 54,
+          "cents": 0,
+          "start": 3.33156,
+          "duration": 0.83283,
+          "loop": true,
+          "loopStart": 4.15303,
+          "loopEnd": 4.16339
+        },
+        {
+          "root": 60,
+          "cents": 0,
+          "start": 4.17438,
+          "duration": 0.96798,
+          "loop": true,
+          "loopStart": 5.13018,
+          "loopEnd": 5.14136
+        },
+        {
+          "root": 72,
+          "cents": 0,
+          "start": 5.15234,
+          "duration": 0.56036,
+          "loop": true,
+          "loopStart": 5.69896,
+          "loopEnd": 5.7117
+        }
+      ]
+    },
+    "12": {
+      "id": 12,
+      "slug": "organ",
+      "name": "Organ",
+      "sf2Preset": "Church Organ",
+      "bank": 0,
+      "program": 19,
+      "isDrum": false,
+      "file": "organ.wav",
+      "regions": [
+        {
+          "root": 36,
+          "cents": 0,
+          "start": 0.0,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 45,
+          "cents": 0,
+          "start": 0.90998,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 57,
+          "cents": 0,
+          "start": 1.81995,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 66,
+          "cents": 0,
+          "start": 2.72993,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 75,
+          "cents": 0,
+          "start": 3.63991,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 87,
+          "cents": 0,
+          "start": 4.54989,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 96,
+          "cents": 0,
+          "start": 5.45986,
+          "duration": 0.9,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    },
+    "13": {
+      "id": 13,
+      "slug": "xylophone",
+      "name": "Xylophone",
+      "sf2Preset": "Xylophone",
+      "bank": 0,
+      "program": 13,
+      "isDrum": false,
+      "file": "xylophone.wav",
+      "regions": [
+        {
+          "root": 54,
+          "cents": 0,
+          "start": 0.0,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 60,
+          "cents": 0,
+          "start": 0.56,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 66,
+          "cents": 0,
+          "start": 1.12,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 78,
+          "cents": 0,
+          "start": 1.68,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 84,
+          "cents": 0,
+          "start": 2.24,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 90,
+          "cents": 0,
+          "start": 2.8,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 96,
+          "cents": 0,
+          "start": 3.36,
+          "duration": 0.55002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    },
+    "14": {
+      "id": 14,
+      "slug": "drum",
+      "name": "Drum",
+      "sf2Preset": "Standard",
+      "bank": 128,
+      "program": 0,
+      "isDrum": true,
+      "file": "drum.wav",
+      "regions": [
+        {
+          "root": 35,
+          "cents": -4,
+          "start": 0.0,
+          "duration": 0.28259,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 36,
+          "cents": -4,
+          "start": 0.29256,
+          "duration": 0.28259,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 37,
+          "cents": 0,
+          "start": 0.58512,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 38,
+          "cents": 0,
+          "start": 1.34512,
+          "duration": 0.46803,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 39,
+          "cents": 0,
+          "start": 1.82313,
+          "duration": 0.38313,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 40,
+          "cents": 0,
+          "start": 2.21624,
+          "duration": 0.5268,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 41,
+          "cents": -5,
+          "start": 2.75302,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 42,
+          "cents": 0,
+          "start": 3.51302,
+          "duration": 0.71111,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 43,
+          "cents": -5,
+          "start": 4.2341,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 44,
+          "cents": 0,
+          "start": 4.9941,
+          "duration": 0.51084,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 45,
+          "cents": -5,
+          "start": 5.51492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 46,
+          "cents": 0,
+          "start": 6.27492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 47,
+          "cents": -5,
+          "start": 7.03492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 48,
+          "cents": -5,
+          "start": 7.79492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 49,
+          "cents": 0,
+          "start": 8.55492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 50,
+          "cents": -5,
+          "start": 9.31492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 51,
+          "cents": 0,
+          "start": 10.07492,
+          "duration": 0.75002,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 56,
+          "cents": 0,
+          "start": 10.83492,
+          "duration": 0.38458,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 60,
+          "cents": 0,
+          "start": 11.22948,
+          "duration": 0.31492,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        },
+        {
+          "root": 61,
+          "cents": 0,
+          "start": 11.55438,
+          "duration": 0.38893,
+          "loop": false,
+          "loopStart": 0,
+          "loopEnd": 0
+        }
+      ]
+    }
+  }
+}

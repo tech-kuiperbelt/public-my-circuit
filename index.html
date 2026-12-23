@@ -1178,6 +1178,8 @@ layout: null
       display: none;
     }
     .app-dialog-panel {
+      max-height: 100%;
+      overflow-y: auto;
       width: min(420px, calc(100vw - 32px));
       padding: 18px;
       box-sizing: border-box;
@@ -1898,6 +1900,105 @@ layout: null
       background: #2f2f2f;
       color: #ffd166;
     }
+
+    .device-window-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      margin: -10px -10px 10px;
+      border-radius: 9px 9px 0 0;
+      border-bottom: 1px solid #394d60;
+      background: #243344;
+      color: #e1eaf1;
+      font: 600 14px sans-serif;
+      cursor: move;
+      user-select: none;
+      touch-action: none;
+    }
+    /* 共用操作按钮。工具图标、菜单项、信号灯和透明命中区有独立的视觉语义。 */
+    :root {
+      --button-bg: #304458;
+      --button-border: #52697e;
+      --button-text: #dceaf6;
+      --button-focus: #8acfff;
+    }
+    :where(button) {
+      background: var(--button-bg);
+      color: var(--button-text);
+      border: 1px solid var(--button-border);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:focus-visible { outline: 2px solid var(--button-focus); outline-offset: 2px; }
+    :is(.device-mapping, .device-window-header, .app-dialog-actions, .encap-close-actions,
+        .frame-form-actions, .bundle-definitions-header, .encap-actions, .encap-port,
+        .encap-workbench-actions, .rom-toolbar, .rom-import-actions, .clock-window,
+        .display-window) button:not([aria-label^="关闭"]),
+    button:is(.session-blocker-action, .instance-circuit-fit, #session-banner-action) {
+      background: var(--button-bg);
+      border: 1px solid var(--button-border);
+      border-radius: 6px;
+      color: var(--button-text);
+      cursor: pointer;
+      font-weight: 500;
+      &:is(.primary, [type="submit"], .rom-import-apply, .clock-run) {
+        background: #205476;
+        border-color: #508fba;
+        color: #f2faff;
+      }
+      &:is(.active, [aria-pressed="true"]) {
+        background: #295579;
+        border-color: #83caff;
+        color: white;
+      }
+      &.danger { background: #582831; border-color: #b85b66; color: #ffe3e3; }
+      &:enabled:hover { filter: brightness(1.2); border-color: #94b7d3; }
+      &:enabled:active { filter: brightness(.86); }
+      &:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+    }
+    .device-window-header button { height: 28px; padding: 0 10px; font: 500 13px sans-serif; }
+    body button:is(.device-close,.display-close,.rom-close,.operation-window-close,.encap-close),
+    body .clock-window header button {
+      padding: 0 5px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #bdccda;
+      font: 20px/1 sans-serif;
+      cursor: pointer;
+      &:hover { background: #803c48; color: white; }
+      &:active { background: #642e38; }
+    }
+    .device-mapping {
+      width: min(380px, calc(100vw - 32px));
+      box-sizing: border-box;
+      padding: 20px;
+      background: #1d2835;
+      color: #eef6ff;
+      border: 1px solid var(--button-border);
+      border-radius: 10px;
+      box-shadow: 0 14px 40px #0007;
+      font: 14px/1.5 system-ui, sans-serif;
+    }
+    .device-mapping::backdrop { background: #08111b80; }
+    .device-mapping h3 { margin: 0; font-size: 17px; }
+    .device-mapping p { margin: 4px 0 16px; font-size: 13px; color: #b7c9db; }
+    .device-mapping button { font: inherit; padding: 6px 12px; }
+    .mapping-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+    .mapping-grid button { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 40px; }
+    .mapping-grid kbd {
+      padding: 2px 6px;
+      background: #0e1a2799;
+      border-radius: 4px;
+      font: 13px/1.5 monospace;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .device-mapping [role="status"] { margin-top: 8px; color: #ffd166; font-size: 13px; }
+    .device-mapping footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; }
+    .device-mapping footer button:first-child { margin-right: auto; }
   </style>
   <!-- Cloudflare Web Analytics -->
   <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "1ec614632e5e436fb762fc839fdbdad4"}'></script>
@@ -1966,6 +2067,7 @@ layout: null
       </div>
       <div class="encap-workbench-actions">
         <span id="encap-readonly" class="encap-badge" hidden>只读</span>
+        <button id="encap-copy" type="button" title="另存为新元件并切换到编辑">另存为</button>
         <button id="encap-edit" type="button">编辑</button>
         <button id="encap-save" type="button" class="primary" title="保存定义并继续编辑">保存</button>
         <button id="encap-close" class="encap-close" type="button" aria-label="关闭封装工作台">×</button>

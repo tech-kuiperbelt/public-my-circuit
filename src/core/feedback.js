@@ -289,7 +289,7 @@ function buildGroupPlan(built, componentIds, indexOf, types, radj, adj, feedback
 
 export function analyzeFeedback(state, built) {
   const unsupported = Object.values(state.components).find(
-    component => component.type === 'TOGGLE4' || component.type === 'ROM'
+    component => ['TOGGLE4', 'ROM', 'GAMEPAD8', 'KEYBOARD8'].includes(component.type)
   );
   if (unsupported) {
     return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT, detail: unsupported.type };

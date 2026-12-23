@@ -502,6 +502,15 @@ export function createPanel(context) {
         context.encapClose.setAttribute('aria-label', readOnly ? '关闭封装详情' : '关闭封装工作台');
       }
     }
+    if (context.encapCopy) {
+      const canEditSession = !context.session || context.session.canEdit();
+      const copyBlockedReason = draft.parent
+        ? '请返回主图纸后再另存为新元件'
+        : (!canEditSession ? '当前页面没有编辑权' : null);
+      context.encapCopy.hidden = Boolean(draft.inspection);
+      context.encapCopy.disabled = Boolean(draft.inspection || copyBlockedReason);
+      context.encapCopy.title = copyBlockedReason || '另存为新元件并切换到编辑';
+    }
     context.encapEdit.hidden = Boolean(draft.inspection) || !readOnly || !draft.definitionId;
     context.encapEdit.disabled = Boolean(draft.inspection) || (readOnly && !draft.canEditDefinition);
     context.encapEdit.title = readOnly && !draft.canEditDefinition

@@ -88,7 +88,7 @@ export function operationPanelSymbolSignature(component, evaluation, definitions
   return JSON.stringify([
     component.type, component.rotation, component.on, component.bits, component.definitionId,
     definition ? [definition.name, definition.icon, definition.iconBadge, definition.size] : null,
-    lamps
+    lamps, evaluation?.devices?.[component.id]
   ]);
 }
 

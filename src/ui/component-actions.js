@@ -54,10 +54,27 @@ export function createComponentActions({
       details(state, id, component.definitionId)();
       return;
     }
+    if (action === 'view-display' && app.openDisplayWindow) {
+      accept(selection, true);
+      app.openDisplayWindow(id);
+      return;
+    }
     if (action === 'edit-rom') {
       if (component.type !== 'ROM' || !app.openRomWindow) return;
       accept(selection, true);
       app.openRomWindow(id);
+      return;
+    }
+    if (action === 'configure-tone') {
+      if (component.type !== 'TONE_GENERATOR' || !app.openToneWindow) return;
+      accept(selection, true);
+      app.openToneWindow(id);
+      return;
+    }
+    if (action === 'configure-buzzer') {
+      if (component.type !== 'BUZZER' || !app.openBuzzerWindow) return;
+      accept(selection, true);
+      app.openBuzzerWindow(id);
       return;
     }
 

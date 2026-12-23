@@ -194,6 +194,15 @@ const SEVEN_SEG_ICON = `
   <circle cx="17.2" cy="17.8" r="1.1" fill="currentColor" stroke="none"></circle>
 </svg>`.trim();
 const HEX_DISPLAY_ICON = iconMarkupWithBadge(SEVEN_SEG_ICON, 'H');
+function displayIcon(matrix) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+      stroke-linecap="round" aria-hidden="true" focusable="false">
+    <rect x="2" y="4" width="20" height="14" rx="2"/>
+    ${matrix
+      ? '<path d="M5 8h14M5 11h14M5 14h14" stroke-dasharray=".5 3"/><path d="M5 11h14"/>'
+      : '<path d="M6 14v-3h3V8h6v3h3v3z" fill="currentColor"/><path d="M9 21h6M12 18v3"/>'}
+  </svg>`;
+}
 const ROM_ICON = `
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -201,6 +210,21 @@ const ROM_ICON = `
   <path d="M2 7h3M2 10.3h3M2 13.7h3M2 17h3M19 7h3M19 10.3h3M19 13.7h3M19 17h3"></path>
   <text x="12" y="13.8" text-anchor="middle" font-family="system-ui, sans-serif"
         font-size="5.5" font-weight="700" fill="currentColor" stroke="none">ROM</text>
+</svg>`.trim();
+const TONE_GENERATOR_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <rect x="5" y="2.5" width="14" height="19" rx="2.2"></rect>
+  <circle cx="12" cy="7.5" r="2"></circle>
+  <circle cx="12" cy="15.2" r="3.8"></circle>
+  <circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"></circle>
+</svg>`.trim();
+const BUZZER_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <path d="M4 9.5h4l5-4v13l-5-4H4z"></path>
+  <path d="M16 9a4.5 4.5 0 0 1 0 6"></path>
+  <path d="M18.8 6.5a8 8 0 0 1 0 11"></path>
 </svg>`.trim();
 
 export const COMPONENT_SLOTS = Object.freeze([
@@ -216,12 +240,20 @@ export const COMPONENT_SLOTS = Object.freeze([
   Object.freeze({ type: 'LAMP', label: '灯', title: '灯泡', icon: LAMP_ICON }),
   Object.freeze({ type: 'FRAME', label: '框', title: '分组框', icon: FRAME_ICON }),
   Object.freeze({ type: 'DELAY', label: 'DELAY', title: 'delay 门', icon: DELAY_ICON }),
-  Object.freeze({ type: 'TOGGLE4', label: 'T4', title: '4-bit 输入（从上到下 bit 0～3）', icon: TOGGLE4_ICON, badge: '4', defaultPinned: false }),
+  Object.freeze({ type: 'GAMEPAD8', label: 'G8', title: 'Gamepad 8 游戏手柄', defaultPinned: false,
+    icon: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12Q5 7 11 9H21Q27 7 28 12L30 23Q29 28 22 21H10Q3 28 2 23Z"/><path d="M6 15h8m-4-4v8M20 15h2m2 0h2m-4-3h2m-2 6h2"/></svg>' }),
+  Object.freeze({ type: 'KEYBOARD8', label: 'K8', title: 'Keyboard 8 键盘', defaultPinned: false,
+    icon: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="28" height="18" rx="3"/><path stroke-dasharray="2 2" d="M5 12h22M5 16h22"/><path d="M9 20h14"/></svg>' }),
+  Object.freeze({ type: 'TOGGLE4' , label: 'T4', title: '4-bit 输入（从上到下 bit 0～3）', icon: TOGGLE4_ICON, badge: '4', defaultPinned: false }),
   Object.freeze({ type: 'LAMP4', label: '灯4', title: '4-bit 灯泡（从上到下 bit 0～3）', icon: LAMP4_ICON, badge: '4', defaultPinned: false }),
   Object.freeze({ type: '7SEG_DISPLAY', label: '7SEG', title: '七段数码管（左侧 A～G、DP，高电平点亮）', icon: SEVEN_SEG_ICON, defaultPinned: false }),
   Object.freeze({ type: 'HEX_DISPLAY', label: 'HEX', title: '十六进制数码管（左侧 D0～D3，自动显示 0～F）', icon: HEX_DISPLAY_ICON, badge: 'H', defaultPinned: false }),
   Object.freeze({ type: 'PLUG4', label: '插4', title: '4-bit 插头（左侧四脚对应 bit 0～3，右侧接 4 位数据线）', icon: PLUG4_ICON, badge: '4', defaultPinned: false }),
-  Object.freeze({ type: 'ROM', label: 'ROM', title: '只读存储器（256×8，左侧 A0～A7，右侧 D0～D7）', icon: ROM_ICON, defaultPinned: false })
+  Object.freeze({ type: 'ROM', label: 'ROM', title: '只读存储器（256×8，左侧 A0～A7，右侧 D0～D7）', icon: ROM_ICON, defaultPinned: false }),
+  Object.freeze({ type: 'DISPLAY_64x32', label: '显存屏', title: '64×32 显存屏（WE 高时 CLK 上升沿写入 8 点，D7 在左，CLR 高时清屏）', icon: displayIcon(false), defaultPinned: false }),
+  Object.freeze({ type: 'DOT_MATRIX_64x32', label: '裸点阵', title: '64×32 裸点阵（SCLK 移位，LAT 锁存，OE 高时显示 R0～R4 选中行）', icon: displayIcon(true), defaultPinned: false }),
+  Object.freeze({ type: 'TONE_GENERATOR', label: '音', title: 'Tone Generator 可编程音调发生器（左 DATA 8-bit，右 TONE/VOL 4-bit，双击打开声音设置）', icon: TONE_GENERATOR_ICON, defaultPinned: false }),
+  Object.freeze({ type: 'BUZZER', label: '蜂', title: 'Buzzer 有源蜂鸣器（EN=1 发声、悬空静音，双击打开蜂鸣器设置）', icon: BUZZER_ICON, defaultPinned: false })
 ]);
 
 export const COMPONENT_TYPES = Object.freeze(

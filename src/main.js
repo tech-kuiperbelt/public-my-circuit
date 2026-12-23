@@ -1,15 +1,23 @@
+import { createDeviceController } from './ui/device-controller.js';
+import { showComponentHelp } from './ui/component-help.js';
+import { displayObserver, resetDisplayObservations } from './ui/display-observation.js';
 import { sealEvaluation, cloneReadonlySnapshot } from './core/readonly-evaluation.js';
 import { synchronizeOperationPanel } from './ui/operation-panel-layout.js';
 import { createComponentDefinitionMenu } from './ui/component-definition-menu.js';
 import { createComponentPlacement } from './ui/component-placement.js';
 import { createClockWindows } from './ui/clock-windows.js';
-import { createRomWindows } from './ui/rom-windows.js';
+import { createAudioEngine } from './ui/audio-engine.js';
+import { createToneSynchronizer } from './ui/tone-sync.js';
 import { createOperationPanelWindows } from './ui/operation-panel-windows.js';
 import { createInstanceCircuitWindows } from './ui/instance-circuit-windows.js';
 import { createOperationPanelEditor } from './ui/operation-panel-editor.js';
-import { setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
-let clockWindows, romWindows, operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
-let lastRomWorkspace = null;
+import { validMapping } from './core/devices.js';
+import { decodeToneState } from './core/tone.js';
+import { decodeBuzzerState } from './core/buzzer.js';
+import { resolveControlScene, setInstanceControl, releaseInstanceButtons } from './core/instance-control.js';
+let clockWindows, operationPanelWindows, operationPanelEditor, instanceCircuitWindows;
+const audioEngine = createAudioEngine();
+const toneSync = createToneSynchronizer(audioEngine);
 import { normalizeNetColors, setNetColorCommand } from './core/net-colors.js';
 import { readNetColorsVisible, writeNetColorsVisible } from './ui/net-colors-preference.js';
 import { createGifRecording } from './ui/gif-recording.js';
@@ -40,7 +48,7 @@ import {
 } from './core/clock.js';
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
-import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand, setRomContentCommand } from './core/commands.js';
+import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand, setRomContentCommand, setToneConfigCommand, setBuzzerConfigCommand } from './core/commands.js';
 import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
 import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
@@ -138,6 +146,7 @@ const encapRows = document.getElementById('encap-rows');
 const encapCols = document.getElementById('encap-cols');
 const encapAnnotate = document.getElementById('encap-annotate');
 const encapRemovePort = document.getElementById('encap-remove-port');
+const encapCopy = document.getElementById('encap-copy');
 const encapEdit = document.getElementById('encap-edit');
 const encapReadonly = document.getElementById('encap-readonly');
 const encapSave = document.getElementById('encap-save');
@@ -275,21 +284,50 @@ const app = {
     syncClockWindows();
     return true;
   },
+  openComponentHelp(type) {
+    return showComponentHelp(dialog, type);
+  },
+  openDisplayWindow(id) {
+    return devices.openDisplay(id);
+  },
   openRomWindow(id) {
-    const rom = this.state.components[id];
-    if (rom?.type !== 'ROM') return false;
-    const bounds = componentBounds(rom, this.getDefinitions());
-    const point = worldToScreen({ x: bounds.x + bounds.w, y: bounds.y }, this.view);
-    const rect = canvas.getBoundingClientRect();
-    romWindows.open(id, { x: rect.left + point.x + 10, y: rect.top + point.y });
-    syncRomWindows();
-    return true;
+    return devices.openRom(id);
   },
   setRomContent(id, patch) {
     const rom = this.state.components[id];
     if (rom?.type !== 'ROM') return false;
     return this.commit(setRomContentCommand(this.state, id, patch));
   },
+  openToneWindow(id) {
+    return devices.openTone(id);
+  },
+  setToneConfig(id, patch) {
+    const comp = this.state.components[id];
+    if (comp?.type !== 'TONE_GENERATOR') return false;
+    return this.commit(setToneConfigCommand(this.state, id, patch));
+  },
+  previewTone(id) {
+    const comp = this.state.components[id];
+    if (comp?.type !== 'TONE_GENERATOR') return false;
+    const decoded = decodeToneState(comp, this.evaluation && this.evaluation.pinValue, id);
+    return audioEngine.previewNote(decoded.tone, decoded.volumePercent, 60);
+  },
+  openBuzzerWindow(id) {
+    return devices.openBuzzer(id);
+  },
+  setBuzzerConfig(id, patch) {
+    const comp = this.state.components[id];
+    if (comp?.type !== 'BUZZER') return false;
+    return this.commit(setBuzzerConfigCommand(this.state, id, patch));
+  },
+  previewBuzzer(id) {
+    const comp = this.state.components[id];
+    if (comp?.type !== 'BUZZER') return false;
+    const decoded = decodeBuzzerState(comp, this.evaluation && this.evaluation.pinValue, id);
+    return audioEngine.previewOscillator(decoded.frequency, decoded.waveform, decoded.volume);
+  },
+  audioEngine,
+  toneSync,
   editClockPeriod(componentId) {
     return editClockPeriod(componentId);
   },
@@ -354,6 +392,7 @@ const app = {
         restoreDraftHistory(draft, snapshot);
         this.state = draft.state;
         this.evaluation = draft.evaluation;
+        resetDisplayObservations(this.evaluation);
         this.overlay.saveErrorHighlight = null;
         releaseRestoredOperationButtons();
         this.selection = { kind: null, id: null };
@@ -672,9 +711,8 @@ const app = {
     // 导入是结构合并，不应把现有主图纸的 CLOCK 相位和暂停状态一起重置。
     if (!options?.preserveClockRuntime) {
       clockWindows?.closeAll();
-      if (!options?.preserveHistory) {
-        romWindows?.closeAll();
-      }
+      devices.reset({ preserveHistory: options?.preserveHistory });
+      resetDisplayObservations(workspace.evaluation);
       resetClockRuntime(clockRuntime);
       scheduledComponents = null;
       clockRuntime.paused = false;
@@ -809,6 +847,7 @@ const app = {
     syncHistoryTools();
     operationPanelEditor?.syncSelection(app.selection);
     renderFrame();
+    app.refreshDevice?.();
     gifRecording?.observe(recordingIdentity(), recordCommit);
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
   },
@@ -829,15 +868,25 @@ Object.defineProperty(app, 'evaluation', {
 });
 
 function editorEvalOptions(extra) {
-  return { ...extra, shareStaticTables: true, sealResult: true };
+  return { ...extra, displayObserver, shareStaticTables: true, sealResult: true };
 }
 
 function releaseRestoredOperationButtons() {
+  const deviceEvents = [];
+  function collect(evaluation, prefix) {
+    for (const [id, device] of Object.entries(evaluation?.devices || {})) {
+      if (device.mask) deviceEvents.push({path: [...prefix, id], mask: 0});
+    }
+    for (const [id, child] of Object.entries(evaluation?.internal || {})) {
+      collect(child.evaluation, [...prefix, id]);
+    }
+  }
+  collect(app.evaluation, []);
   const result = releaseInstanceButtons(app.state, {definitions: app.getDefinitions()});
-  if (!result.ok || !result.changed) return;
-  const committed = commitResult(result, app.evaluation, undefined, editorEvalOptions(
-    app.draft ? draftRuntimeOptions(app.draft) : { definitions: app.getDefinitions() }
-  ));
+  if (!result.ok || (!result.changed && !deviceEvents.length)) return;
+  const committed = commitResult(result.changed ? result : {ok:true, state:app.state}, app.evaluation, undefined, editorEvalOptions({
+    ...(app.draft ? draftRuntimeOptions(app.draft) : { definitions: app.getDefinitions() }), deviceEvents
+  }));
   if (!committed.ok) return;
   app.state = committed.state;
   app.evaluation = committed.evaluation;
@@ -860,6 +909,7 @@ const panel = createPanel({
   encapBackdrop,
   encapClose,
   encapCols,
+  encapCopy,
   encapEdit,
   encapHint,
   encapIconBadge,
@@ -926,22 +976,7 @@ function syncClockWindows() {
   clockWindows?.sync(app.draft ? null : app.state, app.getClockStatus, app.canEdit());
 }
 
-romWindows = createRomWindows({
-  onChange: (id, patch) => app.setRomContent(id, patch)
-});
-
-function syncRomWindows() {
-  const workspace = app.draft || null;
-  if (workspace !== lastRomWorkspace) {
-    romWindows?.closeAll();
-    lastRomWorkspace = workspace;
-  }
-  const editable = Boolean(
-    session?.canEdit() &&
-    (!app.draft || (canEditDraftStructure(app.draft) && !app.draft.inspection))
-  );
-  romWindows?.sync(app.state, app.evaluation, editable);
-}
+const devices = createDeviceController({ app, canvas, clockRuntime, ensureSimulationLoop });
 
 operationPanelWindows = createOperationPanelWindows({
   app,
@@ -954,9 +989,45 @@ operationPanelWindows = createOperationPanelWindows({
     const bottomRight = worldToScreen({x: bounds.x + bounds.w, y: bounds.y + bounds.h}, app.getView());
     return {left: rect.left + topLeft.x, top: rect.top + topLeft.y, right: rect.left + bottomRight.x};
   },
-  canEdit: () => Boolean(session?.canEdit() && (!app.draft || (canEditDraftStructure(app.draft) && !app.draft.inspection))),
+  canEdit: devices.canEdit,
   onInput: (path, componentId, action) => app.commit(setInstanceControl(app.getState(), path, componentId, action, {definitions: app.getDefinitions()}), action.type === 'set-button' && !action.pressed ? {history: false} : undefined)
 });
+app.panelDevices = () => operationPanelWindows.devicePaths();
+app.resolveDevice = path => {
+  const id = path.at(-1);
+  const scene = path.length === 1 ? app :
+    resolveControlScene(app.state, app.evaluation, path.slice(0, -1), app.getDefinitions());
+  const component = scene.state?.components[id];
+  if (!component || !['GAMEPAD8', 'KEYBOARD8'].includes(component.type)) return null;
+  const mapping = scene.controlState?.sources?.[id];
+  return {component: mapping ? {...component, mapping} : component, evaluation: scene.evaluation};
+};
+app.mapDevice = (path, mapping) => {
+  if (!validMapping(mapping) || app.resolveDevice(path)?.component.type !== 'GAMEPAD8') return false;
+  if (path.length > 1) {
+    return app.commit(setInstanceControl(app.state, path.slice(0, -1), path.at(-1),
+      {type: 'set-mapping', mapping}, {definitions: app.getDefinitions()}));
+  }
+  const state = structuredClone(app.state);
+  state.components[path[0]].mapping = mapping.slice();
+  return app.commit({ok: true, state, geometryOnly: true});
+};
+app.sendDevices = deviceEvents => {
+  if (!deviceEvents.length || !session?.canEdit() ||
+      (app.draft && (!canEditDraftStructure(app.draft) || app.draft.inspection))) return false;
+  const options = app.draft ? draftRuntimeOptions(app.draft) : {definitions: app.getDefinitions()};
+  const result = commitResult({ok: true, state: app.state}, app.evaluation, undefined,
+    editorEvalOptions({...options, deviceEvents}));
+  if (!result.ok) return false;
+  app.evaluation = result.evaluation;
+  if (app.draft) {
+    app.draft.evaluation = app.evaluation;
+    if (preview.getMode() === 'test') renderDraftPreview();
+  } else session.notifyCommit();
+  updateRuntimeStatus();
+  app.requestRender();
+  return true;
+};
 app.releaseOperationButtons = () => operationPanelWindows.releaseAll();
 app.canOpenOperationPanel = path => operationPanelWindows.canOpen(path);
 app.openOperationPanel = path => operationPanelWindows.open(path);
@@ -1122,7 +1193,7 @@ function renderFrame(timestamp = performance.now()) {
     scheduledComponents = app.state.components;
   }
   syncClockWindows();
-  syncRomWindows();
+  devices.sync();
   syncOperationPanelWindows();
   instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
   render(
@@ -1139,6 +1210,7 @@ function renderFrame(timestamp = performance.now()) {
       showWelcomeWatermark: !app.draft,
       oscillationTimeMs: timestamp,
       reducedMotion: reducedMotion.matches,
+      paused: !app.draft && clockRuntime.paused,
       selection: app.selection,
       preview: app.overlay.preview,
       hoverAnchor: app.overlay.hoverAnchor,
@@ -1649,6 +1721,7 @@ function openEncapsulationEditor(...args) {
 }
 
 function switchEncapsulationToEdit(...args) { return controller.switchEncapsulationToEdit(...args); }
+function copyEncapsulationToNewDraft(...args) { return controller.copyEncapsulationToNewDraft(...args); }
 
 function cancelEncapCloseDialog(...args) { return controller.cancelEncapCloseDialog(...args); }
 
@@ -1683,6 +1756,9 @@ encapRemovePort.addEventListener('click', function () {
   }
   app.setMode(app.mode === 'erase-port' ? 'select' : 'erase-port');
   syncDraftPanel();
+});
+encapCopy.addEventListener('click', function () {
+  void copyEncapsulationToNewDraft();
 });
 encapEdit.addEventListener('click', function () {
   void switchEncapsulationToEdit();
@@ -1892,6 +1968,7 @@ function toggleClockSimulation() {
     session.notifyCommit();
   }
   syncSimulationToolState();
+  devices.syncAudio();
   ensureSimulationLoop();
 }
 
@@ -1900,6 +1977,7 @@ function resetClockSimulation() {
     toast.show('当前为只读，不能重置仿真');
     return false;
   }
+  toneSync.stopAll();
   resetClockRuntime(clockRuntime);
   clockAccumulatorMs = 0;
   lastFrameTime = null;
@@ -1919,6 +1997,33 @@ function needsOscillationPulse() {
   return hasVisibleOscillationHighlight(app.state, app.view, canvas.width, canvas.height, highlight, definitions);
 }
 
+function needsBuzzerWaveAnimation() {
+  if (reducedMotion.matches || document.hidden) return false;
+  if (!app.draft && clockRuntime.paused) return false;
+  const components = app.state && app.state.components;
+  if (!components) return false;
+  const pinValue = app.evaluation && app.evaluation.pinValue;
+  const definitions = app.getDefinitions();
+  const view = app.view;
+  const width = canvas.width;
+  const height = canvas.height;
+  const margin = 10;
+  for (const id of Object.keys(components)) {
+    const component = components[id];
+    if (!component || component.type !== 'BUZZER') continue;
+    if (!decodeBuzzerState(component, pinValue, id).sounding) continue;
+    const bounds = componentBounds(component, definitions);
+    if (!bounds) continue;
+    const sx = bounds.x * view.scale + view.pan.x;
+    const sy = bounds.y * view.scale + view.pan.y;
+    if (sx + bounds.w * view.scale >= -margin && sy + bounds.h * view.scale >= -margin &&
+        sx <= width + margin && sy <= height + margin) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function needsClockLoop() {
   return !document.hidden &&
     !app.draft &&
@@ -1934,7 +2039,7 @@ function ensureSimulationLoop() {
     lastFrameTime = null;
     clockAccumulatorMs = 0;
   }
-  if (simulationRafId === null && (running || needsOscillationPulse())) {
+  if (simulationRafId === null && (running || needsOscillationPulse() || needsBuzzerWaveAnimation())) {
     simulationRafId = window.requestAnimationFrame(simulationFrame);
   }
 }
@@ -1944,7 +2049,7 @@ function simulationFrame(timestamp) {
   // 脉动只重绘画布，不求值、不创建编辑历史，也不触发Session保存。
   // 独立于时钟暂停和封装工作台；静态/屏外高亮不持续重绘。
   if (!reducedMotion.matches && !document.hidden && timestamp - lastOscillationPaint >= 1000 / 30) {
-    if (needsOscillationPulse()) {
+    if (needsOscillationPulse() || needsBuzzerWaveAnimation()) {
       lastOscillationPaint = timestamp;
       renderFrame(timestamp);
     }
@@ -2195,7 +2300,7 @@ session = createSessionController({
     syncHistoryTools();
     syncOperationPanelWindows(true);
     syncClockWindows();
-    syncRomWindows();
+    devices.sync();
     ensureSimulationLoop();
   },
   captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
@@ -2280,7 +2385,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window, .rom-window, .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
+  if (event.target.closest?.('.operation-window, .rom-window, [data-device-window], .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
   if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
@@ -2395,15 +2500,26 @@ if (encapCloseDialog) {
     }
   });
 }
+function unlockAudioOnGesture() {
+  if (audioEngine.getStatus().state === 'suspended') {
+    void audioEngine.unlock();
+  }
+}
+window.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
+
 window.addEventListener('pagehide', function (event) {
   // 把 CLOCK 当前相位纳入正常 Session flush，避免刷新后回退到旧输出。
   if (session && !app.draft) {
     session.notifyCommit();
   }
+  audioEngine.stopAll();
+  audioEngine.suspend();
   runtimeValidationCache.clear();
   session.pagehide(event);
 });
 document.addEventListener('visibilitychange', function () {
+  devices.visibilityChanged();
   if (!document.hidden) {
     lastFrameTime = null;
     clockAccumulatorMs = 0;

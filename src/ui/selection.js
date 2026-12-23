@@ -52,8 +52,9 @@ export function canAutoRouteSelection(state, selection) {
 }
 
 const ROTATABLE_TYPES = new Set([
-  'CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'CLOCK', 'NOT', 'DELAY', 'AND', 'OR',
-  'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'PLUG4', 'ROM', 'CUSTOM'
+  'CONST1', 'TOGGLE', 'GAMEPAD8', 'KEYBOARD8', 'TOGGLE4', 'BUTTON', 'CLOCK', 'NOT', 'DELAY', 'AND', 'OR',
+  'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'PLUG4', 'ROM', 'DISPLAY_64x32', 'DOT_MATRIX_64x32',
+  'TONE_GENERATOR', 'BUZZER', 'CUSTOM'
 ]);
 
 // 线不是元件实例；除线外所有元件都支持旋转（含已接线，旋转时导线端点先脱开再按重合自动接管）。

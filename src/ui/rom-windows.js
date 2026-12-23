@@ -2,9 +2,11 @@ import {
   ROM_BYTE_COUNT,
   ROM_DEFAULT_DATA,
   ROM_NOTE_MAX_LENGTH,
+  deleteRomRows,
   formatByteBin,
   formatByteHex,
   formatRomText,
+  insertRomRows,
   normalizeRomNotes,
   parseRomText,
   romByteAt,
@@ -23,7 +25,7 @@ const STYLE = `
 .rom-toolbar button,.rom-import-actions button{font:14px system-ui,-apple-system,sans-serif;color:#e4ecf4;background:#263242;border:1px solid #485869;border-radius:5px;padding:5px 11px;cursor:pointer}
 .rom-toolbar button:hover:enabled,.rom-import-actions button:hover:enabled{filter:brightness(1.2)}
 .rom-toolbar .rom-follow[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:#fff}
-.rom-toolbar .rom-clear:hover:enabled{background:#4f262a;border-color:#a24d54;color:#fff}
+.rom-toolbar .rom-clear:hover:enabled,.rom-toolbar .rom-delete:hover:enabled{background:#4f262a;border-color:#a24d54;color:#fff}
 .rom-toolbar .rom-sel-clear{background:#1d3550;border-color:#58a6ff;color:#cfe7ff}
 .rom-toolbar .rom-sel-clear[hidden]{display:none}
 .rom-status{margin-left:auto;font-size:13.5px;color:#93d6a9;white-space:nowrap}
@@ -78,10 +80,15 @@ function parseByteToken(token) {
   return -1;
 }
 
+function cleanCanonicalNote(raw) {
+  if (!raw) return '';
+  return String(raw).replace(/[\r\n]+/g, ' ').trim().slice(0, ROM_NOTE_MAX_LENGTH).trim();
+}
+
 function cleanPastedNote(raw) {
   if (!raw) return '';
   let text = String(raw).trim();
-  text = text.replace(/^(?:--|\/\/|#)\s*/, '').trim();
+  text = text.replace(/^(?:--|\/\/|#|;)\s*/, '').trim();
   return text.replace(/[\r\n]+/g, ' ').slice(0, ROM_NOTE_MAX_LENGTH).trim();
 }
 
@@ -102,10 +109,10 @@ function parsePasteSlice(text) {
   const lines = text.split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith('--')) continue;
+    if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith('--') || line.startsWith(';')) continue;
     let m = CANONICAL_ROW_RE.exec(line);
     if (m) {
-      rows.push({ byte: parseInt(m[4], 16), note: cleanPastedNote(m[5]) });
+      rows.push({ byte: parseInt(m[4], 16), note: cleanCanonicalNote(m[5]) });
       continue;
     }
     m = BIN_PAIR_ROW_RE.exec(line);
@@ -122,7 +129,7 @@ function parsePasteSlice(text) {
       }
     }
     // Check if the line is a pure multi-byte hex/bin list (e.g., "00 1A 2B FF")
-    const stripped = line.replace(/(?:--|\/\/|#).*$/, '').trim();
+    const stripped = line.replace(/(?:--|\/\/|#|;).*$/, '').trim();
     const tokens = stripped.split(/[\s,]+/).filter(Boolean);
     if (tokens.length > 1 && tokens.every(tok => parseByteToken(tok) >= 0)) {
       for (const tok of tokens) {
@@ -241,10 +248,14 @@ export function createRomWindows({ onChange }) {
       win.selClearBtn.hidden = false;
       setText(win.selClearBtn, `已选 ${range.count} 行 ×`);
       setText(win.copyBtn, `复制(${range.count}行)`);
+      setText(win.insertBtn, `插入(${range.count}行)`);
+      setText(win.deleteBtn, `删除(${range.count}行)`);
       setText(win.clearBtn, `清零(${range.count}行)`);
     } else {
       win.selClearBtn.hidden = true;
       setText(win.copyBtn, '复制');
+      setText(win.insertBtn, '插入行');
+      setText(win.deleteBtn, '删除行');
       setText(win.clearBtn, '清零');
     }
   }
@@ -407,6 +418,8 @@ function syncRowBits(row, byte) {
         <button type="button" class="rom-select-all">全选</button>
         <button type="button" class="rom-copy">复制</button>
         <button type="button" class="rom-paste">粘贴</button>
+        <button type="button" class="rom-insert" title="在选中行前插入空行，后续行下移">插入行</button>
+        <button type="button" class="rom-delete" title="删除选中行，后续行上移">删除行</button>
         <button type="button" class="rom-clear">清零</button>
         <button type="button" class="rom-sel-clear" hidden title="取消行选择"></button>
         <span class="rom-status" role="status"></span>
@@ -505,6 +518,8 @@ function syncRowBits(row, byte) {
       selectAllBtn: find('.rom-select-all'),
       copyBtn: find('.rom-copy'),
       pasteBtn: find('.rom-paste'),
+      insertBtn: find('.rom-insert'),
+      deleteBtn: find('.rom-delete'),
       clearBtn: find('.rom-clear'),
       selClearBtn: find('.rom-sel-clear'),
       status: find('.rom-status'),
@@ -592,6 +607,36 @@ function syncRowBits(row, byte) {
       if (onChange && onChange(id, { data: nextData, notes: normalized })) {
         setSelection(win, start, start + count - 1);
         showStatus(win, `已粘贴 ${count} 行`);
+      }
+    }
+
+    function insertRows() {
+      if (!win.editable) return;
+      const range = selectedRange(win);
+      if (!range) {
+        showStatus(win, '请先点击地址选中行');
+        return;
+      }
+      const res = insertRomRows(win.data, win.notes, range.start, range.count);
+      if (res.inserted <= 0) return;
+      if (onChange && onChange(id, { data: res.data, notes: res.notes })) {
+        setSelection(win, range.start, range.start + res.inserted - 1);
+        showStatus(win, res.droppedNonEmpty ? `已插入 ${res.inserted} 行（末尾溢出已丢弃）` : `已插入 ${res.inserted} 行`);
+      }
+    }
+
+    function deleteRows() {
+      if (!win.editable) return;
+      const range = selectedRange(win);
+      if (!range) {
+        showStatus(win, '请先点击地址选中行');
+        return;
+      }
+      const res = deleteRomRows(win.data, win.notes, range.start, range.count);
+      if (res.deleted <= 0) return;
+      if (onChange && onChange(id, { data: res.data, notes: res.notes })) {
+        setSelection(win, range.start, range.start);
+        showStatus(win, `已删除 ${res.deleted} 行`);
       }
     }
 
@@ -819,6 +864,8 @@ function syncRowBits(row, byte) {
     });
     win.copyBtn.addEventListener('click', copyRows);
     win.pasteBtn.addEventListener('click', () => { void pasteRows(); });
+    win.insertBtn.addEventListener('click', insertRows);
+    win.deleteBtn.addEventListener('click', deleteRows);
     win.clearBtn.addEventListener('click', clearRows);
     win.selClearBtn.addEventListener('click', () => clearSelection(win));
 
@@ -896,6 +943,8 @@ function syncRowBits(row, byte) {
         win.editable = isEditable;
         win.importToggleBtn.disabled = !isEditable;
         win.pasteBtn.disabled = !isEditable;
+        win.insertBtn.disabled = !isEditable;
+        win.deleteBtn.disabled = !isEditable;
         win.clearBtn.disabled = !isEditable;
         win.importApplyBtn.disabled = !isEditable;
         win.importFileBtn.disabled = !isEditable;

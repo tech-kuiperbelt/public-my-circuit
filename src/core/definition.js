@@ -1,3 +1,4 @@
+import { validMapping } from './devices.js';
 import { applyControlState, validateControlState } from './control-state.js';
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
@@ -29,6 +30,8 @@ import { validateSnapshot } from './snapshot.js';
 import { isValidIconBadge } from './definition-metadata.js';
 import { isValidToggle4Bits } from './entities.js';
 import { isValidRomData, isValidRomNotes, romBitsAt } from './rom.js';
+import { isValidToneConfig } from './tone.js';
+import { isValidBuzzerConfig } from './buzzer.js';
 
 export { ICON_BADGE_MAX_LENGTH } from './definition-metadata.js';
 
@@ -41,8 +44,9 @@ export const DEFAULT_DEFINITION_LIMITS = Object.freeze({
 
 const META_GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
 const ALL_TYPES = new Set([
-  'CONST1', 'TOGGLE', 'TOGGLE4', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'ROM',
-  'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'PLUG4', 'CUSTOM'
+  'CONST1', 'TOGGLE', 'TOGGLE4', 'GAMEPAD8', 'KEYBOARD8', 'BUTTON', 'NOT', 'AND', 'OR', 'DELAY', 'ROM',
+  'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'DISPLAY_64x32', 'DOT_MATRIX_64x32',
+  'TONE_GENERATOR', 'BUZZER', 'PLUG4', 'CUSTOM'
 ]);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
@@ -129,6 +133,9 @@ function validateCircuitShape(circuit, library) {
         typeof component.on !== 'boolean') {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.on' };
     }
+    if (component.type === 'GAMEPAD8' && !validMapping(component.mapping)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.mapping' };
+    }
     if (component.type === 'TOGGLE4' && !isValidToggle4Bits(component.bits)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.bits' };
     }
@@ -139,6 +146,12 @@ function validateCircuitShape(circuit, library) {
       if (Object.hasOwn(component, 'notes') && !isValidRomNotes(component.notes)) {
         return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.notes' };
       }
+    }
+    if (component.type === 'TONE_GENERATOR' && !isValidToneConfig(component)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.toneConfig' };
+    }
+    if (component.type === 'BUZZER' && !isValidBuzzerConfig(component)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'components.' + id + '.buzzerConfig' };
     }
     if (component.type === 'CUSTOM') {
       if (!isId(component.definitionId) || !getDefinition(library, component.definitionId)) {
@@ -496,6 +509,10 @@ function buildGraph(definition, library, built) {
     const owner = pinOwner.get(driver.componentId + ':' + driver.pinId);
     if (owner) return { kind: 'node', node: owner.node, pin: owner.pin };
     const source = definition.circuit.components[driver.componentId];
+    // Definition-level SAT starts with released controls and an empty FIFO.
+    if (source && (source.type === 'GAMEPAD8' || source.type === 'KEYBOARD8')) {
+      return { kind: 'const', value: 0 };
+    }
     if (source && source.type === 'CONST1') return { kind: 'const', value: 1 };
     if (source && source.type === 'TOGGLE') return { kind: 'const', value: source.on ? 1 : 0 };
     if (source && source.type === 'TOGGLE4') {
@@ -1208,7 +1225,7 @@ export function validateOperationPanel(panel, circuit) {
   const ids = new Set(), cells = new Set();
   for (const item of panel.items) {
     const c = circuit?.components?.[item?.componentId];
-    if (!c || !['TOGGLE', 'TOGGLE4', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'CUSTOM'].includes(c.type) || ids.has(c.id) ||
+    if (!c || !['TOGGLE', 'TOGGLE4', 'GAMEPAD8', 'KEYBOARD8', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'BUZZER', 'CUSTOM'].includes(c.type) || ids.has(c.id) ||
         !Number.isSafeInteger(item.row) || item.row < 0 || !Number.isSafeInteger(item.column) || item.column < 0 || item.column >= panel.columns) return false;
     const key = item.row + ':' + item.column;
     if (cells.has(key)) return false;

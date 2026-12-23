@@ -1,3 +1,4 @@
+import { isDisplayType } from '../core/display.js';
 // Browser UI preference only; never part of the circuit, Definition Schema, or Session.
 import { customItemKey, itemKey } from './component-inventory.js';
 
@@ -19,6 +20,9 @@ const KNOWN_ACTIONS = new Set([
   'clock-mode',
   'clock-period',
   'edit-rom',
+  'view-display',
+  'configure-tone',
+  'configure-buzzer',
   'edit-label',
   'copy',
   'rotate-left',
@@ -35,7 +39,10 @@ export function supportsDoubleClickAction(type) {
 export function defaultDoubleClickAction(type) {
   if (type === 'CUSTOM') return 'details';
   if (type === 'CLOCK') return 'clock-period';
+  if (isDisplayType(type)) return 'view-display';
   if (type === 'ROM') return 'edit-rom';
+  if (type === 'TONE_GENERATOR') return 'configure-tone';
+  if (type === 'BUZZER') return 'configure-buzzer';
   return 'none';
 }
 
@@ -52,8 +59,14 @@ export function doubleClickActionOptions(type, options) {
   } else if (type === 'CLOCK') {
     list.push({ id: 'clock-mode', label: '自动/手动' });
     list.push({ id: 'clock-period', label: '设置周期…' });
+  } else if (isDisplayType(type)) {
+    list.push({ id: 'view-display', label: '查看显示器…' });
   } else if (type === 'ROM') {
     list.push({ id: 'edit-rom', label: '编辑 ROM…' });
+  } else if (type === 'TONE_GENERATOR') {
+    list.push({ id: 'configure-tone', label: '声音设置…' });
+  } else if (type === 'BUZZER') {
+    list.push({ id: 'configure-buzzer', label: '蜂鸣器设置…' });
   }
   for (const item of COMMON_ACTION_OPTIONS) {
     list.push({ id: item.id, label: item.label });

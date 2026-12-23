@@ -1,0 +1,192 @@
+// Tone Generator 非模态可拖拽属性浮窗（基础设置 + 外部控制只读联动 + 试听）。
+import { TONE_DEFAULT_CONFIG, TONE_PRESETS, decodeToneState } from '../core/tone.js';
+import { createFloatingWindows, bindAutoplayNotice } from './floating-window.js';
+
+const STYLE = `
+.tone-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
+.tone-window{position:absolute;pointer-events:auto;width:272px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:13px/1.4 system-ui,sans-serif}
+.tone-window header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
+.tone-window header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.tone-window header button{background:transparent;border:0;color:inherit;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;border-radius:4px}
+.tone-window header button:hover{background:rgba(255,255,255,0.12)}
+.tone-window .tone-section{padding:8px 12px;border-top:1px solid #2b3a4a}
+.tone-window .tone-section:first-of-type{border-top:0}
+.tone-window .tone-section-title{font-size:11px;font-weight:600;color:#8fa6bc;letter-spacing:0.04em;margin:0 0 6px}
+.tone-window .tone-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
+.tone-window .tone-row label{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;cursor:pointer}
+.tone-window .tone-row-label{white-space:nowrap;color:#cfdbe6}
+.tone-window select,.tone-window button.tone-preview{font:inherit;color:inherit;border-radius:5px;border:1px solid #586674;background:#293746}
+.tone-window select{flex:1;min-width:0;padding:4px 6px;background:#101820}
+.tone-window input[type=range]{flex:1;min-width:0;accent-color:#7fd1ff}
+.tone-window input[type=checkbox]{width:15px;height:15px;accent-color:#7fd1ff;cursor:pointer}
+.tone-window output{min-width:56px;text-align:right;color:#d2e6ff;font:600 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.tone-window button.tone-preview{width:100%;margin-top:6px;padding:6px 10px;background:#226854;border-color:#459f81;color:#fff;cursor:pointer;font-weight:600}
+.tone-window button.tone-preview:hover:enabled{filter:brightness(1.18)}
+.tone-window :disabled{opacity:.55;cursor:default}
+.tone-window .tone-ext-badge{font-size:11px;color:#ffd166;background:#2e2a1b;border:1px solid #6b5b2a;border-radius:4px;padding:1px 5px;white-space:nowrap}
+.tone-window .tone-ext-badge[hidden]{display:none}
+.tone-window .tone-autoplay-notice{margin:0 12px 10px;padding:6px 8px;border-radius:5px;background:#3a2d14;border:1px solid #8a6d2b;color:#ffe29a;font-size:12px}
+.tone-window .tone-autoplay-notice[hidden]{display:none}
+`;
+
+function setText(node, value) {
+  const next = String(value);
+  if (node.textContent !== next) node.textContent = next;
+}
+
+function buildToneOptionsMarkup() {
+  return TONE_PRESETS.map(preset =>
+    `<option value="${preset.id}">${preset.id} ${preset.name}</option>`
+  ).join('');
+}
+
+export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
+  const { open, close, closeAll, windows, setHidden } =
+    createFloatingWindows('tone-windows', STYLE, create);
+
+  function create(id) {
+    const element = document.createElement('section');
+    element.className = 'tone-window';
+    element.dataset.toneId = id;
+    element.setAttribute('role', 'dialog');
+    element.setAttribute('aria-modal', 'false');
+    element.innerHTML = `
+      <header><strong>Tone Generator</strong><button type="button" aria-label="关闭">×</button></header>
+      <div class="tone-section">
+        <div class="tone-section-title">基础设置</div>
+        <div class="tone-row">
+          <span class="tone-row-label">音色</span>
+          <select data-role="tone" aria-label="音色">${buildToneOptionsMarkup()}</select>
+          <span class="tone-ext-badge" data-role="tone-ext-badge" hidden>外部</span>
+        </div>
+        <div class="tone-row">
+          <span class="tone-row-label">音量</span>
+          <input type="range" min="0" max="100" step="1" value="${TONE_DEFAULT_CONFIG.volume}" data-role="volume" aria-label="音量">
+          <output data-role="volume-out">${TONE_DEFAULT_CONFIG.volume}%</output>
+        </div>
+        <div class="tone-row">
+          <label><span class="tone-row-label">静音</span><input type="checkbox" data-role="muted"></label>
+        </div>
+        <button type="button" class="tone-preview" data-role="preview">试听 (C4)</button>
+      </div>
+      <div class="tone-section">
+        <div class="tone-section-title">外部控制</div>
+        <div class="tone-row">
+          <label><span class="tone-row-label">外部音色控制</span><input type="checkbox" data-role="external-tone"></label>
+        </div>
+        <div class="tone-row">
+          <label><span class="tone-row-label">外部音量控制</span><input type="checkbox" data-role="external-volume"></label>
+        </div>
+      </div>
+      <div class="tone-autoplay-notice" data-role="autoplay-notice" role="status" hidden>点击页面任意位置启用音频</div>`;
+
+    const find = selector => element.querySelector(selector);
+    const win = {
+      id,
+      element,
+      title: find('header strong'),
+      toneSelect: find('[data-role="tone"]'),
+      toneExtBadge: find('[data-role="tone-ext-badge"]'),
+      volumeRange: find('[data-role="volume"]'),
+      volumeOut: find('[data-role="volume-out"]'),
+      mutedInput: find('[data-role="muted"]'),
+      previewBtn: find('[data-role="preview"]'),
+      extToneInput: find('[data-role="external-tone"]'),
+      extVolumeInput: find('[data-role="external-volume"]'),
+      autoplayNotice: find('[data-role="autoplay-notice"]')
+    };
+
+    find('header button').addEventListener('click', () => close(id));
+
+    win.toneSelect.addEventListener('change', () => {
+      if (win.toneSelect.disabled || !onConfig) return;
+      onConfig(id, { tone: Number(win.toneSelect.value) });
+    });
+
+    win.volumeRange.addEventListener('input', () => {
+      if (win.volumeRange.disabled || !onConfig) return;
+      const vol = Number(win.volumeRange.value);
+      setText(win.volumeOut, vol + '%');
+      onConfig(id, { volume: vol });
+    });
+
+    win.mutedInput.addEventListener('change', () => {
+      if (win.mutedInput.disabled || !onConfig) return;
+      onConfig(id, { muted: win.mutedInput.checked });
+    });
+
+    win.extToneInput.addEventListener('change', () => {
+      if (win.extToneInput.disabled || !onConfig) return;
+      onConfig(id, { externalTone: win.extToneInput.checked });
+    });
+
+    win.extVolumeInput.addEventListener('change', () => {
+      if (win.extVolumeInput.disabled || !onConfig) return;
+      onConfig(id, { externalVolume: win.extVolumeInput.checked });
+    });
+
+    win.previewBtn.addEventListener('click', () => {
+      if (onPreview) onPreview(id);
+    });
+
+    win.syncAutoplayNotice = bindAutoplayNotice(win, audioEngine);
+    return win;
+  }
+
+  function sync(state, evaluation, options) {
+    const opts = typeof options === 'boolean' ? { editable: options, hidden: false } : (options || {});
+    const editable = opts.editable !== false;
+    const shouldHide = Boolean(opts.hidden) || !state;
+    setHidden(shouldHide);
+    if (shouldHide) return;
+
+    for (const [id, win] of windows) {
+      const component = state.components && state.components[id];
+      if (!component || component.type !== 'TONE_GENERATOR') {
+        close(id);
+        continue;
+      }
+
+      const labelText = component.label && component.label.text ? component.label.text : '';
+      const title = labelText || 'Tone Generator';
+      if (win.title.textContent !== title) {
+        win.title.textContent = title;
+        win.element.setAttribute('aria-label', title);
+      }
+
+      const decoded = decodeToneState(component, evaluation && evaluation.pinValue, id);
+      const extTone = Boolean(component.externalTone);
+      const extVolume = Boolean(component.externalVolume);
+
+      win.toneSelect.disabled = !editable || extTone;
+      const targetTone = String(extTone ? decoded.externalToneValue : decoded.tone);
+      if (win.toneSelect.value !== targetTone) {
+        win.toneSelect.value = targetTone;
+      }
+      win.toneExtBadge.hidden = !extTone;
+
+      win.volumeRange.disabled = !editable || extVolume;
+      const targetVol = String(extVolume ? decoded.volumePercent : (Number.isInteger(component.volume) ? component.volume : TONE_DEFAULT_CONFIG.volume));
+      if (win.volumeRange.value !== targetVol) {
+        win.volumeRange.value = targetVol;
+      }
+      const volText = extVolume
+        ? `${decoded.externalVolumeValue}/15 (${decoded.volumePercent}%)`
+        : `${targetVol}%`;
+      setText(win.volumeOut, volText);
+
+      win.mutedInput.disabled = !editable;
+      win.mutedInput.checked = Boolean(component.muted);
+
+      win.extToneInput.disabled = !editable;
+      win.extToneInput.checked = extTone;
+
+      win.extVolumeInput.disabled = !editable;
+      win.extVolumeInput.checked = extVolume;
+
+      win.syncAutoplayNotice();
+    }
+  }
+
+  return { open, close, closeAll, sync };
+}

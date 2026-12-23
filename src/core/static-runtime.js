@@ -29,7 +29,7 @@ export function commitResult(result, currentEvaluation, limits) {
   if (!result.state) {
     return { ok: false, reason: REASONS.ILLEGAL_GEOMETRY };
   }
-  if (Object.values(result.state.components).some(component => component.type === 'TOGGLE4' || component.type === 'ROM')) {
+  if (Object.values(result.state.components).some(component => ['TOGGLE4', 'ROM', 'GAMEPAD8', 'KEYBOARD8'].includes(component.type))) {
     return { ok: false, reason: REASONS.UNSUPPORTED_COMPONENT };
   }
 

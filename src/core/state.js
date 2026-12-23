@@ -1,3 +1,4 @@
+import { DEFAULT_MAPPING } from './devices.js';
 // 状态模型：最小可变的组件/电线/分组框容器；不做几何或拓扑校验（校验在 validate.js）。
 import {
   CLOCK_DEFAULT_PERIOD,
@@ -8,6 +9,13 @@ import {
   FRAME_DEFAULT_LABEL
 } from './entities.js';
 import { ROM_DEFAULT_DATA, isValidRomData, normalizeRomNotes } from './rom.js';
+import { TONE_DEFAULT_CONFIG, isValidToneIndex, isValidToneVolume } from './tone.js';
+import {
+  BUZZER_DEFAULT_CONFIG,
+  isValidBuzzerFrequency,
+  isValidBuzzerVolume,
+  isValidBuzzerWaveform
+} from './buzzer.js';
 
 export function createState() {
   return {
@@ -44,6 +52,9 @@ export function addComponent(state, type, cx, cy, opts) {
   if (type === 'TOGGLE' || type === 'BUTTON') {
     component.on = Boolean(options.on);
   }
+  if (type === 'GAMEPAD8') {
+    component.mapping = (options.mapping ?? DEFAULT_MAPPING).slice();
+  }
   if (type === 'TOGGLE4') {
     component.bits = Array.from({ length: 4 }, (_, index) => Boolean(options.bits && options.bits[index]));
   }
@@ -57,6 +68,31 @@ export function addComponent(state, type, cx, cy, opts) {
     component.data = isValidRomData(options.data) ? options.data : ROM_DEFAULT_DATA;
     const notes = normalizeRomNotes(options.notes);
     if (notes) component.notes = notes;
+  }
+  if (type === 'TONE_GENERATOR') {
+    component.tone = isValidToneIndex(options.tone) ? options.tone : TONE_DEFAULT_CONFIG.tone;
+    component.volume = isValidToneVolume(options.volume) ? options.volume : TONE_DEFAULT_CONFIG.volume;
+    component.muted = typeof options.muted === 'boolean' ? options.muted : TONE_DEFAULT_CONFIG.muted;
+    component.externalTone = typeof options.externalTone === 'boolean'
+      ? options.externalTone
+      : TONE_DEFAULT_CONFIG.externalTone;
+    component.externalVolume = typeof options.externalVolume === 'boolean'
+      ? options.externalVolume
+      : TONE_DEFAULT_CONFIG.externalVolume;
+  }
+  if (type === 'BUZZER') {
+    component.frequency = isValidBuzzerFrequency(options.frequency)
+      ? options.frequency
+      : BUZZER_DEFAULT_CONFIG.frequency;
+    component.volume = isValidBuzzerVolume(options.volume)
+      ? options.volume
+      : BUZZER_DEFAULT_CONFIG.volume;
+    component.waveform = isValidBuzzerWaveform(options.waveform)
+      ? options.waveform
+      : BUZZER_DEFAULT_CONFIG.waveform;
+    component.muted = typeof options.muted === 'boolean'
+      ? options.muted
+      : BUZZER_DEFAULT_CONFIG.muted;
   }
   if (options.label) component.label = JSON.parse(JSON.stringify(options.label));
   state.components[id] = component;

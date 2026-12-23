@@ -144,7 +144,8 @@ export function packInternalEntry(entry, definitions) {
     }
     const def = getDefinition(definitions, expectedDefId);
     const schema = def ? getDefinitionCompactSchema(def, definitions) : null;
-    if (!schema) {
+    // bit-dfs-v1 无显存和寄存器字段，任一后代有屏幕则整个实例回退普通脱水。
+    if (!schema || schema.displayIds.length || schema.deviceIds.length) {
       return false;
     }
     const outKeys = Object.keys(ev.componentOutput);
@@ -264,7 +265,7 @@ export function unpackInternalEntry(packed, definitions) {
     }
     const def = getDefinition(definitions, defId);
     const schema = def ? getDefinitionCompactSchema(def, definitions) : null;
-    if (!schema) {
+    if (!schema || schema.displayIds.length || schema.deviceIds.length) {
       return null;
     }
     const currentIdx = nodeIndex;

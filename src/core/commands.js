@@ -1,10 +1,17 @@
 // 职责：编辑命令管线（命令 → 校验 → 应用 → 重算 → 渲染）。
 // 每个命令先深拷贝 state，在副本上修改并校验；失败只返回原因，绝不触碰入参。
+import { validMapping } from './devices.js';
 import { addComponent, removeComponent, addWire, addFrame } from './state.js';
 import {
   FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
 import { isValidRomData, isValidRomNotes } from './rom.js';
+import { isValidToneIndex, isValidToneVolume } from './tone.js';
+import {
+  isValidBuzzerFrequency,
+  isValidBuzzerVolume,
+  isValidBuzzerWaveform
+} from './buzzer.js';
 import { normalizeClockPeriod, resetClockValues } from './clock.js';
 import { REASONS } from './reasons.js';
 import { copyGrid, copySourceOrigin } from './copy-layout.js';
@@ -214,6 +221,9 @@ function normalizeRotation(value) {
 export function placeComponent(state, type, cx, cy, options) {
   const opts = options || {};
   const draft = clone(state);
+  if (type === 'GAMEPAD8' && opts.mapping !== undefined && !validMapping(opts.mapping)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
   const check = checkPlacement(draft, type, cx, cy, opts);
   if (!check.ok) {
     return reject(check.reason);
@@ -403,6 +413,20 @@ export function removeSelectionCommand(state, componentIds, wireIds, frameIds) {
 // 复制选中的元件布局：只复制元件（不复制导线），目标块必须完全放得下。
 // 旧接口仅做几何预检；自动接线后的校验由命令执行，预检通过不保证提交成功。
 // snapshot: [{ type, definitionId?, cx, cy, rotation, on }]
+// 复制实例只继承手柄配置，开关和按钮等运行控制仍按既有规则冷启。
+function copiedMappings(controls) {
+  if (!controls) return undefined;
+  const sources = {}, children = {};
+  for (const [id, value] of Object.entries(controls.sources)) {
+    if (validMapping(value)) sources[id] = value.slice();
+  }
+  for (const [id, child] of Object.entries(controls.children)) {
+    const nested = copiedMappings(child);
+    if (nested) children[id] = nested;
+  }
+  return Object.keys(sources).length || Object.keys(children).length ? {sources, children} : undefined;
+}
+
 export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, definitionOptions = {}) {
   if (
     !Array.isArray(snapshot) ||
@@ -428,13 +452,22 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       cy: item.cy + dy,
       rotation: item.rotation || 0,
       on: item.on,
+      mapping: item.mapping?.slice(),
+      deviceOverrides: copiedMappings(item.controlState),
       bits: item.bits && item.bits.slice(),
       data: item.data,
       notes: item.notes && clone(item.notes),
       label: item.label && clone(item.label),
       period: item.period,
       mode: item.mode,
-      runCycles: item.runCycles
+      runCycles: item.runCycles,
+      tone: item.tone,
+      volume: item.volume,
+      muted: item.muted,
+      externalTone: item.externalTone,
+      externalVolume: item.externalVolume,
+      frequency: item.frequency,
+      waveform: item.waveform
     };
   });
 
@@ -530,16 +563,25 @@ function addCopiedComponents(draft, targets) {
     const id = addComponent(draft, target.type, target.cx, target.cy, {
       rotation: target.rotation,
       on: target.on,
+      mapping: target.mapping?.slice(),
       bits: target.bits,
       data: target.data,
       notes: target.notes,
       label: target.label,
       period: target.period,
       mode: target.mode,
-      runCycles: target.runCycles
+      runCycles: target.runCycles,
+      tone: target.tone,
+      volume: target.volume,
+      muted: target.muted,
+      externalTone: target.externalTone,
+      externalVolume: target.externalVolume,
+      frequency: target.frequency,
+      waveform: target.waveform
     });
     if (target.type === 'CUSTOM') {
       draft.components[id].definitionId = target.definitionId;
+      if (target.deviceOverrides) draft.components[id].controlState = target.deviceOverrides;
     }
     ids.push(id);
   }
@@ -981,6 +1023,54 @@ export function setRomContentCommand(state, id, patch) {
   return { ok: true, state: draft };
 }
 
+const isBoolean = value => typeof value === 'boolean';
+
+const TONE_CONFIG_VALIDATORS = {
+  tone: isValidToneIndex,
+  volume: isValidToneVolume,
+  muted: isBoolean,
+  externalTone: isBoolean,
+  externalVolume: isBoolean
+};
+
+const BUZZER_CONFIG_VALIDATORS = {
+  frequency: isValidBuzzerFrequency,
+  volume: isValidBuzzerVolume,
+  waveform: isValidBuzzerWaveform,
+  muted: isBoolean
+};
+
+function setAudioConfig(state, id, patch, type, validators) {
+  const component = state && state.components && state.components[id];
+  if (!component || component.type !== type ||
+      !patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const keys = Object.keys(patch);
+  if (!keys.length || keys.some(key => !Object.hasOwn(validators, key))) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  // 仅写入白名单内通过校验的自有字段，包括不可枚举的配置项。
+  const changes = {};
+  for (const [key, validate] of Object.entries(validators)) {
+    if (!Object.hasOwn(patch, key)) continue;
+    const value = patch[key];
+    if (!validate(value)) return reject(REASONS.ILLEGAL_GEOMETRY);
+    changes[key] = value;
+  }
+  const draft = clone(state);
+  Object.assign(draft.components[id], changes);
+  // 纯配置修改不改变拓扑与管脚，不影响 L2 求值结果，仅由 L3 同步音频与重绘。
+  return { ok: true, state: draft, geometryOnly: true };
+}
+
+export function setToneConfigCommand(state, id, patch) {
+  return setAudioConfig(state, id, patch, 'TONE_GENERATOR', TONE_CONFIG_VALIDATORS);
+}
+
+export function setBuzzerConfigCommand(state, id, patch) {
+  return setAudioConfig(state, id, patch, 'BUZZER', BUZZER_CONFIG_VALIDATORS);
+}
 
 function wirePassesThroughPoint(wire, point) {
   const points = (wire && wire.points) || [];
@@ -2945,15 +3035,28 @@ function translateTwistsOnSegment(twists, points, segmentIndex, axis, delta) {
   if (!Array.isArray(twists) || twists.length === 0) return twists;
   const a = points[segmentIndex];
   const b = points[segmentIndex + 1];
-  return twists.map(function (twist) {
-    if (!pointStrictlyInsideStraightSegment([a, b], twist)) {
-      return { x: twist.x, y: twist.y };
-    }
-    return {
-      x: twist.x + (axis === 'x' ? delta : 0),
-      y: twist.y + (axis === 'y' ? delta : 0)
-    };
+  const translated = twists.map(twist => {
+    const next = { x: twist.x, y: twist.y };
+    if (pointStrictlyInsideStraightSegment([a, b], twist)) next[axis] += delta;
+    return next;
   });
+
+  // 拖动横段也会改变相邻竖段的长度和方向（反之亦然）。
+  // 从未移动的一端量距离，翻转时镜像；缩短时给后续交叉格留出空间。
+  for (const [anchor, bend] of [[points[segmentIndex - 1], a], [points[segmentIndex + 2], b]]) {
+    if (!anchor) continue;
+    const adjacent = translated.filter(t => pointStrictlyInsideStraightSegment([anchor, bend], t));
+    if (!adjacent.length) continue;
+    const span = bend[axis] + delta - anchor[axis];
+    if (Math.abs(span) < (adjacent.length + 1) * WIRE_GRID) continue;
+    const distance = t => Math.abs(t[axis] - anchor[axis]);
+    adjacent.sort((x, y) => distance(x) - distance(y));
+    adjacent.forEach((t, i) => {
+      const limit = Math.abs(span) - (adjacent.length - i) * WIRE_GRID;
+      t[axis] = anchor[axis] + Math.sign(span) * Math.min(distance(t), limit);
+    });
+  }
+  return translated;
 }
 
 function junctionAt(end, point) {

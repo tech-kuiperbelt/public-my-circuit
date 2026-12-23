@@ -3,16 +3,18 @@ import { getDefinition } from '../core/definition-source.js';
 
 export const OPERATION_PANEL_DEFAULT_COLUMNS = 2;
 export const OPERATION_PANEL_TYPES = new Set([
-  'TOGGLE', 'TOGGLE4', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY'
+  'TOGGLE', 'GAMEPAD8', 'KEYBOARD8', 'TOGGLE4', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'BUZZER'
 ]);
 const TYPE_LABELS = {
+  GAMEPAD8: '游戏手柄', KEYBOARD8: '键盘',
   TOGGLE: '开关',
   TOGGLE4: '四路开关',
   BUTTON: '按钮',
   LAMP: '指示灯',
   LAMP4: '四路指示灯',
   '7SEG_DISPLAY': '七段数码管',
-  HEX_DISPLAY: '十六进制数码管'
+  HEX_DISPLAY: '十六进制数码管',
+  BUZZER: '蜂鸣器'
 };
 
 function validColumns(value) {

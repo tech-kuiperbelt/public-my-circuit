@@ -154,7 +154,7 @@ export function createDialog(root) {
         confirmButton.focus();
       }
     } else {
-      cancelButton.focus();
+      (cancelButton.hidden ? confirmButton : cancelButton).focus();
     }
     return new Promise(function (resolve) {
       resolveCurrent = resolve;

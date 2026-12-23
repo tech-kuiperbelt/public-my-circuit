@@ -2,6 +2,7 @@
 // Pure L2 module: no DOM, no L3 imports, no runtime simulation state.
 import { PLUG4_TYPE, componentPins, isPassivePin } from './geometry.js';
 import { buildNets } from './nets.js';
+import { isDisplayType } from './display.js';
 import {
   bindingNetId,
   definitionBuilt,
@@ -12,7 +13,7 @@ import {
 import { sealEvaluation } from './readonly-evaluation.js';
 import { netConnectionSignature } from './topology-signature.js';
 
-const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM']);
+const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'KEYBOARD8']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const bit = value => value === 1 ? 1 : 0;
 
@@ -82,6 +83,8 @@ export function compileDefinitionTopology(definition, definitions) {
   const staticInputConnections = {};
   const outIds = [];
   const lampIds = [];
+  const displayIds = [];
+  const deviceIds = [];
   const pinKeys = [];
   const customChildren = [];
   const customIds = [];
@@ -143,6 +146,21 @@ export function compileDefinitionTopology(definition, definitions) {
       customSpecById.set(id, spec);
       continue;
     }
+    if (component.type === 'GAMEPAD8' || component.type === 'KEYBOARD8') {
+      deviceIds.push(id);
+      const keyboard = component.type === 'KEYBOARD8';
+      const inKeys = keyboard ? [id + ':ack', id + ':clr'] : [];
+      for (const key of inKeys) {
+        staticInputDrivers[key] = null;
+        staticInputConnections[key] = null;
+      }
+      const outKeys = Array.from({ length: 8 }, (_, i) => id + ':d' + i);
+      if (keyboard) outKeys.push(id + ':ready');
+      const spec = { id, type: component.type, kind: keyboard ? 'keyboard' : 'gamepad', inKeys, outKeys };
+      componentSpecs.push(spec);
+      if (keyboard) gateSpecById.set(id, spec);
+      continue;
+    }
     if (component.type === 'TOGGLE4') {
       hasToggle4 = true;
       componentSpecs.push({
@@ -190,7 +208,10 @@ export function compileDefinitionTopology(definition, definitions) {
     if (component.type === 'LAMP') {
       lampIds.push(id);
       componentSpecs.push({ id, kind: 'lamp', type: 'LAMP', inKey: id + ':in' });
-    } else if (component.type === 'LAMP4' || component.type === '7SEG_DISPLAY' || component.type === 'HEX_DISPLAY') {
+    } else if (component.type === 'LAMP4' || component.type === '7SEG_DISPLAY' ||
+               component.type === 'HEX_DISPLAY' || component.type === 'TONE_GENERATOR' ||
+               component.type === 'BUZZER' || isDisplayType(component.type)) {
+      if (isDisplayType(component.type)) displayIds.push(id);
       componentSpecs.push({ id, kind: 'observer', type: component.type, inKeys });
     } else if (GATES.has(component.type)) {
       outIds.push(id);
@@ -304,6 +325,8 @@ export function compileDefinitionTopology(definition, definitions) {
     hasRom,
     outIds,
     lampIds,
+    displayIds,
+    deviceIds,
     pinKeys,
     netIds,
     customChildren,
@@ -341,6 +364,8 @@ export function getDefinitionCompactSchema(definition, definitions) {
   return {
     outIds: compiled.outIds,
     lampIds: compiled.lampIds,
+    displayIds: compiled.displayIds,
+    deviceIds: compiled.deviceIds,
     pinKeys: compiled.pinKeys,
     netIds: compiled.netIds,
     customChildren: compiled.customChildren,

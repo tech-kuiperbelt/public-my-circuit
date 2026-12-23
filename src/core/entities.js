@@ -2,7 +2,7 @@
 export const ENTITY_TYPES = Object.freeze([
   'CONST1',
   'TOGGLE',
-  'TOGGLE4',
+  'GAMEPAD8', 'KEYBOARD8', 'TOGGLE4',
   'BUTTON',
   'CLOCK',
   'NOT',
@@ -12,8 +12,12 @@ export const ENTITY_TYPES = Object.freeze([
   'LAMP4',
   '7SEG_DISPLAY',
   'HEX_DISPLAY',
+  'DISPLAY_64x32',
+  'DOT_MATRIX_64x32',
   'PLUG4',
-  'ROM'
+  'ROM',
+  'TONE_GENERATOR',
+  'BUZZER'
 ]);
 
 export const FOOTPRINT = Object.freeze({ width: 1, height: 1 });

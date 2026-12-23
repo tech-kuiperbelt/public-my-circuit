@@ -1,3 +1,4 @@
+import { displayObserver } from './display-observation.js';
 // 封装草稿的纯数据操作；不依赖 DOM 或应用实例。
 import { CELL, componentBounds, componentPins, pinOutwardSide, pinWorld, slotCount, slotOffset } from "../core/geometry.js";
 import { evaluateDynamic } from "../core/dynamic.js";
@@ -163,6 +164,7 @@ export function draftRuntimeOptions(draft) {
   const inputs = draft.ports.filter(port => port.direction === 'in');
   const paused = pausedDraftInputs(draft, cachedDraftRuntime(draft), inputs);
   return {
+    displayObserver,
     definitions: draft.library,
     includeBarePins: true,
     externalInputs: inputs.filter(port => !paused[port.id]).map(port => ({
@@ -303,6 +305,34 @@ export function draftPortAnnotations(draft) {
 }
 
 export const PORT_NAME_MAX_LENGTH = 40;
+export const DEFINITION_NAME_MAX_LENGTH = 60;
+
+export function suggestCopiedDefinitionName(sourceName, library) {
+  const existing = new Set();
+  for (const definition of Object.values(library?.definitions || {})) {
+    if (definition && typeof definition.name === 'string') {
+      existing.add(definition.name);
+    }
+  }
+  const trimmed = typeof sourceName === 'string' ? sourceName.trim() : '';
+  const raw = trimmed || '新元件';
+  const match = /^(.+)\.(\d+)$/.exec(raw);
+  const base = match ? match[1] : raw;
+  let index = match ? Number(match[2]) + 1 : 1;
+  if (!Number.isSafeInteger(index) || index < 1) index = 1;
+  while (true) {
+    const suffix = '.' + index;
+    const maxBaseLen = Math.max(1, DEFINITION_NAME_MAX_LENGTH - suffix.length);
+    const clippedBase = base.length > maxBaseLen
+      ? base.slice(0, maxBaseLen).replace(/[\uD800-\uDBFF]$/, '').trimEnd() || base.slice(0, 1)
+      : base;
+    const candidate = clippedBase + suffix;
+    if (!existing.has(candidate) && candidate !== raw) {
+      return candidate;
+    }
+    index += 1;
+  }
+}
 
 export function suggestPortName(ports, direction, targetName) {
   for (let index = ports.length - 1; index >= 0; index -= 1) {

@@ -1,3 +1,4 @@
+import { validMapping } from './devices.js';
 import { getDefinition } from './definition-source.js';
 import { emptyControls, mergeControls, sourceControlValue, validateControlState } from './control-state.js';
 export { sourceControlValue } from './control-state.js';
@@ -29,6 +30,7 @@ export function setInstanceControl(state, instancePath, componentId, action, opt
   let value = sourceControlValue(c, scene.controlState);
   if (action.type === 'toggle' && c.type === 'TOGGLE') value = !value;
   else if (action.type === 'toggle-bit' && c.type === 'TOGGLE4' && Number.isInteger(action.bitIndex) && action.bitIndex >= 0 && action.bitIndex < 4) value[action.bitIndex] = !value[action.bitIndex];
+  else if (action.type === 'set-mapping' && c.type === 'GAMEPAD8' && validMapping(action.mapping)) value = action.mapping.slice();
   else if (action.type === 'set-button' && c.type === 'BUTTON' && typeof action.pressed === 'boolean') value = action.pressed;
   else return { ok: false, reason: 'INVALID_INSTANCE_CONTROL' };
   const next = clone(state);

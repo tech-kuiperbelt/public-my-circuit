@@ -1,0 +1,126 @@
+import { formatByteHex } from '../core/rom.js';
+import { isDisplayType } from '../core/display.js';
+import { clearDisplayHold, setDisplayMode } from './display-observation.js';
+import { drawDisplayPixels, readDisplayFrame } from './display-renderer.js';
+import { createFloatingWindows } from './floating-window.js';
+
+const STYLE = `
+.display-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
+.display-window{position:absolute;pointer-events:auto;box-sizing:border-box;width:410px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:14px sans-serif;padding:0 12px 12px}
+.display-window header,.display-window footer{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.display-window.large{width:794px}
+.display-window header{margin:0 -12px 12px;padding:6px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
+.display-window strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.display-window canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:black}
+.display-window button{cursor:pointer;font:inherit;padding:5px 8px;color:inherit;border:1px solid #586674;border-radius:5px;background:#293746}
+.display-window button:hover{filter:brightness(1.25)}
+.display-window button[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:white}
+.display-window header button{border:0;font-size:20px;padding:0 4px}
+.display-window footer{margin-top:12px;flex-wrap:wrap}
+.display-window button[data-mode]{flex:1}
+.display-window output{display:block;margin-top:10px;color:#bbd6e3;font:13px/1.55 monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.display-window .display-zoom{font-size:14px;color:#bbd6e3}
+.display-window [hidden]{display:none}
+`;
+
+function describe(frame) {
+  if (!frame.mode) {
+    if (frame.address === undefined) return '等待仿真';
+    const x = (frame.address & 7) * 8;
+    return `ADDR 0x${formatByteHex(frame.address)}   DATA 0x${formatByteHex(frame.data)}   x=${x}～${x + 7}   y=${frame.address >>> 3}\n` +
+      `WE ${frame.we}   CLK ${frame.clk}   CLR ${frame.clr}   D7 在左`;
+  }
+  const row = '行 ' + frame.row + '   OE ' + frame.enabled;
+  if (frame.mode === 'instant') return row + '   仅显示当前驱动行';
+  const coverage = `最近 32 次刷新覆盖 ${frame.refreshed} 行`;
+  if (frame.mode === 'hold') return row + '   ' + coverage;
+  return [
+    row + '   ' + coverage,
+    `DIN ${frame.din}   SCLK ${frame.sclk}   LAT ${frame.lat}   移位计数 ${frame.count}`,
+    '移位  ' + frame.shift,
+    '锁存  ' + frame.latch
+  ].join('\n');
+}
+
+export function createDisplayWindows({ onRender }) {
+  const { open, close, closeAll, windows, place } =
+    createFloatingWindows('display-windows', STYLE, create);
+
+  function create(id) {
+    const element = document.createElement('section');
+    element.className = 'display-window';
+    element.dataset.displayId = id;
+    element.setAttribute('role', 'dialog');
+    element.innerHTML = `
+      <header><strong></strong>
+        <button type="button" class="display-zoom" aria-pressed="false">放大 2×</button>
+        <button type="button" class="display-close" aria-label="关闭">×</button>
+      </header>
+      <canvas width="384" height="192" aria-label="64×32 黑白显示器"></canvas>
+      <footer aria-label="观察模式">
+        <button type="button" data-mode="hold">暂留</button>
+        <button type="button" data-mode="instant">瞬时</button>
+        <button type="button" data-mode="debug">调试</button>
+        <button type="button" class="display-clear">清除残影</button>
+      </footer>
+      <output></output>`;
+    const find = selector => element.querySelector(selector);
+    const win = {
+      element, title: find('strong'), output: find('output'), controls: find('footer'),
+      modes: element.querySelectorAll('[data-mode]'), ctx: find('canvas').getContext('2d')
+    };
+    for (const button of win.modes) {
+      button.addEventListener('click', () => {
+        setDisplayMode(win.evaluation, id, button.dataset.mode);
+        onRender();
+      });
+    }
+    find('.display-clear').addEventListener('click', () => {
+      clearDisplayHold(win.evaluation, id);
+      onRender();
+    });
+    find('.display-close').addEventListener('click', () => close(id));
+    const zoom = find('.display-zoom');
+    zoom.addEventListener('click', () => {
+      const large = element.classList.toggle('large');
+      zoom.setAttribute('aria-pressed', String(large));
+      zoom.textContent = large ? '还原 1×' : '放大 2×';
+      win.ctx.canvas.width = large ? 768 : 384;
+      win.ctx.canvas.height = large ? 384 : 192;
+      place(win);
+      onRender();
+    });
+    element.addEventListener('keydown', event => {
+      if (event.key === 'Escape') close(id);
+    });
+    return win;
+  }
+
+  function sync(state, evaluation) {
+    for (const [id, win] of windows) {
+      const component = state?.components[id];
+      if (!isDisplayType(component?.type)) { close(id); continue; }
+      win.evaluation = evaluation;
+      const frame = readDisplayFrame(component, evaluation);
+      const title = (component.type === 'DISPLAY_64x32' ? '显存屏' : '裸点阵') + ' · ' + (component.label?.text || id);
+      if (title !== win.title.textContent) {
+        win.title.textContent = title;
+        win.element.setAttribute('aria-label', title);
+      }
+      drawDisplayPixels(win.ctx, component, frame, 0, 0, win.ctx.canvas.width, win.ctx.canvas.height);
+      const detail = describe(frame);
+      if (detail !== win.output.textContent) win.output.textContent = detail;
+      if (win.mode !== frame.mode || !win.initialized) {
+        win.controls.hidden = !frame.mode;
+        for (const button of win.modes) {
+          button.setAttribute('aria-pressed', String(button.dataset.mode === frame.mode));
+        }
+        win.initialized = true;
+        win.mode = frame.mode;
+        place(win);
+      }
+    }
+  }
+
+  return { open, sync, closeAll };
+}

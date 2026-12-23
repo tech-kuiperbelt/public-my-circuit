@@ -28,7 +28,12 @@ export function componentDefinition(component, definitions) {
 export const COMPONENT_SIZES = Object.freeze({
   '7SEG_DISPLAY': Object.freeze({ rows: 2, cols: 1 }),
   HEX_DISPLAY: Object.freeze({ rows: 2, cols: 1 }),
-  ROM: Object.freeze({ rows: 2, cols: 2 })
+  DISPLAY_64x32: Object.freeze({ rows: 2, cols: 2 }),
+  DOT_MATRIX_64x32: Object.freeze({ rows: 2, cols: 2 }),
+  GAMEPAD8: Object.freeze({ rows: 1, cols: 2 }),
+  KEYBOARD8: Object.freeze({ rows: 1, cols: 2 }),
+  ROM: Object.freeze({ rows: 2, cols: 2 }),
+  TONE_GENERATOR: Object.freeze({ rows: 2, cols: 2 })
 });
 
 export function componentSize(component, definitions) {
@@ -135,7 +140,30 @@ export function isPassivePin(pinDef) {
   return Boolean(pinDef && (pinDef.passive === true || pinDef.dir === 'passive'));
 }
 
+function displayInput(id, side, x, y) {
+  return Object.freeze({ id, label: id.toUpperCase(), dir: 'in', side, offset: Object.freeze({ x, y }) });
+}
+
+// 每 4 位占一格，与 PLUG4 的四个单线接点对齐。
+function displayBits(prefix, side, count) {
+  return Array.from({ length: count }, (_, i) =>
+    displayInput(prefix + i, side, side === 'left' ? 0 : 2 * CELL,
+      Math.floor(i / 4) * CELL + (1 + i % 4) * WIRE_GRID));
+}
+
+// 每格底边四个标准接点，D0 到 D7 从左到右。
+const deviceOutputs = Object.freeze(Array.from({length: 8}, (_,i) => Object.freeze({
+  id: 'd'+i, label: 'D'+i, dir: 'out', side: 'bottom',
+  offset: Object.freeze({x: Math.floor(i/4)*CELL+(1+i%4)*WIRE_GRID, y: CELL})
+})));
+
 export const COMPONENT_PINS = Object.freeze({
+  GAMEPAD8: deviceOutputs,
+  KEYBOARD8: Object.freeze([
+    displayInput('ack', 'left', 0, 4), displayInput('clr', 'left', 0, 16),
+    ...deviceOutputs,
+    Object.freeze({ ...displayInput('ready', 'right', 40, 8), dir: 'out' })
+  ]),
   CONST1: Object.freeze([
     Object.freeze({ id: 'out', label: 'OUT', dir: 'out', offset: Object.freeze({ x: 20, y: 12 }) })
   ]),
@@ -215,6 +243,20 @@ export const COMPONENT_PINS = Object.freeze({
       offset: Object.freeze({ x: 22, y: 10 })
     })
   ]),
+  DISPLAY_64x32: Object.freeze([
+    ...displayBits('a', 'left', 8),
+    ...displayBits('d', 'right', 8),
+    displayInput('we', 'bottom', 8, 40),
+    displayInput('clk', 'bottom', 20, 40),
+    displayInput('clr', 'bottom', 32, 40)
+  ]),
+  DOT_MATRIX_64x32: Object.freeze([
+    displayInput('din', 'left', 0, 4),
+    displayInput('sclk', 'left', 0, 16),
+    displayInput('lat', 'left', 0, 24),
+    displayInput('oe', 'left', 0, 36),
+    ...displayBits('r', 'right', 5)
+  ]),
   ROM: Object.freeze([
     Object.freeze({ id: 'a0', label: 'A0', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 4 }) }),
     Object.freeze({ id: 'a1', label: 'A1', dir: 'in', side: 'left', offset: Object.freeze({ x: 0, y: 8 }) }),
@@ -232,6 +274,14 @@ export const COMPONENT_PINS = Object.freeze({
     Object.freeze({ id: 'd5', label: 'D5', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 28 }) }),
     Object.freeze({ id: 'd6', label: 'D6', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 32 }) }),
     Object.freeze({ id: 'd7', label: 'D7', dir: 'out', side: 'right', offset: Object.freeze({ x: 40, y: 36 }) })
+  ]),
+  TONE_GENERATOR: Object.freeze([
+    ...displayBits('d', 'left', 8),
+    ...[0, 1, 2, 3].map(i => displayInput('t' + i, 'right', 2 * CELL, (i + 1) * WIRE_GRID)),
+    ...[0, 1, 2, 3].map(i => displayInput('v' + i, 'right', 2 * CELL, CELL + (i + 1) * WIRE_GRID))
+  ]),
+  BUZZER: Object.freeze([
+    Object.freeze({ id: 'en', label: 'EN', dir: 'in', offset: Object.freeze({ x: 0, y: 12 }) })
   ])
 });
 
