@@ -2,6 +2,7 @@
 import {
   BOX_PAGE_SIZE, buildCustomItems, buildInventory, applyBoxMove, applyBoxMoveToPage, removeCustomPage, customItemKey
 } from './component-inventory.js';
+import { t } from './i18n.js';
 
 function remainingCapacity(capacity, pinnedCount) {
   return Math.max(0, capacity - pinnedCount);
@@ -91,7 +92,7 @@ export function createComponentBoxController(options) {
         positions[key] = { page: firstPage + Math.floor(index / BOX_PAGE_SIZE), cell: index % BOX_PAGE_SIZE };
       }
       for (let offset = 0; offset < importedPages; offset += 1) {
-        tabLabels[firstPage + offset] = offset === 0 ? tabLabel : `${tabLabel}（${offset + 1}）`;
+        tabLabels[firstPage + offset] = offset === 0 ? tabLabel : t('{label}（{index}）', { label: tabLabel, index: offset + 1 });
       }
       return commit({ ...layout, positions, tabLabels, customPages: firstPage + importedPages - 1,
         hidden: Array.from(new Set([...layout.hidden, ...importedKeys])), pendingNewItem: importedKeys[0] });

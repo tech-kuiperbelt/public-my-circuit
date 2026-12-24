@@ -1,5 +1,6 @@
 import { COMPONENT_TYPES, TOOL_SLOTS } from './toolbar.js';
 import { systemItemKey } from './component-inventory.js';
+import { t } from './i18n.js';
 
 const descriptions = {
   NEW: '清空当前工作现场并新建',
@@ -20,6 +21,13 @@ const descriptions = {
   SETTINGS: '打开设置窗口'
 };
 export const shortcutSlots = TOOL_SLOTS.map(slot => ({ ...slot, description: descriptions[slot.type] }));
+export function getShortcutSlots() {
+  return TOOL_SLOTS.map(slot => ({
+    ...slot,
+    label: t(slot.label),
+    description: t(descriptions[slot.type])
+  }));
+}
 export const defaults = Object.freeze({
   ...Object.fromEntries(TOOL_SLOTS.map(slot => [slot.type, ''])),
   COPY: 'Ctrl/Cmd+C',

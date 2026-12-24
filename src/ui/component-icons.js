@@ -1,17 +1,25 @@
 // 用户自定义元件的内置图标库：稳定的 icon id + 24×24 SVG 路径/文字。
 // 图标只影响呈现；definition.icon / iconBadge 由 core 做类型校验，未知 id 由 UI 回退为无图标。
 import { normalizeIconBadge } from '../core/definition-metadata.js';
+import { t } from './i18n.js';
 
 export { normalizeIconBadge } from '../core/definition-metadata.js';
 
+function freezeCategory(id, label) {
+  return Object.freeze({
+    id,
+    get label() { return t(label, null, 'icon-category'); }
+  });
+}
+
 export const COMPONENT_ICON_CATEGORIES = Object.freeze([
-  Object.freeze({ id: 'basic', label: '基础逻辑' }),
-  Object.freeze({ id: 'combinational', label: '组合逻辑' }),
-  Object.freeze({ id: 'sequential', label: '时序逻辑' }),
-  Object.freeze({ id: 'arithmetic', label: '算术逻辑' }),
-  Object.freeze({ id: 'register', label: '寄存器' }),
-  Object.freeze({ id: 'storage', label: '存储与控制' }),
-  Object.freeze({ id: 'io', label: '输入输出' })
+  freezeCategory('basic', '基础逻辑'),
+  freezeCategory('combinational', '组合逻辑'),
+  freezeCategory('sequential', '时序逻辑'),
+  freezeCategory('arithmetic', '算术逻辑'),
+  freezeCategory('register', '寄存器'),
+  freezeCategory('storage', '存储与控制'),
+  freezeCategory('io', '输入输出')
 ]);
 
 // 功能模块统一使用矩形轮廓，内部文字为常见缩写。
@@ -349,13 +357,16 @@ const ICONS = [
     texts: [{ value: 'DISP', x: 12, y: 12, size: 5 }]
   }
 ].map(function (icon) {
+  const rawLabel = icon.label;
+  const rawSummary = icon.summary;
+  const rawIo = icon.io;
   return Object.freeze({
     id: icon.id,
-    label: icon.label,
+    get label() { return t(rawLabel); },
     category: icon.category,
     selectable: icon.selectable !== false,
-    summary: icon.summary,
-    io: icon.io,
+    get summary() { return t(rawSummary); },
+    get io() { return rawIo ? t(rawIo) : rawIo; },
     paths: Object.freeze(icon.paths.slice()),
     texts: Object.freeze((icon.texts || []).map(function (text) {
       return Object.freeze({
@@ -411,13 +422,13 @@ export function componentIconSvg(id) {
     'aria-hidden="true" focusable="false">' + paths + texts + '</svg>';
 }
 
-// 图标悬停帮助：名称 + 中文解释 + 简短功能说明/典型输入输出。
+// 图标悬停帮助：名称 + 解释 + 简短功能说明/典型输入输出。
 export function componentIconTooltip(id) {
   const icon = getComponentIcon(id);
   if (!icon) {
     return '';
   }
-  return icon.label + '：' + icon.summary + (icon.io ? '\n' + icon.io : '');
+  return t('{label}：{summary}', { label: icon.label, summary: icon.summary }) + (icon.io ? '\n' + icon.io : '');
 }
 
 // HTML 表面的图标 + 角标包装；角标文本必须转义后再放入 innerHTML。

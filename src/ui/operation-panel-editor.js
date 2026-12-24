@@ -1,4 +1,5 @@
 import { canEditDraftMetadata } from './encapsulation-model.js';
+import { t } from './i18n.js';
 import {
   operationPanelItems,
   synchronizeOperationPanel,
@@ -23,14 +24,15 @@ export function createOperationPanelEditor({ app, onChange }) {
   const element = document.createElement('section');
   element.className = 'operation-panel-editor';
   const toolbar = document.createElement('label');
-  toolbar.textContent = '网格列数 ';
+  const toolbarLabel = document.createElement('span');
+  toolbarLabel.textContent = t('网格列数') + ' ';
   const columns = document.createElement('input');
   columns.type = 'number';
   columns.min = '1';
   columns.step = '1';
-  columns.setAttribute('aria-label', '操作面板网格列数');
+  columns.setAttribute('aria-label', t('操作面板网格列数'));
   columns.style.width = '5em';
-  toolbar.append(columns);
+  toolbar.append(toolbarLabel, columns);
   const hint = document.createElement('p');
   hint.className = 'encap-hint';
   const viewport = document.createElement('div');
@@ -123,11 +125,13 @@ export function createOperationPanelEditor({ app, onChange }) {
     const locked = !canEditDraftMetadata(draft);
     const panel = draft.operationPanel;
     const items = operationPanelItems({ circuit: draft.state, operationPanel: panel }, definitions);
+    toolbarLabel.textContent = t('网格列数') + ' ';
+    columns.setAttribute('aria-label', t('操作面板网格列数'));
     columns.value = String(panel?.columns || 2);
     columns.disabled = locked || !items.length;
-    hint.textContent = !items.length ? '添加开关、按钮、指示灯或有操作面板的子元件后，可在这里调整布局。'
-      : locked ? '操作面板布局仅供查看。'
-        : '拖动控件调整位置，拖到已有控件上可交换；右上角 ↻ 或按 R 旋转，Shift+R 反向。';
+    hint.textContent = !items.length ? t('添加开关、按钮、指示灯或有操作面板的子元件后，可在这里调整布局。')
+      : locked ? t('操作面板布局仅供查看。')
+        : t('拖动控件调整位置，拖到已有控件上可交换；右上角 ↻ 或按 R 旋转，Shift+R 反向。');
     grid.hidden = !items.length;
     if (!items.length) return;
     const rows = operationPanelRows(panel, items) + (locked ? 0 : 1);
@@ -141,7 +145,7 @@ export function createOperationPanelEditor({ app, onChange }) {
       const label = document.createElement('input');
       label.type = 'text';
       label.className = 'operation-panel-row-label-input';
-      label.setAttribute('aria-label', `第 ${row + 1} 行 label`);
+      label.setAttribute('aria-label', t('第 {row} 行 label', { row: row + 1 }));
       label.value = panel.rowLabels?.[row] || '';
       label.disabled = locked;
       Object.assign(label.style, {
@@ -172,7 +176,9 @@ export function createOperationPanelEditor({ app, onChange }) {
       cell.draggable = !locked;
       if (!locked) cell.tabIndex = 0;
       cell.setAttribute('role', 'group');
-      cell.setAttribute('aria-label', `${item.label}，第 ${item.row + 1} 行第 ${item.column + 1} 列${locked ? '' : '，按 R 旋转'}`);
+      cell.setAttribute('aria-label', locked
+        ? t('{label}，第 {row} 行第 {col} 列', { label: item.label, row: item.row + 1, col: item.column + 1 })
+        : t('{label}，第 {row} 行第 {col} 列，按 R 旋转', { label: item.label, row: item.row + 1, col: item.column + 1 }));
       Object.assign(cell.style, {
         gridRow: String(item.row + 1),
         gridColumn: String(item.column + 2),
@@ -196,8 +202,8 @@ export function createOperationPanelEditor({ app, onChange }) {
         rotate.className = 'operation-panel-rotate';
         rotate.draggable = false;
         rotate.textContent = '↻';
-        rotate.title = '顺时针旋转 ' + item.label;
-        rotate.setAttribute('aria-label', '顺时针旋转 ' + item.label);
+        rotate.title = t('顺时针旋转 {label}', { label: item.label });
+        rotate.setAttribute('aria-label', t('顺时针旋转 {label}', { label: item.label }));
         Object.assign(rotate.style, {
           position: 'absolute', top: '2px', right: '2px', zIndex: '2',
           width: '22px', height: '22px', padding: '0', lineHeight: '20px',

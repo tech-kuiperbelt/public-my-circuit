@@ -6,9 +6,10 @@ import { resolveControlScene } from '../core/instance-control.js';
 import { draftPortAnnotations } from './encapsulation-model.js';
 import { objectLabelLayouts } from './object-labels.js';
 import { layoutPortAnnotations, MAX_SCALE, render } from './view.js';
+import { t } from './i18n.js';
 
 function missingRuntime() {
-  return { ok: false, invalidPath: false, reason: '缺少该实例的完整运行现场，暂时无法查看内部电路' };
+  return { ok: false, invalidPath: false, reason: t('缺少该实例的完整运行现场，暂时无法查看内部电路') };
 }
 
 export function resolveCircuitScene(app, path) {
@@ -18,7 +19,7 @@ export function resolveCircuitScene(app, path) {
   const scene = resolveControlScene(circuit, current, path, definitions);
   if (!scene.ok) {
     return scene.reason === 'INVALID_INSTANCE_PATH'
-      ? { ok: false, invalidPath: true, reason: '该封装实例或定义已不存在' }
+      ? { ok: false, invalidPath: true, reason: t('该封装实例或定义已不存在') }
       : missingRuntime();
   }
 

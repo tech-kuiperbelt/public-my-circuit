@@ -1,6 +1,7 @@
 import { defaultDoubleClickAction } from './double-click-action.js';
 import { getOscillationHighlight } from './oscillation-highlight.js';
 import { canCopySelection, canRotateSelection } from './selection.js';
+import { t } from './i18n.js';
 
 export function createComponentActions({
   app, toast, canEditLabels, editObjectLabel, startCopy, rotateSelection, deleteSelection
@@ -47,7 +48,7 @@ export function createComponentActions({
     if (action === 'details') {
       if (component.type !== 'CUSTOM') return;
       if (!component.definitionId) {
-        toast.show('定义数据不完整，无法打开');
+        toast.show(t('定义数据不完整，无法打开'));
         return;
       }
       accept(selection, true);

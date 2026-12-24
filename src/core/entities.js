@@ -43,6 +43,14 @@ export function isValidClockRunCycles(value) {
   return Number.isInteger(value) && value >= 1 && value <= CLOCK_MAX_RUN_CYCLES;
 }
 
+export function isValidClockFrequencyHz(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+export function isValidClockDisplayMode(mode) {
+  return mode === 'count' || mode === 'frequency';
+}
+
 // 分组框是画布上的注释对象，不参与 net/求值。
 export const FRAME_DEFAULT_COLOR = '#8a8a8a';
 export const FRAME_DEFAULT_LABEL = '未定义';

@@ -12,6 +12,24 @@ import {
   romByteAt,
   setRomByte
 } from '../core/rom.js';
+import { t } from './i18n.js';
+
+const ROM_PARSE_ERROR_KEYS = {
+  ROM_TEXT_NOT_STRING: 'ROM 文本必须是字符串',
+  ROM_INVALID_ADDRESS: '第 {lineNo} 行地址格式无效：{token}',
+  ROM_ADDRESS_OUT_OF_RANGE: '第 {lineNo} 行地址超出范围（0-255）：{token}',
+  ROM_MISSING_DATA: '第 {lineNo} 行缺少数据字节',
+  ROM_OVERFLOW: '第 {lineNo} 行数据超出 256 字节容量上限',
+  ROM_INVALID_DATA: '第 {lineNo} 行数据格式无效：{token}',
+  ROM_VALUE_OUT_OF_RANGE: '第 {lineNo} 行地址或数据超出范围（0-255）：{token}'
+};
+
+function formatRomParseError(parsed) {
+  if (parsed?.errorCode && ROM_PARSE_ERROR_KEYS[parsed.errorCode]) {
+    return t(ROM_PARSE_ERROR_KEYS[parsed.errorCode], parsed.errorParams);
+  }
+  return parsed?.error || t('导入格式无效');
+}
 
 const STYLE = `
 .rom-windows{position:fixed;inset:0;pointer-events:none;z-index:40}
@@ -246,18 +264,54 @@ export function createRomWindows({ onChange }) {
     }
     if (range) {
       win.selClearBtn.hidden = false;
-      setText(win.selClearBtn, `已选 ${range.count} 行 ×`);
-      setText(win.copyBtn, `复制(${range.count}行)`);
-      setText(win.insertBtn, `插入(${range.count}行)`);
-      setText(win.deleteBtn, `删除(${range.count}行)`);
-      setText(win.clearBtn, `清零(${range.count}行)`);
+      setText(win.selClearBtn, t('已选 {count} 行 ×', { count: range.count }));
+      setText(win.copyBtn, t('复制({count}行)', { count: range.count }));
+      setText(win.insertBtn, t('插入({count}行)', { count: range.count }));
+      setText(win.deleteBtn, t('删除({count}行)', { count: range.count }));
+      setText(win.clearBtn, t('清零({count}行)', { count: range.count }));
     } else {
       win.selClearBtn.hidden = true;
-      setText(win.copyBtn, '复制');
-      setText(win.insertBtn, '插入行');
-      setText(win.deleteBtn, '删除行');
-      setText(win.clearBtn, '清零');
+      setText(win.copyBtn, t('复制'));
+      setText(win.insertBtn, t('插入行'));
+      setText(win.deleteBtn, t('删除行'));
+      setText(win.clearBtn, t('清零'));
     }
+  }
+
+  function applyWinLocale(win) {
+    win.closeBtn.setAttribute('aria-label', t('关闭'));
+    setText(win.followBtn, t('跟随地址'));
+    setText(win.importToggleBtn, t('导入'));
+    setText(win.exportBtn, t('导出'));
+    setText(win.selectAllBtn, t('全选'));
+    setText(win.pasteBtn, t('粘贴'));
+    win.insertBtn.title = t('在选中行前插入空行，后续行下移');
+    win.deleteBtn.title = t('删除选中行，后续行上移');
+    win.selClearBtn.title = t('取消行选择');
+    win.importText.placeholder = t('支持：0E 70 NOT / 0E: 70 / 00001110 01110000 NOT / Hex 列表');
+    setText(win.importApplyBtn, t('应用'));
+    setText(win.importFileBtn, t('从文件读取…'));
+    setText(win.importCancelBtn, t('取消'));
+    setText(win.colAddrBin, t('地址(BIN)'));
+    setText(win.colDataBin, t('数据(BIN)'));
+    setText(win.colNote, t('注释'));
+    for (let i = 0; i < ROM_BYTE_COUNT; i += 1) {
+      const addrHex = formatByteHex(i);
+      const row = win.rows[i];
+      row.addrHex.title = t('地址 {dec} (0x{hex})', { dec: i, hex: addrHex });
+      row.bin.setAttribute('aria-label', t('地址 {hex} 二进制', { hex: addrHex }));
+      for (let b = 7; b >= 0; b -= 1) {
+        row.bits[b].title = t('D{bit} (bit {bit}) · 点击切换 0/1', { bit: b });
+        row.bits[b].setAttribute('aria-label', t('地址 {hex} D{bit}', { hex: addrHex, bit: b }));
+      }
+      row.hex.setAttribute('aria-label', t('地址 {hex} 十六进制', { hex: addrHex }));
+      row.note.setAttribute('aria-label', t('地址 {hex} 注释', { hex: addrHex }));
+    }
+    updateSelectionUi(win);
+  }
+
+  function refreshLocale() {
+    for (const win of windows.values()) applyWinLocale(win);
   }
 
   function setSelection(win, anchor, focus) {
@@ -409,38 +463,38 @@ function syncRowBits(row, byte) {
       <header>
         <strong class="rom-title"></strong>
         <span class="rom-live-badge">00 → 00</span>
-        <button type="button" class="rom-close" aria-label="关闭">×</button>
+        <button type="button" class="rom-close">×</button>
       </header>
       <div class="rom-toolbar">
-        <button type="button" class="rom-follow" aria-pressed="true">跟随地址</button>
-        <button type="button" class="rom-import-toggle">导入</button>
-        <button type="button" class="rom-export">导出</button>
-        <button type="button" class="rom-select-all">全选</button>
-        <button type="button" class="rom-copy">复制</button>
-        <button type="button" class="rom-paste">粘贴</button>
-        <button type="button" class="rom-insert" title="在选中行前插入空行，后续行下移">插入行</button>
-        <button type="button" class="rom-delete" title="删除选中行，后续行上移">删除行</button>
-        <button type="button" class="rom-clear">清零</button>
-        <button type="button" class="rom-sel-clear" hidden title="取消行选择"></button>
+        <button type="button" class="rom-follow" aria-pressed="true"></button>
+        <button type="button" class="rom-import-toggle"></button>
+        <button type="button" class="rom-export"></button>
+        <button type="button" class="rom-select-all"></button>
+        <button type="button" class="rom-copy"></button>
+        <button type="button" class="rom-paste"></button>
+        <button type="button" class="rom-insert"></button>
+        <button type="button" class="rom-delete"></button>
+        <button type="button" class="rom-clear"></button>
+        <button type="button" class="rom-sel-clear" hidden></button>
         <span class="rom-status" role="status"></span>
       </div>
       <div class="rom-import-panel" hidden>
-        <textarea class="rom-import-text" rows="5" spellcheck="false" placeholder="支持：0E 70 NOT / 0E: 70 / 00001110 01110000 NOT / Hex 列表"></textarea>
+        <textarea class="rom-import-text" rows="5" spellcheck="false"></textarea>
         <div class="rom-import-actions">
-          <button type="button" class="rom-import-apply">应用</button>
-          <button type="button" class="rom-import-file">从文件读取…</button>
+          <button type="button" class="rom-import-apply"></button>
+          <button type="button" class="rom-import-file"></button>
           <input type="file" class="rom-import-file-input" accept=".txt,.rom,.hex,text/plain" hidden>
-          <button type="button" class="rom-import-cancel">取消</button>
+          <button type="button" class="rom-import-cancel"></button>
         </div>
         <small class="rom-import-error" role="alert"></small>
       </div>
       <div class="rom-columns" aria-hidden="true">
         <span></span>
         <span>HEX</span>
-        <span>地址(BIN)</span>
-        <span>数据(BIN)</span>
+        <span class="rom-col-addr-bin"></span>
+        <span class="rom-col-data-bin"></span>
         <span>HEX</span>
-        <span>注释</span>
+        <span class="rom-col-note"></span>
       </div>
       <div class="rom-rows"></div>`;
 
@@ -460,7 +514,6 @@ function syncRowBits(row, byte) {
 
       const hexSpan = document.createElement('span');
       hexSpan.className = 'rom-addr-hex';
-      hexSpan.title = `地址 ${i} (0x${addrHex})`;
       hexSpan.textContent = addrHex;
 
       const binSpan = document.createElement('span');
@@ -470,7 +523,6 @@ function syncRowBits(row, byte) {
       const binGroup = document.createElement('div');
       binGroup.className = 'rom-data-bin';
       binGroup.setAttribute('role', 'group');
-      binGroup.setAttribute('aria-label', `地址 ${addrHex} 二进制`);
       const bits = new Array(8);
       for (let b = 7; b >= 0; b -= 1) {
         const bitBtn = document.createElement('button');
@@ -478,9 +530,7 @@ function syncRowBits(row, byte) {
         bitBtn.className = 'rom-bit';
         bitBtn.dataset.bit = String(b);
         bitBtn.textContent = '0';
-        bitBtn.title = `D${b} (bit ${b}) · 点击切换 0/1`;
         bitBtn.setAttribute('aria-pressed', 'false');
-        bitBtn.setAttribute('aria-label', `地址 ${addrHex} D${b}`);
         binGroup.appendChild(bitBtn);
         bits[b] = bitBtn;
       }
@@ -491,7 +541,6 @@ function syncRowBits(row, byte) {
       hexInput.maxLength = 2;
       hexInput.spellcheck = false;
       hexInput.autocomplete = 'off';
-      hexInput.setAttribute('aria-label', `地址 ${addrHex} 十六进制`);
 
       const noteInput = document.createElement('input');
       noteInput.type = 'text';
@@ -499,11 +548,10 @@ function syncRowBits(row, byte) {
       noteInput.maxLength = ROM_NOTE_MAX_LENGTH;
       noteInput.spellcheck = false;
       noteInput.autocomplete = 'off';
-      noteInput.setAttribute('aria-label', `地址 ${addrHex} 注释`);
 
       rowEl.append(arrow, hexSpan, binSpan, binGroup, hexInput, noteInput);
       frag.appendChild(rowEl);
-      rows[i] = { el: rowEl, arrow, bin: binGroup, bits, hex: hexInput, note: noteInput };
+      rows[i] = { el: rowEl, arrow, addrHex: hexSpan, bin: binGroup, bits, hex: hexInput, note: noteInput };
     }
     rowsContainer.appendChild(frag);
 
@@ -511,6 +559,7 @@ function syncRowBits(row, byte) {
       id,
       element,
       title: find('.rom-title'),
+      closeBtn: find('.rom-close'),
       liveBadge: find('.rom-live-badge'),
       followBtn: find('.rom-follow'),
       importToggleBtn: find('.rom-import-toggle'),
@@ -530,6 +579,9 @@ function syncRowBits(row, byte) {
       importFileInput: find('.rom-import-file-input'),
       importCancelBtn: find('.rom-import-cancel'),
       importError: find('.rom-import-error'),
+      colAddrBin: find('.rom-col-addr-bin'),
+      colDataBin: find('.rom-col-data-bin'),
+      colNote: find('.rom-col-note'),
       rowsContainer,
       rows,
       follow: true,
@@ -544,6 +596,7 @@ function syncRowBits(row, byte) {
       x: 16,
       y: 16
     };
+    applyWinLocale(win);
 
     find('.rom-close').addEventListener('click', () => close(id));
 
@@ -575,7 +628,7 @@ function syncRowBits(row, byte) {
         copiedSlice = parsePasteSlice(text);
       }
       void copyTextToClipboard(text).then(ok => {
-        showStatus(win, ok ? (range ? `已复制 ${range.count} 行` : '已复制') : '已复制(窗口内)');
+        showStatus(win, ok ? (range ? t('已复制 {count} 行', { count: range.count }) : t('已复制')) : t('已复制(窗口内)'));
       });
     }
 
@@ -584,7 +637,7 @@ function syncRowBits(row, byte) {
       const clipText = await readClipboardText();
       const slice = parsePasteSlice(clipText) || copiedSlice;
       if (!slice || slice.length === 0) {
-        showStatus(win, '无可用粘贴内容');
+        showStatus(win, t('无可用粘贴内容'));
         return;
       }
       const range = selectedRange(win);
@@ -606,7 +659,7 @@ function syncRowBits(row, byte) {
       const normalized = normalizeRomNotes(nextNotes);
       if (onChange && onChange(id, { data: nextData, notes: normalized })) {
         setSelection(win, start, start + count - 1);
-        showStatus(win, `已粘贴 ${count} 行`);
+        showStatus(win, t('已粘贴 {count} 行', { count }));
       }
     }
 
@@ -614,14 +667,16 @@ function syncRowBits(row, byte) {
       if (!win.editable) return;
       const range = selectedRange(win);
       if (!range) {
-        showStatus(win, '请先点击地址选中行');
+        showStatus(win, t('请先点击地址选中行'));
         return;
       }
       const res = insertRomRows(win.data, win.notes, range.start, range.count);
       if (res.inserted <= 0) return;
       if (onChange && onChange(id, { data: res.data, notes: res.notes })) {
         setSelection(win, range.start, range.start + res.inserted - 1);
-        showStatus(win, res.droppedNonEmpty ? `已插入 ${res.inserted} 行（末尾溢出已丢弃）` : `已插入 ${res.inserted} 行`);
+        showStatus(win, res.droppedNonEmpty
+          ? t('已插入 {count} 行（末尾溢出已丢弃）', { count: res.inserted })
+          : t('已插入 {count} 行', { count: res.inserted }));
       }
     }
 
@@ -629,14 +684,14 @@ function syncRowBits(row, byte) {
       if (!win.editable) return;
       const range = selectedRange(win);
       if (!range) {
-        showStatus(win, '请先点击地址选中行');
+        showStatus(win, t('请先点击地址选中行'));
         return;
       }
       const res = deleteRomRows(win.data, win.notes, range.start, range.count);
       if (res.deleted <= 0) return;
       if (onChange && onChange(id, { data: res.data, notes: res.notes })) {
         setSelection(win, range.start, range.start);
-        showStatus(win, `已删除 ${res.deleted} 行`);
+        showStatus(win, t('已删除 {count} 行', { count: res.deleted }));
       }
     }
 
@@ -645,7 +700,7 @@ function syncRowBits(row, byte) {
       const range = selectedRange(win);
       if (!range) {
         if (onChange && onChange(id, { data: ROM_DEFAULT_DATA, notes: undefined })) {
-          showStatus(win, '已清零');
+          showStatus(win, t('已清零'));
         }
         return;
       }
@@ -657,7 +712,7 @@ function syncRowBits(row, byte) {
       }
       const normalized = normalizeRomNotes(nextNotes);
       if (onChange && onChange(id, { data: nextData, notes: normalized })) {
-        showStatus(win, `已清零 ${range.count} 行`);
+        showStatus(win, t('已清零 {count} 行', { count: range.count }));
       }
     }
 
@@ -818,17 +873,17 @@ function syncRowBits(row, byte) {
       if (!win.editable) return;
       const parsed = parseRomText(win.importText.value);
       if (!parsed.ok) {
-        setText(win.importError, parsed.error || '导入格式无效');
+        setText(win.importError, formatRomParseError(parsed));
         return;
       }
       const ok = Boolean(onChange && onChange(id, { data: parsed.data, notes: parsed.notes }));
       if (!ok) {
-        setText(win.importError, '写入 ROM 失败');
+        setText(win.importError, t('写入 ROM 失败'));
         return;
       }
       setText(win.importError, '');
       win.importPanel.hidden = true;
-      showStatus(win, '已导入');
+      showStatus(win, t('已导入'));
     });
 
     win.importFileBtn.addEventListener('click', () => {
@@ -847,7 +902,7 @@ function syncRowBits(row, byte) {
         win.importText.focus();
       };
       reader.onerror = () => {
-        setText(win.importError, '读取文件失败');
+        setText(win.importError, t('读取文件失败'));
       };
       reader.readAsText(file);
     });
@@ -855,7 +910,7 @@ function syncRowBits(row, byte) {
     win.exportBtn.addEventListener('click', () => {
       const text = formatRomText(win.data, win.notes);
       downloadRomTextFile(romExportFilename(win.title.textContent, id), text);
-      showStatus(win, '已导出');
+      showStatus(win, t('已导出'));
     });
 
     win.selectAllBtn.addEventListener('click', () => {
@@ -994,5 +1049,5 @@ function syncRowBits(row, byte) {
     for (const win of windows.values()) place(win, win.x, win.y);
   });
 
-  return { open, close, closeAll, sync };
+  return { open, close, closeAll, sync, refreshLocale };
 }

@@ -3,7 +3,7 @@
 import { validMapping } from './devices.js';
 import { addComponent, removeComponent, addWire, addFrame } from './state.js';
 import {
-  FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
+  FRAME_DEFAULT_COLOR, FRAME_DEFAULT_LABEL, isValidClockDisplayMode, isValidClockFrequencyHz, isValidClockMode, isValidClockRunCycles, isValidToggle4Bits
 } from './entities.js';
 import { isValidRomData, isValidRomNotes } from './rom.js';
 import { isValidToneIndex, isValidToneVolume } from './tone.js';
@@ -459,6 +459,8 @@ export function previewCopyComponents(state, snapshot, anchorCx, anchorCy, defin
       notes: item.notes && clone(item.notes),
       label: item.label && clone(item.label),
       period: item.period,
+      frequencyHz: item.frequencyHz,
+      displayMode: item.displayMode,
       mode: item.mode,
       runCycles: item.runCycles,
       tone: item.tone,
@@ -569,6 +571,8 @@ function addCopiedComponents(draft, targets) {
       notes: target.notes,
       label: target.label,
       period: target.period,
+      frequencyHz: target.frequencyHz,
+      displayMode: target.displayMode,
       mode: target.mode,
       runCycles: target.runCycles,
       tone: target.tone,
@@ -950,14 +954,22 @@ export function setButtonPressed(state, id, pressed) {
   return { ok: true, state: draft, inputOnly: true };
 }
 
-export function setClockPeriodCommand(state, id, period) {
+export function setClockPeriodCommand(state, id, period, frequencyHz) {
   const normalized = normalizeClockPeriod(period);
   const component = state.components[id];
   if (normalized === null || !component || component.type !== 'CLOCK') {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  if (frequencyHz !== undefined && !isValidClockFrequencyHz(frequencyHz)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
   const draft = clone(state);
   draft.components[id].period = normalized;
+  if (frequencyHz !== undefined) {
+    draft.components[id].frequencyHz = frequencyHz;
+  } else {
+    delete draft.components[id].frequencyHz;
+  }
   return { ok: true, state: draft };
 }
 
@@ -971,6 +983,21 @@ export function setClockConfigCommand(state, id, config) {
   draft.components[id].mode = config.mode;
   draft.components[id].runCycles = config.runCycles;
   // 只改调度配置，当前输出和求值现场保持不变。
+  return { ok: true, state: draft, geometryOnly: true };
+}
+
+export function setClockDisplayModeCommand(state, id, displayMode) {
+  const component = state.components[id];
+  if (component?.type !== 'CLOCK' || !isValidClockDisplayMode(displayMode)) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  const draft = clone(state);
+  if (displayMode === 'frequency') {
+    draft.components[id].displayMode = 'frequency';
+  } else {
+    delete draft.components[id].displayMode;
+  }
+  // 只改显示偏好，当前输出、求值现场与脉冲计数保持不变。
   return { ok: true, state: draft, geometryOnly: true };
 }
 

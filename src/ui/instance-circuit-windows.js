@@ -5,6 +5,7 @@ import { hitObjectLabel } from './object-labels.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './oscillation-highlight.js';
 import { screenToWorld, MIN_SCALE, MAX_SCALE } from './view.js';
 import { resolveCircuitScene, fitCircuitView, drawCircuitScene } from './instance-circuit-scene.js';
+import { t } from './i18n.js';
 
 const STYLE = `
 .instance-circuit-window {
@@ -128,7 +129,7 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
         win.scene = resolveCircuitScene(app, win.path);
         if (win.scene.invalidPath) { close(win); continue; }
         win.source = { state, evaluation, definitions };
-        const text = '内部电路 · ' + (win.scene.title || win.path.join(' / '));
+        const text = t('内部电路 · {title}', { title: win.scene.title || win.path.join(' / ') });
         if (win.title.textContent !== text) {
           win.title.textContent = win.title.title = text;
           win.element.setAttribute('aria-label', text);
@@ -163,7 +164,7 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       const child = childAt(win, local(event));
       if (child?.type !== 'CUSTOM') return;
       menu.openAt(event.clientX, event.clientY, [{
-        label: '内部电路',
+        label: t('内部电路'),
         onSelect() {
           if (windows.has(win) && win.workspace === app.draft) open(win.path.concat(child.id));
         }
@@ -224,6 +225,21 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
     }
   }
 
+  function applyWindowLocale(win) {
+    win.fitButton.textContent = t('适应窗口');
+    win.closeButton.setAttribute('aria-label', t('关闭内部电路'));
+    win.canvas.setAttribute('aria-label', t('只读内部电路'));
+    win.canvas.title = t('拖动平移，滚轮缩放，右键封装查看内部电路');
+  }
+
+  function refreshLocale() {
+    for (const win of windows) {
+      applyWindowLocale(win);
+      win.source = null;
+    }
+    render(performance.now(), reducedMotion);
+  }
+
   function open(path) {
     if (!Array.isArray(path) || !path.length) return false;
     const key = JSON.stringify(path);
@@ -241,19 +257,23 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
     element.innerHTML = `
       <header class="operation-window-header">
         <span class="operation-window-title"></span>
-        <button type="button" class="instance-circuit-fit">适应窗口</button>
-        <button type="button" class="operation-window-close" aria-label="关闭内部电路">×</button>
+        <button type="button" class="instance-circuit-fit"></button>
+        <button type="button" class="operation-window-close">×</button>
       </header>
-      <canvas aria-label="只读内部电路" title="拖动平移，滚轮缩放，右键封装查看内部电路"></canvas>
+      <canvas></canvas>
       <span class="instance-circuit-error" role="status"></span>`;
     const canvas = element.querySelector('canvas');
+    const fitButton = element.querySelector('.instance-circuit-fit');
+    const closeButton = element.querySelector('.operation-window-close');
     const win = {
       element, canvas, ctx: canvas.getContext('2d'), title: element.querySelector('.operation-window-title'),
+      fitButton, closeButton,
       error: element.querySelector('.instance-circuit-error'), workspace: app.draft,
       key, path: path.slice(), autoFit: true
     };
-    element.querySelector('.operation-window-close').addEventListener('click', () => close(win));
-    element.querySelector('.instance-circuit-fit').addEventListener('click', () => {
+    applyWindowLocale(win);
+    closeButton.addEventListener('click', () => close(win));
+    fitButton.addEventListener('click', () => {
       win.autoFit = true;
       win.view = null;
       refresh(win);
@@ -286,5 +306,5 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       refresh(win);
     }
   });
-  return { open, render, needsPulse: () => [...windows].some(win => win.pulse) };
+  return { open, render, refreshLocale, needsPulse: () => [...windows].some(win => win.pulse) };
 }

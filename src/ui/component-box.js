@@ -1,8 +1,9 @@
 // 职责：左侧元件栏底部的“箱子”面板。
-// 箱子按 tab 分页，每页固定 10 行 × 16 列；系统元件在“系统”页且不可删除，
+// 箱子按 tab 分页，每页固定 8 行 × 12 列；系统元件在“系统”页且不可删除，
 // 自定义元件从第 2 页开始。从箱子拖到左侧元件栏即可固定该元件。
 import { resolveComponentDropTarget } from './component-drop-target.js';
 import { BOX_PAGE_SIZE } from './component-inventory.js';
+import { currentLocale, t } from './i18n.js';
 
 // 简笔线稿箱子：关闭时盖子合上，打开时盖子抬起并露出深色箱口。
 const BOX_CLOSED_ICON = `
@@ -29,6 +30,19 @@ const BOX_OPEN_ICON = `
 
 const DRAG_THRESHOLD = 4;
 
+export function currentBoxSize() {
+  return globalThis.document?.documentElement?.dataset?.boxSize === 'large' ? 'large' : 'small';
+}
+
+export function saveBoxSize(storage, size) {
+  try {
+    storage.setItem('my-circuit.box-size', size === 'large' ? 'large' : 'small');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function matchesComponentName(item, query) {
   const letters = Array.from(query.toLowerCase().replace(/\s/g, ''));
   if (!letters.length) return false;
@@ -40,7 +54,11 @@ export function matchesComponentName(item, query) {
     return false;
   }
   return matches(item.label) ||
-    (item.kind === 'system' && matches(item.title.split('（')[0]));
+    (item.kind === 'system' && (
+      matches(t(item.label)) ||
+      matches(t(item.title).split(/[（(]/)[0]) ||
+      matches(item.title.split(/[（(]/)[0])
+    ));
 }
 
 export function createComponentBox(options) {
@@ -138,8 +156,8 @@ export function createComponentBox(options) {
   function updateToggleIcon() {
     toggle.innerHTML = open ? BOX_OPEN_ICON : BOX_CLOSED_ICON;
     toggle.dataset.state = open ? 'open' : 'closed';
-    toggle.title = open ? '箱子（已打开，再次点击关闭）' : '箱子（点击打开，管理元件）';
-    toggle.setAttribute('aria-label', open ? '箱子（已打开）' : '箱子（已关闭）');
+    toggle.title = open ? t('箱子（已打开，再次点击关闭）') : t('箱子（点击打开，管理元件）');
+    toggle.setAttribute('aria-label', open ? t('箱子（已打开）') : t('箱子（已关闭）'));
   }
 
   function updateNotifyIndicator() {
@@ -386,14 +404,22 @@ export function createComponentBox(options) {
 
   let tabStructure = null;
   let pageSignature = null;
+  function tabDisplayLabel(info) {
+    return info.kind === 'system' ? t(info.label) : info.label;
+  }
+  function tabTitle(info) {
+    const label = tabDisplayLabel(info);
+    return info.kind === 'custom'
+      ? t('{label}（{count} 个元件）；双击重命名页签', { label, count: info.items.length })
+      : t('{label}（{count} 个元件）', { label, count: info.items.length });
+  }
   function renderTabs(inv) {
-    const structure = JSON.stringify(inv.pages.map(p => [p.index, p.kind, p.items.length === 0]));
+    const structure = JSON.stringify([currentLocale(), inv.pages.map(p => [p.index, p.kind, p.items.length === 0])]);
     if (tabStructure === structure) {
       for (const button of tabs.querySelectorAll('.box-tab[data-page]')) {
         const info = inv.pages[Number(button.dataset.page)];
-        button.textContent = info.label;
-        button.title = info.label + '（' + info.items.length + ' 个元件）' +
-          (info.kind === 'custom' ? '；双击重命名页签' : '');
+        button.textContent = tabDisplayLabel(info);
+        button.title = tabTitle(info);
         button.setAttribute('aria-selected', String(info.index === activePage));
       }
       updateTabScrollState();
@@ -405,12 +431,11 @@ export function createComponentBox(options) {
       const button = doc.createElement('button');
       button.type = 'button';
       button.className = 'box-tab';
-      button.textContent = pageInfo.label;
+      button.textContent = tabDisplayLabel(pageInfo);
       button.dataset.page = String(pageInfo.index);
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-selected', String(pageInfo.index === activePage));
-      button.title = pageInfo.label + '（' + pageInfo.items.length + ' 个元件）' +
-        (pageInfo.kind === 'custom' ? '；双击重命名页签' : '');
+      button.title = tabTitle(pageInfo);
       button.addEventListener('click', function () {
         activePage = pageInfo.index;
         render('tab');
@@ -430,9 +455,9 @@ export function createComponentBox(options) {
           const removeButton = doc.createElement('span');
           removeButton.className = 'box-tab-delete';
           removeButton.textContent = '×';
-          removeButton.title = '删除空页签';
+          removeButton.title = t('删除空页签');
           removeButton.setAttribute('role', 'button');
-          removeButton.setAttribute('aria-label', '删除空页签');
+          removeButton.setAttribute('aria-label', t('删除空页签'));
           removeButton.addEventListener('click', function (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -462,8 +487,8 @@ export function createComponentBox(options) {
     addButton.type = 'button';
     addButton.className = 'box-tab box-tab-add';
     addButton.textContent = '+';
-    addButton.title = '新增自定义页签';
-    addButton.setAttribute('aria-label', '新增自定义页签');
+    addButton.title = t('新增自定义页签');
+    addButton.setAttribute('aria-label', t('新增自定义页签'));
     addButton.addEventListener('click', function (event) {
       event.preventDefault();
       const nextPage = inventory().pages.length;
@@ -476,7 +501,7 @@ export function createComponentBox(options) {
   }
 
   function renderPage(inv) {
-    const signature = JSON.stringify([activePage, inv.pages[activePage], Array.from(inv.toolbarKeys), pendingKey()]);
+    const signature = JSON.stringify([currentLocale(), activePage, inv.pages[activePage], Array.from(inv.toolbarKeys), pendingKey()]);
     if (signature === pageSignature) {
       applyActiveClasses();
       return;
@@ -492,8 +517,8 @@ export function createComponentBox(options) {
       const note = doc.createElement('div');
       note.className = 'box-page-note';
       note.textContent = pageInfo.kind === 'system'
-        ? '没有可用的系统元件'
-        : '暂无自定义元件；保存封装后会自动出现在这里。';
+        ? t('没有可用的系统元件')
+        : t('暂无自定义元件；保存封装后会自动出现在这里。');
       page.appendChild(note);
     }
 
@@ -539,9 +564,11 @@ export function createComponentBox(options) {
       } else {
         cell.textContent = item.label;
       }
-      const stateText = pinned ? '已在元件栏' : '拖到左侧元件栏';
-      cell.title = item.title + (item.kind === 'system' ? '（系统元件，不可删除）' : '') +
-        '；' + stateText + (item.kind === 'custom' ? '；右键管理定义' : '');
+      const stateText = pinned ? t('已在元件栏') : t('拖到左侧元件栏');
+      const itemTitle = item.kind === 'system' ? t(item.title) : item.title;
+      cell.title = item.kind === 'system'
+        ? t('{title}（系统元件，不可删除）；{state}', { title: itemTitle, state: stateText })
+        : t('{title}；{state}；右键管理定义', { title: itemTitle, state: stateText });
       cell.setAttribute('role', 'button');
       cell.setAttribute('aria-label', cell.title);
       cell.tabIndex = 0;
@@ -608,7 +635,8 @@ export function createComponentBox(options) {
     }
     if (status) {
       status.textContent = !query ? '' : matchingItems.size
-        ? matchingItems.size + ' 个元件 · ' + matchingPages.size + ' 页' : '未找到元件';
+        ? t('{items} 个元件 · {pages} 页', { items: matchingItems.size, pages: matchingPages.size })
+        : t('未找到元件');
     }
     if (reason === 'search' && matchingItems.size) revealActiveTab();
     if (query && (reason === 'search' || reason === 'tab')) {
@@ -693,6 +721,7 @@ export function createComponentBox(options) {
 
   return {
     refresh: function () {
+      updateToggleIcon();
       updateNotifyIndicator();
       if (!open) {
         return;

@@ -3,6 +3,7 @@ import { CELL } from '../core/geometry.js';
 import { resolveComponentDropTarget } from './component-drop-target.js';
 import { nextMode } from './toolbar.js';
 import { screenToWorld } from './view.js';
+import { t } from './i18n.js';
 
 // 元件栏和元件箱共享工具激活与画布放置。控件分批创建，使用时再读取。
 export function createComponentPlacement({
@@ -15,8 +16,8 @@ export function createComponentPlacement({
   function placementBlocked() {
     if (!app.isDraftStructureLocked()) return false;
     toast.show(app.draft?.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
-      : '只读详情不能编辑；请先点击“编辑”');
+      ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+      : t('只读详情不能编辑；请先点击“编辑”'));
     return true;
   }
 

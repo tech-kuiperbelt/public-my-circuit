@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export function createBundleDefinitionSelection({ definitions: source, mode, resolveSelection }) {
   const definitions = Object.entries(source || {}).sort(([id, definition], [otherId, other]) =>
     (definition.name || id).localeCompare(other.name || otherId));
@@ -27,15 +29,15 @@ export function createBundleDefinitionSelection({ definitions: source, mode, res
     list.className = 'bundle-definition-list';
     list.setAttribute(`data-${mode}-definition-list`, '');
     list.setAttribute('role', 'group');
-    list.setAttribute('aria-label', '自定义元件');
+    list.setAttribute('aria-label', t('自定义元件'));
     header.after(list);
 
     function setExpanded(next) {
       expanded = next;
       list.hidden = !expanded;
       toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.textContent = expanded ? '收起' : '展开';
-      toggle.setAttribute('aria-label', toggle.textContent + '自定义元件');
+      toggle.textContent = expanded ? t('收起') : t('展开');
+      toggle.setAttribute('aria-label', expanded ? t('收起自定义元件') : t('展开自定义元件'));
     }
 
     const rows = new Map();
@@ -51,7 +53,7 @@ export function createBundleDefinitionSelection({ definitions: source, mode, res
       }
       master.checked = selectedIds.size > 0;
       master.indeterminate = master.checked && selectedIds.size < definitions.length;
-      count.textContent = `已选 ${includedCount} / ${definitions.length}`;
+      count.textContent = t('已选 {selected} / {total}', { selected: includedCount, total: definitions.length });
       syncConfirmState();
     }
 
@@ -66,7 +68,7 @@ export function createBundleDefinitionSelection({ definitions: source, mode, res
       name.textContent = definition.name || id;
       const status = document.createElement('span');
       status.className = 'bundle-definition-status';
-      status.textContent = '依赖必选';
+      status.textContent = t('依赖必选');
       row.append(input, name, status);
       list.appendChild(row);
       rows.set(id, { input, status });

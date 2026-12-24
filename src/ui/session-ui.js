@@ -1,4 +1,6 @@
 // L3 Session 状态 UI：常驻所有权/保存提示与阻塞式读取/兼容错误。
+import { t } from './i18n.js';
+
 export function createSessionUi(documentRef) {
   const doc = documentRef || document;
   const banner = doc.getElementById('session-banner');
@@ -30,7 +32,7 @@ export function createSessionUi(documentRef) {
   }
 
   function showBlocker(title, text, actions) {
-    blockerTitle.textContent = title || 'Session 错误';
+    blockerTitle.textContent = title || t('Session 错误');
     blockerText.textContent = text || '';
     blockerActions.textContent = '';
     for (const action of actions || []) {

@@ -1,6 +1,7 @@
 // 工作台布局与临时视口：不负责草稿生命周期或属性/端口编辑。
 import { componentBounds } from '../core/geometry.js';
 import { clampScale } from './view.js';
+import { t } from './i18n.js';
 
 export function createWorkbenchPresentation(context) {
   const { app, canvas, encapBackdrop, encapWorkbench, encapWorkbenchHeader,
@@ -185,7 +186,7 @@ export function createWorkbenchPresentation(context) {
     activeDraft = app.draft;
     const showingExpanded = isExpanded();
     document.documentElement.classList.toggle('workbench-expanded', showingExpanded);
-    encapExpand.title = showingExpanded ? '恢复工作台图纸' : '展开工作台图纸';
+    encapExpand.title = showingExpanded ? t('恢复工作台图纸') : t('展开工作台图纸');
     encapExpand.setAttribute('aria-label', encapExpand.title);
     encapExpand.setAttribute('aria-pressed', String(showingExpanded));
   }

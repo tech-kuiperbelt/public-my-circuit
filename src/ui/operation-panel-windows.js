@@ -1,4 +1,5 @@
 import { currentTheme } from './theme.js';
+import { t } from './i18n.js';
 import { resolveControlScene } from '../core/instance-control.js';
 import { operationPanelItems, operationPanelRows } from './operation-panel-layout.js';
 import { getDefinition } from '../core/definition-source.js';
@@ -196,7 +197,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'operation-window-hit';
-        button.setAttribute('aria-label', '打开 ' + item.label);
+        button.setAttribute('aria-label', t('打开 {label}', { label: item.label }));
         button.addEventListener('click', () => app.openDevice([...win.path, item.componentId]));
         cell.appendChild(button);
       } else if (component.type === 'TOGGLE4') {
@@ -217,7 +218,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     } else if (component.type === 'LAMP4') {
       const bits = [0, 1, 2, 3].map(index => {
         const value = evaluation?.pinValue?.[`${component.id}:in${index}`];
-        return value === 1 ? '1' : value === 0 ? '0' : '未知';
+        return value === 1 ? '1' : value === 0 ? '0' : t('未知');
       });
       cell.setAttribute('aria-label', `${label}: ${bits.join(' ')}`);
     } else if (component.type === 'HEX_DISPLAY') {
@@ -226,7 +227,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     } else if (component.type === '7SEG_DISPLAY') {
       const { segments } = readDisplayState(component, evaluation);
       const lit = SEVEN_SEG_ALL_PIN_IDS.filter(id => segments[id] === 1).map(id => id.toUpperCase());
-      cell.setAttribute('aria-label', `${label}: ${lit.length ? lit.join(' ') : '熄灭'}`);
+      cell.setAttribute('aria-label', `${label}: ${lit.length ? lit.join(' ') : t('熄灭')}`);
     }
   }
   function render() {
@@ -253,7 +254,11 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       const titleText = controlWindowTitle(state, win.path, definitions);
       if (win.title.textContent !== titleText) {
         win.title.textContent = titleText;
-        win.element.setAttribute('aria-label', titleText + ' 操作面板');
+      }
+      const ariaLabel = t('{title} 操作面板', { title: titleText });
+      if (win.ariaLabel !== ariaLabel) {
+        win.ariaLabel = ariaLabel;
+        win.element.setAttribute('aria-label', ariaLabel);
       }
       const signature = JSON.stringify([
         operationPanelRows(resolved.definition.operationPanel, items),
@@ -276,7 +281,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         if (node.textContent !== labelText) node.textContent = labelText;
       });
       const resolvedEvaluation = resolved.evaluation;
-      const statusText = resolvedEvaluation?.status === 'stable' ? '' : resolvedEvaluation?.status === 'oscillating' ? '电路振荡，显示当前运行现场' : resolvedEvaluation?.status === 'budget' ? '计算预算已用尽' : '暂无可用运行状态';
+      const statusText = resolvedEvaluation?.status === 'stable' ? '' : resolvedEvaluation?.status === 'oscillating' ? t('电路振荡，显示当前运行现场') : resolvedEvaluation?.status === 'budget' ? t('计算预算已用尽') : t('暂无可用运行状态');
       const statusHidden = !statusText;
       if (win.status.textContent !== statusText) win.status.textContent = statusText;
       if (win.status.hidden !== statusHidden) {
@@ -296,7 +301,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         const bits = source === undefined ? component.type === 'TOGGLE4' ? component.bits : component.on : source;
         control.nodes.forEach((node, bitIndex) => {
           if (component.type === 'CUSTOM') {
-            node.setAttribute('aria-label', '打开 ' + current.label);
+            node.setAttribute('aria-label', t('打开 {label}', { label: current.label }));
             return;
           }
           const isInput = component.type === 'BUTTON' || component.type.startsWith('TOGGLE');
@@ -328,14 +333,14 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     closeButton.className = 'operation-window-close';
     closeButton.type = 'button';
     closeButton.textContent = '×';
-    closeButton.setAttribute('aria-label', '关闭操作面板');
+    closeButton.setAttribute('aria-label', t('关闭操作面板'));
     const grid = document.createElement('div');
     grid.className = 'operation-window-grid';
     const status = document.createElement('div');
     status.className = 'operation-window-status';
     status.setAttribute('role', 'status');
     const offset = windows.size % 8 * 24;
-    const win = { element, header, title, grid, status, path: path.slice(), key, workspace: app.draft, x: 80 + offset, y: 100 + offset };
+    const win = { element, header, title, closeButton, grid, status, path: path.slice(), key, workspace: app.draft, x: 80 + offset, y: 100 + offset };
     closeButton.addEventListener('click', () => close(win));
     element.addEventListener('pointerdown', event => { event.stopPropagation(); bringToFront(element); });
     element.addEventListener('keydown', event => event.stopPropagation());
@@ -373,6 +378,14 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   }
   function onBlur() { releaseAll(); }
   function onResize() { for (const win of windows) clamp(win); }
+  function refreshLocale() {
+    for (const win of windows) {
+      win.closeButton?.setAttribute('aria-label', t('关闭操作面板'));
+      win.signature = '';
+      win.ariaLabel = '';
+    }
+    render();
+  }
   window.addEventListener('pointermove', pointerMove);
   window.addEventListener('pointerup', pointerEnd);
   window.addEventListener('pointercancel', pointerEnd);
@@ -382,7 +395,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     devicePaths: () => [...windows].filter(win => win.workspace === app.draft).flatMap(win =>
       win.controls.filter(({item}) => ['GAMEPAD8','KEYBOARD8'].includes(item.component.type))
         .map(({item}) => [...win.path, item.componentId])),
-    layer, bringToFront, canOpen, open, render, releaseAll,
+    layer, bringToFront, canOpen, open, render, refreshLocale, releaseAll,
     destroy() {
       releaseAll();
       for (const win of [...windows]) close(win);

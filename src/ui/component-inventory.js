@@ -2,9 +2,10 @@
 // 系统元件固定在“系统”页；用户自定义元件从第 2 页开始按名称顺序填充。
 // 左侧元件栏是箱子中元件的“固定/取消固定”视图，箱子始终保留完整元件集合。
 import { componentIconMarkup, normalizeIconBadge } from './component-icons.js';
+import { t } from './i18n.js';
 
-export const BOX_COLS = 16;
-export const BOX_ROWS = 10;
+export const BOX_COLS = 12;
+export const BOX_ROWS = 8;
 export const BOX_PAGE_SIZE = BOX_COLS * BOX_ROWS;
 export const TOOLBAR_LAYOUT_STORAGE_KEY = 'my-circuit.toolbar-layout.v1';
 
@@ -130,7 +131,7 @@ export function buildCustomItems(definitions) {
         type: 'CUSTOM',
         definitionId: definition.id,
         label: name,
-        title: name + (badge ? '（角标 ' + badge + '）' : ''),
+        title: badge ? t('{name}（角标 {badge}）', { name, badge }) : name,
         badge,
         icon: definition.icon ? componentIconMarkup(definition.icon, badge) : null,
         deletable: true
@@ -275,7 +276,7 @@ export function buildInventory(options) {
     pages.push({
       index: pageIndex,
       kind: 'custom',
-      label: requestedTabLabels[String(pageIndex)] || ('自定义 ' + pageIndex),
+      label: requestedTabLabels[String(pageIndex)] || t('自定义 {index}', { index: pageIndex }),
       items: cells.filter(Boolean),
       cells
     });

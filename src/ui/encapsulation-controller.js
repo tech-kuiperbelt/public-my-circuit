@@ -8,6 +8,7 @@ import { createEditHistory } from './edit-history.js';
 
 import { definitionEditEligibility } from './library.js';
 import { resolveInstanceInspection } from './instance-inspection.js';
+import { t } from './i18n.js';
 
 // context 显式注入所需的应用对象、元素、服务与跨模块回调。
 export function createController(context) {
@@ -17,26 +18,27 @@ export function createController(context) {
     const instanceId = options && options.instanceId;
     const parentDraft = context.app.draft;
     if (parentDraft && (!definitionId || (options && options.edit))) {
-      context.toast.show('请先关闭当前封装详情或编辑');
+      context.toast.show(t('请先关闭当前封装详情或编辑'));
       return;
     }
     if (!context.session) {
-      context.toast.show('Session 尚未就绪');
+      context.toast.show(t('Session 尚未就绪'));
       return;
     }
     if (parentDraft && definitionId && draftPathHasDefinition(parentDraft, definitionId)) {
-      context.toast.show('该定义已在当前封装路径中，不能重复打开');
+      context.toast.show(t('该定义已在当前封装路径中，不能重复打开'));
       return;
     }
     if (instanceId && (!definitionId || (options && options.edit))) {
-      context.toast.show('振荡现场只能只读查看');
+      context.toast.show(t('振荡现场只能只读查看'));
       return;
     }
     const wantsEdit = !definitionId || Boolean(options && options.edit);
     if (wantsEdit) {
       const flushed = await context.session.flush();
       if (!flushed.ok) {
-        context.toast.show('主图纸尚未保存：' + (flushed.saveError || flushed.reason || '未知错误'));
+        const reason = flushed.saveError ? t(flushed.saveError) : (flushed.reason ? t(flushed.reason) : t('未知错误'));
+        context.toast.show(t('主图纸尚未保存：{reason}', { reason }));
         return;
       }
     }
@@ -46,7 +48,7 @@ export function createController(context) {
     if (instanceId) {
       const instance = context.app.state.components[instanceId];
       if (!instance || instance.type !== 'CUSTOM' || instance.definitionId !== definitionId) {
-        context.toast.show('封装实例与定义不匹配，无法打开现场');
+        context.toast.show(t('封装实例与定义不匹配，无法打开现场'));
         return;
       }
       resolved = resolveInstanceInspection(context.app.state, context.app.evaluation, instanceId, library);
@@ -65,7 +67,7 @@ export function createController(context) {
     let ports = [];
     let rows = 1;
     let cols = 1;
-    let name = '新元件';
+    let name = t('新元件');
     let icon = null;
     let iconBadge = null;
     let inputs = {};
@@ -78,7 +80,7 @@ export function createController(context) {
     if (definitionId) {
       const definition = library.definitions[definitionId];
       if (!definition || !definition.circuit || !definition.initialEvaluation) {
-        context.toast.show('定义数据不完整，无法打开');
+        context.toast.show(t('定义数据不完整，无法打开'));
         return;
       }
       readOnly = !wantsEdit;
@@ -96,7 +98,7 @@ export function createController(context) {
         editBlockedReason = '请返回主图纸后再编辑该定义';
       }
       if (!readOnly && !canEditDefinition) {
-        context.toast.show(editBlockedReason || '当前不能编辑该定义');
+        context.toast.show(editBlockedReason ? t(editBlockedReason) : t('当前不能编辑该定义'));
         return;
       }
       editingId = definitionId;
@@ -202,7 +204,7 @@ export function createController(context) {
   async function switchEncapsulationToEdit() {
     const draft = context.app.draft;
     if (draft && draft.inspection) {
-      context.toast.show('振荡现场已冻结，不能进入编辑模式');
+      context.toast.show(t('振荡现场已冻结，不能进入编辑模式'));
       return;
     }
     if (!draft || !draft.readOnly || !draft.definitionId || !context.session) {
@@ -211,13 +213,14 @@ export function createController(context) {
     if (!context.session.canEdit()) {
       draft.canEditDefinition = false;
       draft.editBlockedReason = '当前页面没有编辑权';
-      context.toast.show(draft.editBlockedReason);
+      context.toast.show(t(draft.editBlockedReason));
       context.syncDraftPanel();
       return;
     }
     const flushed = await context.session.flush();
     if (!flushed.ok) {
-      context.toast.show('主图纸尚未保存：' + (flushed.saveError || flushed.reason || '未知错误'));
+      const reason = flushed.saveError ? t(flushed.saveError) : (flushed.reason ? t(flushed.reason) : t('未知错误'));
+      context.toast.show(t('主图纸尚未保存：{reason}', { reason }));
       return;
     }
     const library = context.session.getLibrary();
@@ -225,7 +228,7 @@ export function createController(context) {
     if (!definition || !definition.circuit || !definition.initialEvaluation) {
       draft.canEditDefinition = false;
       draft.editBlockedReason = '定义数据不完整';
-      context.toast.show('定义数据不完整，无法编辑');
+      context.toast.show(t('定义数据不完整，无法编辑'));
       context.syncDraftPanel();
       return;
     }
@@ -239,12 +242,12 @@ export function createController(context) {
     draft.metadataOnly = eligibility.metadataOnly;
     draft.editBlockedReason = eligibility.reason;
     if (!eligibility.allowed) {
-      context.toast.show(eligibility.reason || '当前不能编辑该定义');
+      context.toast.show(eligibility.reason ? t(eligibility.reason) : t('当前不能编辑该定义'));
       context.syncDraftPanel();
       return;
     }
     if (draft.parent && !eligibility.metadataOnly) {
-      context.toast.show('请返回主图纸后再编辑该定义');
+      context.toast.show(t('请返回主图纸后再编辑该定义'));
       context.syncDraftPanel();
       return;
     }
@@ -279,7 +282,7 @@ export function createController(context) {
     context.revealWorkbenchCanvas();
     context.updateRuntimeStatus();
     context.app.render();
-    context.toast.show('已进入编辑模式');
+    context.toast.show(t('已进入编辑模式'));
   }
 
   async function copyEncapsulationToNewDraft() {
@@ -288,21 +291,22 @@ export function createController(context) {
       return;
     }
     if (draft.inspection) {
-      context.toast.show('振荡现场已冻结，不能另存为新元件');
+      context.toast.show(t('振荡现场已冻结，不能另存为新元件'));
       return;
     }
     if (draft.parent) {
-      context.toast.show('请返回主图纸后再另存为新元件');
+      context.toast.show(t('请返回主图纸后再另存为新元件'));
       return;
     }
     if (!context.session.canEdit()) {
-      context.toast.show('当前页面没有编辑权');
+      context.toast.show(t('当前页面没有编辑权'));
       context.syncDraftPanel();
       return;
     }
     const flushed = await context.session.flush();
     if (!flushed.ok) {
-      context.toast.show('主图纸尚未保存：' + (flushed.saveError || flushed.reason || '未知错误'));
+      const reason = flushed.saveError ? t(flushed.saveError) : (flushed.reason ? t(flushed.reason) : t('未知错误'));
+      context.toast.show(t('主图纸尚未保存：{reason}', { reason }));
       return;
     }
     const library = context.session.getLibrary();
@@ -319,10 +323,10 @@ export function createController(context) {
     if (draft.readOnly && draft.definitionId) {
       const definition = library.definitions[draft.definitionId];
       if (!definition || !definition.circuit || !definition.initialEvaluation) {
-        context.toast.show('定义数据不完整，无法复制');
+        context.toast.show(t('定义数据不完整，无法复制'));
         return;
       }
-      sourceName = definition.name || '新元件';
+      sourceName = definition.name || t('新元件');
       state = normalizeNetColors(cloneValue(definition.circuit), library.definitions);
       evaluation = cloneValue(definition.initialEvaluation);
       ports = cloneValue(definition.ports || []);
@@ -335,7 +339,7 @@ export function createController(context) {
         if (port.direction === 'in') inputs[port.id] = 0;
       }
     } else {
-      sourceName = (context.encapName && context.encapName.value.trim()) || draft.name || '新元件';
+      sourceName = (context.encapName && context.encapName.value.trim()) || draft.name || t('新元件');
       state = normalizeNetColors(cloneValue(draft.state), library.definitions);
       evaluation = cloneValue(draft.evaluation);
       ports = cloneValue(draft.ports || []);
@@ -418,12 +422,12 @@ export function createController(context) {
     context.updatePlacementHint();
     context.updateRuntimeStatus();
     context.app.render();
-    context.toast.show('已切换为新元件「' + name + '」，点击“保存”后写入元件库');
+    context.toast.show(t('已切换为新元件「{name}」，点击“保存”后写入元件库', { name }));
   }
 
   function resetEncapCloseDialogButtons() {
     if (context.encapCloseSave) {
-      context.encapCloseSave.textContent = '保存并关闭';
+      context.encapCloseSave.textContent = t('保存并关闭');
     }
     [context.encapCloseCancel, context.encapCloseDiscard, context.encapCloseSave].forEach(function (button) {
       if (button) button.disabled = false;
@@ -476,7 +480,7 @@ export function createController(context) {
     if (context.encapCloseDiscard) context.encapCloseDiscard.disabled = true;
     if (context.encapCloseSave) {
       context.encapCloseSave.disabled = true;
-      context.encapCloseSave.textContent = '保存中…';
+      context.encapCloseSave.textContent = t('保存中…');
     }
     try {
       await saveEncapsulationEditor({ close: true });
@@ -602,16 +606,16 @@ export function createController(context) {
     const draft = context.app.draft;
     if (!draft) return;
     if (draft.inspection) {
-      context.toast.show('振荡现场已冻结，不能保存');
+      context.toast.show(t('振荡现场已冻结，不能保存'));
       return;
     }
     if (!canEditDraftMetadata(draft)) {
-      context.toast.show('只读详情不能保存；请先点击“编辑”');
+      context.toast.show(t('只读详情不能保存；请先点击“编辑”'));
       return;
     }
     const name = (context.encapName.value || '').trim();
     if (!name) {
-      context.toast.show('请填写定义名称');
+      context.toast.show(t('请填写定义名称'));
       return;
     }
     draft.name = name;
@@ -621,12 +625,12 @@ export function createController(context) {
     }
     if (draft.metadataOnly) {
       if (!draft.definitionId) {
-        context.toast.show('受限编辑缺少定义 ID');
+        context.toast.show(t('受限编辑缺少定义 ID'));
         return;
       }
       context.encapSave.disabled = true;
       const previousText = context.encapSave.textContent;
-      context.encapSave.textContent = '保存中…';
+      context.encapSave.textContent = t('保存中…');
       try {
         const result = await context.session.updateDefinitionMetadata(draft.definitionId, {
           name,
@@ -639,7 +643,7 @@ export function createController(context) {
           context.toast.show(context.formatLibraryError(result));
           return;
         }
-        context.toast.show('定义展示信息已更新');
+        context.toast.show(t('定义展示信息已更新'));
         if (context.onDefinitionSaved) {
           context.onDefinitionSaved(result.definition, false);
         }
@@ -655,7 +659,7 @@ export function createController(context) {
     });
     context.clearSaveErrorHighlight?.();
     if (hasClock) {
-      context.toast.show('封装电路暂不支持 CLOCK；请先从内部电路移除');
+      context.toast.show(t('封装电路暂不支持 CLOCK；请先从内部电路移除'));
       return;
     }
     const layout = validateDraftPorts(draft);
@@ -677,11 +681,11 @@ export function createController(context) {
       externalInputs: zeroInputs
     });
     if (!initial.ok) {
-      context.toast.show('初态求值失败：' + (initial.reason || '未知错误'));
+      context.toast.show(t('初态求值失败：{reason}', { reason: initial.reason ? t(initial.reason) : t('未知错误') }));
       return;
     }
     if (initial.status !== 'stable' || (initial.pending && initial.pending.length > 0)) {
-      context.toast.show('当前电路仍在持续变化（存在振荡），请先消除振荡后再保存');
+      context.toast.show(t('当前电路仍在持续变化（存在振荡），请先消除振荡后再保存'));
       return;
     }
     const isNew = !draft.definitionId;
@@ -690,7 +694,7 @@ export function createController(context) {
     );
     context.encapSave.disabled = true;
     const previousText = context.encapSave.textContent;
-    context.encapSave.textContent = '校验中…';
+    context.encapSave.textContent = t('校验中…');
     try {
       const result = draft.definitionId
         ? await context.session.updateDefinition(candidate)
@@ -703,7 +707,7 @@ export function createController(context) {
         }
         return;
       }
-      context.toast.show(draft.definitionId ? '定义已更新' : '定义已保存');
+      context.toast.show(draft.definitionId ? t('定义已更新') : t('定义已保存'));
       if (context.onDefinitionSaved) {
         context.onDefinitionSaved(result.definition || candidate, isNew);
       }
@@ -716,23 +720,23 @@ export function createController(context) {
 
   async function deleteDefinition(definitionId) {
     if (context.app.draft) {
-      context.toast.show(context.app.draft.readOnly ? '请先关闭封装详情' : '请先保存或取消封装编辑');
+      context.toast.show(context.app.draft.readOnly ? t('请先关闭封装详情') : t('请先保存或取消封装编辑'));
       return;
     }
     const session = context.session;
     if (!session) return;
     const name = session.getLibrary().definitions[definitionId]?.name || definitionId;
     const confirmed = await context.dialog.confirm({
-      title: '删除定义',
-      message: '确定删除自定义元件「' + name + '」？',
-      confirmLabel: '删除',
+      title: t('删除定义'),
+      message: t('确定删除自定义元件「{name}」？', { name }),
+      confirmLabel: t('删除'),
       danger: true
     });
     if (!confirmed || context.app.draft) return;
 
     const result = await session.deleteDefinition(definitionId);
     if (result.ok) {
-      context.toast.show('定义已删除');
+      context.toast.show(t('定义已删除'));
     } else {
       context.toast.show(context.formatLibraryError(result));
     }

@@ -1,6 +1,7 @@
 import { isDisplayType } from '../core/display.js';
 // Browser UI preference only; never part of the circuit, Definition Schema, or Session.
 import { customItemKey, itemKey } from './component-inventory.js';
+import { t } from './i18n.js';
 
 export const DOUBLE_CLICK_ACTION_STORAGE_KEY = 'my-circuit.doubleClickActions.v1';
 
@@ -52,31 +53,31 @@ export function doubleClickActionOptions(type, options) {
   const list = [];
   if (type === 'CUSTOM') {
     if (opts.hasOperationPanel) {
-      list.push({ id: 'operation-panel', label: '操作面板' });
+      list.push({ id: 'operation-panel', label: t('操作面板') });
     }
-    list.push({ id: 'instance-circuit', label: '内部电路' });
-    list.push({ id: 'details', label: '详细' });
+    list.push({ id: 'instance-circuit', label: t('内部电路') });
+    list.push({ id: 'details', label: t('详细') });
   } else if (type === 'CLOCK') {
-    list.push({ id: 'clock-mode', label: '自动/手动' });
-    list.push({ id: 'clock-period', label: '设置周期…' });
+    list.push({ id: 'clock-mode', label: t('自动/手动') });
+    list.push({ id: 'clock-period', label: t('设置周期…') });
   } else if (isDisplayType(type)) {
-    list.push({ id: 'view-display', label: '查看显示器…' });
+    list.push({ id: 'view-display', label: t('查看显示器…') });
   } else if (type === 'ROM') {
-    list.push({ id: 'edit-rom', label: '编辑 ROM…' });
+    list.push({ id: 'edit-rom', label: t('编辑 ROM…') });
   } else if (type === 'TONE_GENERATOR') {
-    list.push({ id: 'configure-tone', label: '声音设置…' });
+    list.push({ id: 'configure-tone', label: t('声音设置…') });
   } else if (type === 'BUZZER') {
-    list.push({ id: 'configure-buzzer', label: '蜂鸣器设置…' });
+    list.push({ id: 'configure-buzzer', label: t('蜂鸣器设置…') });
   }
   for (const item of COMMON_ACTION_OPTIONS) {
-    list.push({ id: item.id, label: item.label });
+    list.push({ id: item.id, label: t(item.label) });
   }
   return list;
 }
 
 export function doubleClickActionLabel(type, actionId, options) {
   const match = doubleClickActionOptions(type, options).find(item => item.id === actionId);
-  return match ? match.label : '无';
+  return match ? match.label : t('无');
 }
 
 export function resolveDoubleClickAction(actions, type, definitionId, options) {

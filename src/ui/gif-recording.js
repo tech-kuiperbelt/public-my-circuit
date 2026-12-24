@@ -1,5 +1,6 @@
 import { createGifEncoder } from './gif-encoder.js';
 import { openGifScreen } from './gif-screen.js';
+import { t } from './i18n.js';
 
 export function createGifRecording({ capture, dialog, toast, onChange, encoderFactory = createGifEncoder,
   openScreen = openGifScreen, waitForLayout }) {
@@ -16,12 +17,12 @@ export function createGifRecording({ capture, dialog, toast, onChange, encoderFa
     if (phase === 'idle' && !encoder) return;
     releaseScreen();
     encoder?.dispose(); encoder = null; phase = 'idle'; changed();
-    toast.show('录像失败：' + (error?.message || error));
+    toast.show(t('录像失败：{error}', { error: error?.message || error }));
   }
   function add(image) {
     if (!width) { width = image.width; height = image.height; }
     if (encoder.addFrame(image)) { frames++; changed(); }
-    if (frames >= 300) void stop('已达到300帧，录像已结束');
+    if (frames >= 300) void stop(t('已达到300帧，录像已结束'));
   }
 
   // 共享视频异步更新。只排队一次后续取景，避免快速操作堆积截图请求。
@@ -66,7 +67,12 @@ export function createGifRecording({ capture, dialog, toast, onChange, encoderFa
       phase = 'naming'; changed();
       const now = new Date(), pad = n => String(n).padStart(2, '0');
       const defaultName = `my-circuit-${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.gif`;
-      const name = await dialog.prompt({ title: '下载 GIF 录像', label: '文件名', value: defaultName, confirmLabel: '下载' });
+      const name = await dialog.prompt({
+        title: t('下载 GIF 录像'),
+        label: t('文件名'),
+        value: defaultName,
+        confirmLabel: t('下载')
+      });
       if (name !== null) {
         const filename = name.trim() || defaultName;
         const url = URL.createObjectURL(new Blob([bytes], {type:'image/gif'}));
@@ -94,13 +100,13 @@ export function createGifRecording({ capture, dialog, toast, onChange, encoderFa
           screen = await openScreen({ onEnded: () => void stop() });
         } catch (error) {
           phase = 'idle'; changed();
-          if (!['NotAllowedError', 'AbortError'].includes(error.name)) toast.show('无法录屏：' + error.message);
+          if (!['NotAllowedError', 'AbortError'].includes(error.name)) toast.show(t('无法录屏：{error}', { error: error.message }));
           return;
         }
       }
       try {
         phase = 'recording';
-        encoder = encoderFactory({onError:fail,onLimit:() => void stop('录像达到资源上限，已自动结束')});
+        encoder = encoderFactory({onError:fail,onLimit:() => void stop(t('录像达到资源上限，已自动结束'))});
         previous = typeof identity === 'function' ? identity() : identity;
         changed();
         frame();

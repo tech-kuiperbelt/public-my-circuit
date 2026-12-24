@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 const guides = {
   CONST1: {
     title: '常量 1 · 使用说明',
@@ -41,12 +43,12 @@ const guides = {
   },
   CLOCK: {
     title: '时钟 CLOCK · 使用说明',
-    message: `OUT 在 0 和 1 之间交替变化。一个周期包含一次上升沿和一次下降沿。右键选择「设置周期…」调整周期，数值越大，变化越慢。
+    message: `OUT 在 0 和 1 之间交替变化。一个周期包含一次上升沿和一次下降沿。右键选择「设置周期…」输入频率（Hz），数值越大，变化越快（有效范围 0.00002～10 Hz，默认 1 Hz；超出范围也可保存，按边界速率运行）。
 
 试一试
 把 OUT 接到灯泡。右键选择「自动/手动」，自动模式下可看到灯反复亮灭。切到手动模式，填入运行周期数 3，点击「运行」，时钟会运行 3 个周期后停止。
 
-计数记录已发出的上升沿。「重置计数」会中断当前手动任务并清零计数。封装需要时钟时，请在主图纸放置时钟，通过输入管脚送入封装。`
+计数记录已发出的上升沿。「重置计数」会中断当前手动任务并清零计数。右键「显示内容」可在右上角的周期计数与实际频率之间切换。封装需要时钟时，请在主图纸放置时钟，通过输入管脚送入封装。`
   },
   NOT: {
     title: '非门 NOT · 使用说明',
@@ -222,22 +224,28 @@ export function componentHelpItem(app, type, definitionId) {
   if (type === 'CUSTOM' && definitionId) {
     const definition = app.getDefinitions().definitions[definitionId];
     if (!definition?.description?.trim()) return null;
-    return { label: '使用说明…', onSelect: () => app.openComponentHelp(type, definition) };
+    return { label: t('使用说明…'), onSelect: () => app.openComponentHelp(type, definition) };
   }
   if (!Object.hasOwn(guides, type)) return null;
-  return { label: '使用说明…', onSelect: () => app.openComponentHelp(type) };
+  return { label: t('使用说明…'), onSelect: () => app.openComponentHelp(type) };
 }
 
 export function showComponentHelp(dialog, type, definition) {
   if (type === 'CUSTOM' && definition?.description?.trim()) {
     return dialog.confirm({
-      title: definition.name + ' · 使用说明',
+      title: t('{name} · 使用说明', { name: definition.name }),
       message: definition.description,
       markdown: true,
       hideCancel: true,
-      confirmLabel: '关闭'
+      confirmLabel: t('关闭')
     });
   }
   if (!Object.hasOwn(guides, type)) return;
-  return dialog.confirm({ ...guides[type], hideCancel: true, confirmLabel: '关闭' });
+  const guide = guides[type];
+  return dialog.confirm({
+    title: t(guide.title),
+    message: t(guide.message),
+    hideCancel: true,
+    confirmLabel: t('关闭')
+  });
 }

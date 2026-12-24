@@ -1,5 +1,6 @@
 import { DEFAULT_MAPPING, validMapping } from '../core/devices.js';
 import { active, terminalBytes, virtualKey, deviceHit, drawDevice, isDevice } from './device-layout.js';
+import { t } from './i18n.js';
 
 export function attachDevices(app,canvas,toast) {
   let focus=null, mapping=null, enabled=false, order=2000;
@@ -58,7 +59,7 @@ export function attachDevices(app,canvas,toast) {
     if(!queue) return;
     // 一次按键只提交一个批次，避免残留半个转义序列。
     if(queue.length+bytes.length>16) {
-      toast.show('键盘缓冲区空间不足，本次按键未写入');
+      toast.show(t('键盘缓冲区空间不足，本次按键未写入'));
       return;
     }
     app.sendDevices(bytes.map(byte=>({path:focus,byte})));
@@ -191,11 +192,11 @@ export function attachDevices(app,canvas,toast) {
     const d=document.createElement('dialog');
     mapping=d;
     d.className='device-mapping';
-    d.setAttribute('aria-label','Gamepad 8 按键映射');
+    d.setAttribute('aria-label',t('Gamepad 8 按键映射'));
     const title=document.createElement('h3');
-    title.textContent='Gamepad 8 · 按键映射';
+    title.textContent=t('Gamepad 8 · 按键映射');
     const instruction=document.createElement('p');
-    instruction.textContent='点击要修改的按键，再按下新的键盘按键。';
+    instruction.textContent=t('点击要修改的按键，再按下新的键盘按键。');
     const grid=document.createElement('div');
     grid.className='mapping-grid';
     d.append(title,instruction,grid);
@@ -203,13 +204,13 @@ export function attachDevices(app,canvas,toast) {
     const labels=['↑','↓','←','→','A','B','C','D'];
     function update() {
       buttons.forEach((b,i)=>{
-        b.lastElementChild.textContent=i===capture?'请按键':values[i];
+        b.lastElementChild.textContent=i===capture?t('请按键'):values[i];
         b.setAttribute('aria-pressed',String(i===capture));
         b.title=labels[i]+' · '+values[i];
       });
       save.disabled=!validMapping(values)||values.includes('Escape');
       const shared=Object.values(app.getState().components).some(other=>other!==c&&other.type==='GAMEPAD8'&&(other.mapping||DEFAULT_MAPPING).some(v=>values.includes(v)));
-      hint.textContent=save.disabled?'按键重复或无效':shared?'与其他手柄共享按键':'';
+      hint.textContent=save.disabled?t('按键重复或无效'):shared?t('与其他手柄共享按键'):'';
     }
     const buttons=labels.map((l,i)=>{
       const b=button(grid,l,()=>{ capture=i; update(); });
@@ -220,9 +221,9 @@ export function attachDevices(app,canvas,toast) {
     hint.setAttribute('role','status');
     const actions=document.createElement('footer');
     d.append(hint,actions);
-    button(actions,'恢复默认',()=>{ values=[...DEFAULT_MAPPING];capture=-1;update(); });
-    button(actions,'取消',()=>d.close());
-    const save=button(actions,'确定',()=>{ app.mapDevice(path,values);d.close(); });
+    button(actions,t('恢复默认'),()=>{ values=[...DEFAULT_MAPPING];capture=-1;update(); });
+    button(actions,t('取消'),()=>d.close());
+    const save=button(actions,t('确定'),()=>{ app.mapDevice(path,values);d.close(); });
     save.className='primary';
     d.onkeydown=e=>{
       if(e.code==='Escape'||capture<0) return;
@@ -252,10 +253,11 @@ export function attachDevices(app,canvas,toast) {
     title.style.flex='1';
     header.append(title);
     element.append(header);
-    if(c.type==='GAMEPAD8') button(header,'按键映射',()=>app.editMapping(path));
+    let mapBtn=null;
+    if(c.type==='GAMEPAD8') mapBtn=button(header,t('按键映射'),()=>app.editMapping(path));
     let toggle;
     if(c.type==='KEYBOARD8') {
-      toggle=button(header,'映射物理键盘',()=>{
+      toggle=button(header,t('映射物理键盘'),()=>{
         enabled=true;
         leave();
         if(same(mappedPath,path)) mappedPath=null;
@@ -272,16 +274,16 @@ export function attachDevices(app,canvas,toast) {
     function syncMapping() {
       if(!toggle) return;
       const mapped=same(mappedPath,path);
-      const label=mapped?'取消映射':'映射物理键盘';
+      const label=mapped?t('取消映射'):t('映射物理键盘');
       if(toggle.textContent===label && toggle.hasAttribute('aria-pressed')) return;
       toggle.textContent=label;
-      toggle.title=mapped?'取消映射物理键盘':label;
+      toggle.title=mapped?t('取消映射物理键盘'):label;
       toggle.setAttribute('aria-pressed',String(mapped));
     }
     const close=button(header,'×',()=>closePopup(popup));
     close.className='device-close';
-    close.title='关闭';
-    close.setAttribute('aria-label','关闭');
+    close.title=t('关闭');
+    close.setAttribute('aria-label',t('关闭'));
     const panel=document.createElement('canvas');
     panel.width=c.type==='GAMEPAD8'?600:1200;panel.height=c.type==='GAMEPAD8'?300:500;
     panel.style.cssText='display:block;touch-action:none;width:min(85vw,'+panel.width*.7+'px);height:auto';
@@ -328,7 +330,12 @@ export function attachDevices(app,canvas,toast) {
       const r=panel.getBoundingClientRect();
       press(path,deviceHit(local,{x:(e.clientX-r.left)*panel.width/r.width/5,y:(e.clientY-r.top)*panel.height/r.height/5}),e);
     };
-    const popup={path,element,fit,paint(){
+    const popup={path,element,fit,refreshLocale(){
+      if(mapBtn) mapBtn.textContent=t('按键映射');
+      syncMapping();
+      close.title=t('关闭');
+      close.setAttribute('aria-label',t('关闭'));
+    },paint(){
       syncMapping();
       const current=resolve(path);
       if(!current) return;
@@ -339,6 +346,10 @@ export function attachDevices(app,canvas,toast) {
     popups.set(key,popup);
     popup.paint();
   };
+  function refreshLocale() {
+    for(const popup of popups.values()) popup.refreshLocale();
+  }
+  app.refreshDeviceLocale=refreshLocale;
   app.closePanelDevice=path=>{
     for(const popup of popups.values()) {
       if(same(popup.path.slice(0,-1),path)) closePopup(popup);
@@ -365,5 +376,5 @@ export function attachDevices(app,canvas,toast) {
   window.addEventListener('resize',()=>{for(const popup of popups.values()) popup.fit();});
   window.addEventListener('blur',()=>resetInput());
   globalThis.document?.addEventListener?.('visibilitychange',()=>{if(document.hidden)resetInput();});
-  return {key,keyup,cancel,leave,press};
+  return {key,keyup,cancel,leave,press,refreshLocale};
 }

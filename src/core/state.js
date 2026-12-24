@@ -4,6 +4,8 @@ import {
   CLOCK_DEFAULT_PERIOD,
   CLOCK_MAX_PERIOD,
   CLOCK_MIN_PERIOD,
+  isValidClockDisplayMode,
+  isValidClockFrequencyHz,
   isValidClockRunCycles,
   FRAME_DEFAULT_COLOR,
   FRAME_DEFAULT_LABEL
@@ -61,6 +63,12 @@ export function addComponent(state, type, cx, cy, opts) {
   if (type === 'CLOCK') {
     component.on = Boolean(options.on);
     component.period = normalizeClockPeriod(options.period);
+    if (isValidClockFrequencyHz(options.frequencyHz)) {
+      component.frequencyHz = options.frequencyHz;
+    }
+    if (isValidClockDisplayMode(options.displayMode) && options.displayMode !== 'count') {
+      component.displayMode = options.displayMode;
+    }
     component.mode = options.mode === 'manual' ? 'manual' : 'auto';
     component.runCycles = isValidClockRunCycles(options.runCycles) ? options.runCycles : 1;
   }

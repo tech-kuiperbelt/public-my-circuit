@@ -1,6 +1,7 @@
 // Tone Generator 非模态可拖拽属性浮窗（基础设置 + 外部控制只读联动 + 试听）。
 import { TONE_DEFAULT_CONFIG, TONE_PRESETS, decodeToneState } from '../core/tone.js';
 import { createFloatingWindows, bindAutoplayNotice } from './floating-window.js';
+import { t } from './i18n.js';
 
 const STYLE = `
 .tone-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
@@ -44,6 +45,26 @@ export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
   const { open, close, closeAll, windows, setHidden } =
     createFloatingWindows('tone-windows', STYLE, create);
 
+  function applyWinLocale(win) {
+    win.closeBtn.setAttribute('aria-label', t('关闭'));
+    setText(win.basicTitle, t('基础设置'));
+    setText(win.toneLabel, t('音色'));
+    win.toneSelect.setAttribute('aria-label', t('音色'));
+    setText(win.toneExtBadge, t('外部'));
+    setText(win.volumeLabel, t('音量'));
+    win.volumeRange.setAttribute('aria-label', t('音量'));
+    setText(win.mutedLabel, t('静音'));
+    setText(win.previewBtn, t('试听 (C4)'));
+    setText(win.extTitle, t('外部控制'));
+    setText(win.extToneLabel, t('外部音色控制'));
+    setText(win.extVolumeLabel, t('外部音量控制'));
+    setText(win.autoplayNotice, t('点击页面任意位置启用音频'));
+  }
+
+  function refreshLocale() {
+    for (const win of windows.values()) applyWinLocale(win);
+  }
+
   function create(id) {
     const element = document.createElement('section');
     element.className = 'tone-window';
@@ -51,52 +72,61 @@ export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
     element.setAttribute('role', 'dialog');
     element.setAttribute('aria-modal', 'false');
     element.innerHTML = `
-      <header><strong>Tone Generator</strong><button type="button" aria-label="关闭">×</button></header>
+      <header><strong>Tone Generator</strong><button type="button" data-role="close">×</button></header>
       <div class="tone-section">
-        <div class="tone-section-title">基础设置</div>
+        <div class="tone-section-title" data-role="basic-title"></div>
         <div class="tone-row">
-          <span class="tone-row-label">音色</span>
-          <select data-role="tone" aria-label="音色">${buildToneOptionsMarkup()}</select>
-          <span class="tone-ext-badge" data-role="tone-ext-badge" hidden>外部</span>
+          <span class="tone-row-label" data-role="tone-label"></span>
+          <select data-role="tone">${buildToneOptionsMarkup()}</select>
+          <span class="tone-ext-badge" data-role="tone-ext-badge" hidden></span>
         </div>
         <div class="tone-row">
-          <span class="tone-row-label">音量</span>
-          <input type="range" min="0" max="100" step="1" value="${TONE_DEFAULT_CONFIG.volume}" data-role="volume" aria-label="音量">
+          <span class="tone-row-label" data-role="volume-label"></span>
+          <input type="range" min="0" max="100" step="1" value="${TONE_DEFAULT_CONFIG.volume}" data-role="volume">
           <output data-role="volume-out">${TONE_DEFAULT_CONFIG.volume}%</output>
         </div>
         <div class="tone-row">
-          <label><span class="tone-row-label">静音</span><input type="checkbox" data-role="muted"></label>
+          <label><span class="tone-row-label" data-role="muted-label"></span><input type="checkbox" data-role="muted"></label>
         </div>
-        <button type="button" class="tone-preview" data-role="preview">试听 (C4)</button>
+        <button type="button" class="tone-preview" data-role="preview"></button>
       </div>
       <div class="tone-section">
-        <div class="tone-section-title">外部控制</div>
+        <div class="tone-section-title" data-role="ext-title"></div>
         <div class="tone-row">
-          <label><span class="tone-row-label">外部音色控制</span><input type="checkbox" data-role="external-tone"></label>
+          <label><span class="tone-row-label" data-role="ext-tone-label"></span><input type="checkbox" data-role="external-tone"></label>
         </div>
         <div class="tone-row">
-          <label><span class="tone-row-label">外部音量控制</span><input type="checkbox" data-role="external-volume"></label>
+          <label><span class="tone-row-label" data-role="ext-volume-label"></span><input type="checkbox" data-role="external-volume"></label>
         </div>
       </div>
-      <div class="tone-autoplay-notice" data-role="autoplay-notice" role="status" hidden>点击页面任意位置启用音频</div>`;
+      <div class="tone-autoplay-notice" data-role="autoplay-notice" role="status" hidden></div>`;
 
     const find = selector => element.querySelector(selector);
     const win = {
       id,
       element,
       title: find('header strong'),
+      closeBtn: find('[data-role="close"]'),
+      basicTitle: find('[data-role="basic-title"]'),
+      toneLabel: find('[data-role="tone-label"]'),
       toneSelect: find('[data-role="tone"]'),
       toneExtBadge: find('[data-role="tone-ext-badge"]'),
+      volumeLabel: find('[data-role="volume-label"]'),
       volumeRange: find('[data-role="volume"]'),
       volumeOut: find('[data-role="volume-out"]'),
+      mutedLabel: find('[data-role="muted-label"]'),
       mutedInput: find('[data-role="muted"]'),
       previewBtn: find('[data-role="preview"]'),
+      extTitle: find('[data-role="ext-title"]'),
+      extToneLabel: find('[data-role="ext-tone-label"]'),
       extToneInput: find('[data-role="external-tone"]'),
+      extVolumeLabel: find('[data-role="ext-volume-label"]'),
       extVolumeInput: find('[data-role="external-volume"]'),
       autoplayNotice: find('[data-role="autoplay-notice"]')
     };
+    applyWinLocale(win);
 
-    find('header button').addEventListener('click', () => close(id));
+    win.closeBtn.addEventListener('click', () => close(id));
 
     win.toneSelect.addEventListener('change', () => {
       if (win.toneSelect.disabled || !onConfig) return;
@@ -188,5 +218,5 @@ export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
     }
   }
 
-  return { open, close, closeAll, sync };
+  return { open, close, closeAll, sync, refreshLocale };
 }

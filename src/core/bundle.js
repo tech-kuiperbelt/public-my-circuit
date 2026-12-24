@@ -511,10 +511,22 @@ function sourceWireConflict(snapshot, definitions) {
     const bounds = componentBounds(component, definitions);
     const conflicts = snapshot.wires.filter(wire => wireObstructsBounds(wire, bounds));
     if (!conflicts.length) continue;
-    const ids = conflicts.slice(0, 3).map(wire => wire.id).join('、');
+    const wireIds = conflicts.slice(0, 3).map(wire => wire.id);
+    const ids = wireIds.join('、');
     const wires = conflicts.length > 3 ? ids + ' 等 ' + conflicts.length + ' 条' : ids;
     return fail('DRAWING_INVALID',
-      `文件中的元件 ${component.id}（${component.type}，格坐标 ${component.cx}, ${component.cy}）与导线 ${wires} 重叠，请移开元件或调整导线后重新导出。`);
+      `文件中的元件 ${component.id}（${component.type}，格坐标 ${component.cx}, ${component.cy}）与导线 ${wires} 重叠，请移开元件或调整导线后重新导出。`,
+      {
+        errorCode: 'SOURCE_WIRE_CONFLICT',
+        errorParams: {
+          componentId: component.id,
+          componentType: component.type,
+          cx: component.cx,
+          cy: component.cy,
+          wireIds,
+          wireCount: conflicts.length
+        }
+      });
   }
   return null;
 }

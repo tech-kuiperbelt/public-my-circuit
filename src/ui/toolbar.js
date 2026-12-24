@@ -1,4 +1,5 @@
 import { iconMarkupWithBadge } from './component-icons.js';
+import { t } from './i18n.js';
 // 职责：顶部工具栏（工具）与左侧元件栏（元件定义图标）。
 // 顶部 = 工具：点击产生动作或切换模式（删除等）。
 // 左侧 = meta 元件/工具：系统内建定义的图标；线也是元件（特殊：点击进入画线/接线模式）。
@@ -348,6 +349,13 @@ function buildCells(container, slots, options) {
 
   container.textContent = '';
   const cells = [];
+  const cellSlots = new Map();
+
+  function cellTitle(slot) {
+    const base = slot.definitionId ? slot.title : t(slot.title);
+    const suffix = handlers.titleSuffix ? t(handlers.titleSuffix) : '';
+    return base + suffix;
+  }
 
   for (const slot of slots) {
     const cell = document.createElement('div');
@@ -360,6 +368,7 @@ function buildCells(container, slots, options) {
       continue;
     }
 
+    cellSlots.set(cell, slot);
     cell.dataset.type = slot.type;
     if (slot.key) {
       cell.dataset.itemKey = slot.key;
@@ -372,11 +381,10 @@ function buildCells(container, slots, options) {
       cell.innerHTML = slot.icon;
       cell.classList.add('bar-icon');
     } else {
-      cell.textContent = slot.label;
+      cell.textContent = slot.definitionId ? slot.label : t(slot.label);
     }
     // 元件、导线、分组框都支持 Ctrl/Cmd 连续创建，悬停提示里补一句。
-    const titleSuffix = handlers.titleSuffix ? handlers.titleSuffix : '';
-    cell.title = slot.title + titleSuffix;
+    cell.title = cellTitle(slot);
     cell.setAttribute('role', 'button');
     if (['FLOATING_SIGNALS', 'NET_COLORS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
     cell.setAttribute('aria-label', cell.title);
@@ -449,12 +457,21 @@ function buildCells(container, slots, options) {
   }
 
   function setSignalDisplayLevel(level) {
-    const ranges = ['关闭', '悬空管脚与端点', '全部 OUT＋悬空', '全部管脚＋悬空', '全部管脚＋悬空＋高电平导线与接点'];
+    const ranges = [
+      t('关闭', null, 'signal-level'),
+      t('悬空管脚与端点'),
+      t('全部 OUT＋悬空'),
+      t('全部管脚＋悬空'),
+      t('全部管脚＋悬空＋高电平导线与接点')
+    ];
     setItemActive('FLOATING_SIGNALS', level > 0);
+    const nextLabel = level === ranges.length - 1 ? t('关闭', null, 'signal-level') : t('{level}档', { level: level + 1 });
     for (const cell of cells) {
       if (cell.dataset.type !== 'FLOATING_SIGNALS') continue;
       cell.dataset.level = String(level);
-      cell.title = `管脚状态：${level ? level + '档 · ' : ''}${ranges[level]}（点击切换${level === ranges.length - 1 ? '关闭' : (level + 1) + '档'}）`;
+      cell.title = level
+        ? t('管脚状态：{level}档 · {range}（点击切换{next}）', { level, range: ranges[level], next: nextLabel })
+        : t('管脚状态：{range}（点击切换{next}）', { range: ranges[0], next: nextLabel });
       cell.setAttribute('aria-label', cell.title);
       let badge = cell.querySelector('.signal-level');
       if (level) {
@@ -468,7 +485,17 @@ function buildCells(container, slots, options) {
     setItemActive('NET_COLORS', visible);
     for (const cell of cells) {
       if (cell.dataset.type !== 'NET_COLORS') continue;
-      cell.title = '显示 net 颜色：' + (visible ? '开启' : '关闭');
+      cell.title = visible ? t('显示 net 颜色：开启') : t('显示 net 颜色：关闭');
+      cell.setAttribute('aria-label', cell.title);
+    }
+  }
+
+  function refreshLocale() {
+    for (const [cell, slot] of cellSlots) {
+      if (!slot.icon && !slot.definitionId) {
+        cell.textContent = t(slot.label);
+      }
+      cell.title = cellTitle(slot);
       cell.setAttribute('aria-label', cell.title);
     }
   }
@@ -491,7 +518,7 @@ function buildCells(container, slots, options) {
     }
   }
 
-  return { activateTool, setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible };
+  return { activateTool, setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible, refreshLocale };
 }
 
 export function createComponentBar(container, options) {
@@ -535,6 +562,9 @@ export function createComponentBar(container, options) {
     setItems(nextItems) {
       items = nextItems;
       render();
+    },
+    refreshLocale() {
+      if (bar) bar.refreshLocale();
     }
   };
 }

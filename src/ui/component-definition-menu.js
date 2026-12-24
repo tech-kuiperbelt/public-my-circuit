@@ -1,6 +1,7 @@
 import { componentHelpItem } from './component-help.js';
 import { getDefinition } from '../core/definition-source.js';
 import { operationPanelItems } from './operation-panel-layout.js';
+import { t } from './i18n.js';
 import {
   createDoubleClickActionStore,
   doubleClickActionLabel,
@@ -31,7 +32,7 @@ export function createComponentDefinitionMenu({
     const context = actionContext(type, id);
     const current = store.get(type, id, context);
     return {
-      label: '双击默认动作（' + doubleClickActionLabel(type, current, context) + '）',
+      label: t('双击默认动作（{action}）', { action: doubleClickActionLabel(type, current, context) }),
       children: doubleClickActionOptions(type, context).map(option => ({
         label: option.label,
         checked: option.id === current,
@@ -44,18 +45,18 @@ export function createComponentDefinitionMenu({
     const { type, definitionId } = item;
     const items = [];
     if (type === 'CUSTOM') {
-      items.push({ label: '详细', onSelect() { openEncapsulationEditor(definitionId); } });
+      items.push({ label: t('详细'), onSelect() { openEncapsulationEditor(definitionId); } });
     }
     const help = componentHelpItem(app, type);
     if (help) items.push(help);
     const action = buildDoubleClickActionMenuItem(item);
     if (action) items.push(action);
     if (allowUnpin) {
-      items.push({ label: '从元件栏移除', onSelect() { removeToolbarItem(type, definitionId); } });
+      items.push({ label: t('从元件栏移除'), onSelect() { removeToolbarItem(type, definitionId); } });
     }
     if (type === 'CUSTOM' && allowDelete) {
       items.push({
-        label: '删除定义',
+        label: t('删除定义'),
         onSelect() {
           // 取消或删除失败也会完成 Promise，只有定义确实移除后才清理偏好。
           void deleteDefinition(definitionId).then(() => {

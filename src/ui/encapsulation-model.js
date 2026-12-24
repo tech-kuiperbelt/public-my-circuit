@@ -5,6 +5,7 @@ import { evaluateDynamic } from "../core/dynamic.js";
 import { buildNets } from "../core/nets.js";
 import { bindingNetId, bindingValue } from "../core/ports.js";
 import { synchronizeOperationPanel } from './operation-panel-layout.js';
+import { currentLocale, t } from './i18n.js';
 
 const draftRuntimes = new WeakMap();
 
@@ -39,8 +40,10 @@ function cachedDraftRuntime(draft) {
   const bindings = JSON.stringify(draft.ports.map(({ id, direction, binding }) => [
     id, direction, binding?.kind, binding?.componentId, binding?.pinId, binding?.wireId
   ]));
-  if (runtime.bindings !== bindings) {
+  const locale = currentLocale();
+  if (runtime.bindings !== bindings || runtime.locale !== locale) {
     runtime.bindings = bindings;
+    runtime.locale = locale;
     runtime.pausedInputs = null;
     runtime.testValues = null;
   }
@@ -64,9 +67,9 @@ function pausedDraftInputs(draft, runtime, inputs) {
     for (const port of inputs) {
       const net = runtime.netsById.get(bindingNetId(built, port.binding));
       if (!net) {
-        reasons[port.id] = '管脚绑定已失效';
+        reasons[port.id] = t('管脚绑定已失效');
       } else if (net.driverPins.length) {
-        reasons[port.id] = '内部 Net 已有驱动';
+        reasons[port.id] = t('内部 Net 已有驱动');
       } else {
         const netInputs = inputsByNet.get(net.id);
         if (netInputs) netInputs.push(port.id);
@@ -75,7 +78,7 @@ function pausedDraftInputs(draft, runtime, inputs) {
     }
     for (const portIds of inputsByNet.values()) {
       if (portIds.length < 2) continue;
-      for (const portId of portIds) reasons[portId] = '多个测试输入绑定到同一个内部 Net';
+      for (const portId of portIds) reasons[portId] = t('多个测试输入绑定到同一个内部 Net');
     }
   }
   runtime.pausedInputs = Object.freeze(reasons);
@@ -151,7 +154,7 @@ export function draftChainOf(draft) {
 }
 
 export function draftDisplayName(draft) {
-  return draft.name || (draft.definitionId ? draft.definitionId : '新元件');
+  return draft.name || (draft.definitionId ? draft.definitionId : t('新元件'));
 }
 
 export function draftPathHasDefinition(draft, definitionId) {
@@ -315,7 +318,7 @@ export function suggestCopiedDefinitionName(sourceName, library) {
     }
   }
   const trimmed = typeof sourceName === 'string' ? sourceName.trim() : '';
-  const raw = trimmed || '新元件';
+  const raw = trimmed || t('新元件');
   const match = /^(.+)\.(\d+)$/.exec(raw);
   const base = match ? match[1] : raw;
   let index = match ? Number(match[2]) + 1 : 1;
@@ -357,20 +360,20 @@ export function checkPortPick(draft, binding) {
   const resolved = resolvePortNet(draft, binding);
   const { point, targetName } = draftPortAnchor(draft, binding) || {};
   if (!resolved.net || !point) {
-    return { reason: '无法解析该连接点的内部 Net' };
+    return { reason: t('无法解析该连接点的内部 Net') };
   }
   if (resolved.net.driverPins.length > 1) {
-    return { reason: '该 Net 有多个驱动，不能标注' };
+    return { reason: t('该 Net 有多个驱动，不能标注') };
   }
   const direction = resolved.net.driverPins.length === 0 ? 'in' : 'out';
   for (const port of draft.ports) {
     if (bindingNetId(resolved.built, port.binding) !== resolved.netId) continue;
     const existing = draftPortAnchor(draft, port.binding)?.point;
     if (existing?.x === point.x && existing.y === point.y) {
-      return { reason: '该位置已标注封装管脚' };
+      return { reason: t('该位置已标注封装管脚') };
     }
     if (direction === 'in' && port.direction === 'in') {
-      return { reason: '同一个内部 Net 只能标注一个输入管脚' };
+      return { reason: t('同一个内部 Net 只能标注一个输入管脚') };
     }
   }
   return { direction, targetName };
@@ -517,14 +520,14 @@ export function normalizeDraftPorts(draft) {
 export function validateDraftPorts(draft) {
   const used = new Set();
   for (const port of draft.ports) {
-    if (!port.name || !port.name.trim()) return { ok: false, reason: '管脚名称不能为空', portId: port.id };
-    if (port.direction !== 'in' && port.direction !== 'out') return { ok: false, reason: '管脚方向无效', portId: port.id };
+    if (!port.name || !port.name.trim()) return { ok: false, reason: t('管脚名称不能为空'), portId: port.id };
+    if (port.direction !== 'in' && port.direction !== 'out') return { ok: false, reason: t('管脚方向无效'), portId: port.id };
     if (!port.side || !Number.isInteger(port.slot) ||
         !slotOffset(draft.rows, draft.cols, port.side, port.slot)) {
-      return { ok: false, reason: '管脚槽位无效', portId: port.id };
+      return { ok: false, reason: t('管脚槽位无效'), portId: port.id };
     }
     const key = port.side + ':' + port.slot;
-    if (used.has(key)) return { ok: false, reason: '槽位重复', portId: port.id };
+    if (used.has(key)) return { ok: false, reason: t('槽位重复'), portId: port.id };
     used.add(key);
   }
   return { ok: true };

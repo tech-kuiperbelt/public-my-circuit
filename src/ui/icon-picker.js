@@ -9,6 +9,7 @@ import {
   hasComponentIcon,
   normalizeIconBadge
 } from './component-icons.js';
+import { t } from './i18n.js';
 
 export function createIconPicker(options) {
   const trigger = options.trigger;
@@ -33,7 +34,7 @@ export function createIconPicker(options) {
 
   function labelOf(id) {
     const icon = getComponentIcon(id);
-    return icon ? icon.label : '无图标';
+    return icon ? icon.label : t('无图标');
   }
 
   function highlight() {
@@ -50,7 +51,7 @@ export function createIconPicker(options) {
       iconElement.innerHTML = valid ? componentIconMarkup(value, badge) : '';
     }
     if (labelElement) {
-      labelElement.textContent = valid ? labelOf(value) : '无图标';
+      labelElement.textContent = valid ? labelOf(value) : t('无图标');
     }
   }
 
@@ -63,7 +64,7 @@ export function createIconPicker(options) {
 
   function buildItem(icon) {
     const id = icon ? icon.id : null;
-    const label = icon ? icon.label : '无图标';
+    const label = icon ? icon.label : t('无图标');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'icon-picker-item';
@@ -83,9 +84,9 @@ export function createIconPicker(options) {
     button.appendChild(text);
     const help = icon
       ? componentIconTooltip(id)
-      : '无图标：只在画布上显示元件名称';
-    button.title = disabled ? help + '（已被其他元件使用）' : help;
-    button.setAttribute('aria-label', label + '。' + help);
+      : t('无图标：只在画布上显示元件名称');
+    button.title = disabled ? t('{help}（已被其他元件使用）', { help }) : help;
+    button.setAttribute('aria-label', t('{label}。{help}', { label, help }));
     button.addEventListener('click', function () {
       if (disabled) {
         return;
@@ -224,10 +225,19 @@ export function createIconPicker(options) {
 
   setValue(null);
 
+  function refreshLocale() {
+    updateTrigger();
+    if (isOpen) {
+      render();
+      position();
+    }
+  }
+
   return {
     open: openMenu,
     close,
     setValue,
+    refreshLocale,
     getValue: function () { return value; },
     isOpen: function () { return isOpen; }
   };

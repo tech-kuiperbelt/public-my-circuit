@@ -1,4 +1,5 @@
 import { renderDescription } from './description-markdown.js';
+import { t } from './i18n.js';
 // 项目统一对话框：确认、单行输入与多选 checkbox，不依赖浏览器原生 confirm/prompt。
 export function createDialog(root) {
   const titleElement = root.querySelector('#app-dialog-title');
@@ -117,7 +118,7 @@ export function createDialog(root) {
     mode = opts.mode === 'prompt' ? 'prompt' : (opts.mode === 'checks' ? 'checks' : 'confirm');
     const field = mode === 'prompt' ? opts : opts.field;
     previousFocus = document.activeElement;
-    titleElement.textContent = opts.title || '请确认';
+    titleElement.textContent = opts.title || t('请确认');
     messageElement.classList.toggle('description-markdown', Boolean(opts.markdown));
     if (opts.markdown) renderDescription(messageElement, opts.message);
     else messageElement.textContent = opts.message || '';
@@ -131,9 +132,9 @@ export function createDialog(root) {
     } else {
       inputElement.removeAttribute('maxlength');
     }
-    cancelButton.textContent = opts.cancelLabel || '取消';
+    cancelButton.textContent = opts.cancelLabel || t('取消');
     cancelButton.hidden = Boolean(opts.hideCancel);
-    confirmButton.textContent = opts.confirmLabel || '确定';
+    confirmButton.textContent = opts.confirmLabel || t('确定');
     confirmButton.classList.toggle('primary', !opts.danger);
     confirmButton.classList.toggle('danger', Boolean(opts.danger));
     if (mode === 'checks' || (mode === 'confirm' && opts.options?.length)) {

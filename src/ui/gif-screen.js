@@ -1,7 +1,8 @@
 import { canvasBackground } from './theme.js';
 import { GIF_QUEUE_LIMIT } from './gif-encoder.js';
+import { t } from './i18n.js';
 
-const stopped = () => new DOMException('屏幕共享已结束', 'AbortError');
+const stopped = () => new DOMException(t('屏幕共享已结束'), 'AbortError');
 
 // 仅在收到录帧请求后等待一次绘制和视频更新。静止共享源、后台标签页可能不再回调。
 function waitForPaint(video, view, signal) {
@@ -63,7 +64,7 @@ export async function openGifScreen({ onEnded }, view = window) {
     let abort;
     const cancellation = new Promise((_, reject) => {
       abort = () => reject(stopped());
-      timeout = setTimeout(() => reject(new Error('等待共享画面超时')), 10000);
+      timeout = setTimeout(() => reject(new Error(t('等待共享画面超时'))), 10000);
       signal.addEventListener('abort', abort, { once: true });
     });
     try {
@@ -85,11 +86,11 @@ export async function openGifScreen({ onEnded }, view = window) {
     if (!signal.aborted && track.readyState === 'ended') end();
     if (signal.aborted) throw stopped();
     const sw = video.videoWidth, sh = video.videoHeight;
-    if (!sw || !sh || video.readyState < 2) throw new Error('共享画面不可用');
+    if (!sw || !sh || video.readyState < 2) throw new Error(t('共享画面不可用'));
     width ||= sw;
     height ||= sh;
     if (width * height * 4 > GIF_QUEUE_LIMIT) {
-      throw new Error('单帧超过 64 MiB，请缩小共享窗口后重新录制');
+      throw new Error(t('单帧超过 64 MiB，请缩小共享窗口后重新录制'));
     }
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;

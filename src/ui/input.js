@@ -1,4 +1,5 @@
 import { lookupShortcut } from './shortcuts.js';
+import { localizedNetColorLabel, t } from './i18n.js';
 import {DEFAULT_MAPPING} from '../core/devices.js';
 import {attachDevices} from './device-input.js';
 import {isDevice} from './device-layout.js';
@@ -216,8 +217,8 @@ export function attachInput(options) {
     const state = app.getState(), draft = app.draft;
     const original = objectLabel(state, target);
     const text = await options.dialog.prompt({
-      title: original ? '编辑 label' : '添加 label',
-      label: 'Label（单行，最多 64 字符；清空删除）',
+      title: original ? t('编辑 label') : t('添加 label'),
+      label: t('Label（单行，最多 64 字符；清空删除）'),
       value: original?.text ?? suggestedEndpointLabel(state, target, app.getDefinitions())
     });
     if (text === null || app.draft !== draft || JSON.stringify(objectLabel(app.getState(), target)) !== JSON.stringify(original) || !canEditLabels()) return;
@@ -939,6 +940,8 @@ export function attachInput(options) {
         rotation: component.rotation || 0,
         on: component.on,
         period: component.period,
+        frequencyHz: component.frequencyHz,
+        displayMode: component.displayMode,
         mode: component.mode,
         runCycles: component.runCycles,
         data: component.data,
@@ -1945,7 +1948,7 @@ export function attachInput(options) {
       if (open) {
         open();
       } else if (component) {
-        toast.show('只能查看自定义封装元件的内部电路');
+        toast.show(t('只能查看自定义封装元件的内部电路'));
       }
       return;
     }
@@ -1969,7 +1972,7 @@ export function attachInput(options) {
         app.removePort(portHit.id);
         app.render();
       } else {
-        toast.show('请点击要移除的管脚标注');
+        toast.show(t('请点击要移除的管脚标注'));
       }
       return;
     }
@@ -1980,7 +1983,7 @@ export function attachInput(options) {
       if (pick && app.onAnnotatePick) {
         app.onAnnotatePick(pick);
       } else {
-        toast.show('请点击元件管脚或悬空导线端点');
+        toast.show(t('请点击元件管脚或悬空导线端点'));
       }
       return;
     }
@@ -2843,39 +2846,39 @@ export function attachInput(options) {
       const details = componentActions.details(state, selection.id, customDefinitionId);
       const panel = componentActions.operationPanel(component, selection.id);
       const circuit = componentActions.instanceCircuit(component, selection.id);
-      if (panel) items.push({ label: '操作面板', onSelect: panel });
-      if (circuit) items.push({ label: '内部电路', onSelect: circuit });
-      items.push({ label: '详细', onSelect: details });
+      if (panel) items.push({ label: t('操作面板'), onSelect: panel });
+      if (circuit) items.push({ label: t('内部电路'), onSelect: circuit });
+      items.push({ label: t('详细'), onSelect: details });
     }
     const selectedDevice = selection && selection.kind === 'component'
       ? state.components[selection.id]
       : null;
     if (isDevice(selectedDevice) && !app.isDraftStructureLocked()) {
-      items.push({label:'放大操作…',onSelect:()=>app.openDevice([selectedDevice.id])});
+      items.push({label:t('放大操作…'),onSelect:()=>app.openDevice([selectedDevice.id])});
       if (selectedDevice.type==='GAMEPAD8') {
-        items.push({label:'按键映射…',onSelect:()=>app.editMapping([selectedDevice.id])});
-        items.push({label:'恢复默认映射',onSelect:()=>app.mapDevice([selectedDevice.id],DEFAULT_MAPPING)});
+        items.push({label:t('按键映射…'),onSelect:()=>app.editMapping([selectedDevice.id])});
+        items.push({label:t('恢复默认映射'),onSelect:()=>app.mapDevice([selectedDevice.id],DEFAULT_MAPPING)});
       }
     }
     if (isDisplayType(selectedDevice?.type) && app.openDisplayWindow) {
-      items.push({ label: '查看显示器…', onSelect: () => app.openDisplayWindow(selectedDevice.id) });
+      items.push({ label: t('查看显示器…'), onSelect: () => app.openDisplayWindow(selectedDevice.id) });
     }
     if (selectedDevice && selectedDevice.type === 'ROM' && app.openRomWindow) {
       const editable = !app.isDraftStructureLocked() && (!app.canEdit || app.canEdit());
       items.push({
-        label: editable ? '编辑 ROM…' : '查看 ROM…',
+        label: editable ? t('编辑 ROM…') : t('查看 ROM…'),
         onSelect: () => app.openRomWindow(selectedDevice.id)
       });
     }
     if (selectedDevice && selectedDevice.type === 'TONE_GENERATOR' && app.openToneWindow) {
       items.push({
-        label: '声音设置…',
+        label: t('声音设置…'),
         onSelect: () => app.openToneWindow(selectedDevice.id)
       });
     }
     if (selectedDevice && selectedDevice.type === 'BUZZER' && app.openBuzzerWindow) {
       items.push({
-        label: '蜂鸣器设置…',
+        label: t('蜂鸣器设置…'),
         onSelect: () => app.openBuzzerWindow(selectedDevice.id)
       });
     }
@@ -2888,7 +2891,7 @@ export function attachInput(options) {
       const ids = app.visibleInstanceIds;
       const visible = ids.has(componentId);
       items.push({
-        label: visible ? '隐藏实例 ID' : '显示实例 ID',
+        label: visible ? t('隐藏实例 ID') : t('显示实例 ID'),
         onSelect() {
           if (visible) ids.delete(componentId);
           else ids.add(componentId);
@@ -2907,24 +2910,24 @@ export function attachInput(options) {
     if (wireHit && app.setNetColor && canEditLabels()) {
       const wireId = wireHit.id;
       const currentColor = netColorOfWire(state, wireId);
-      items.push({ label: 'Net 颜色', onSelect: function () {
+      items.push({ label: t('Net 颜色'), onSelect: function () {
         menu.openAt(event.clientX, event.clientY, NET_COLORS.map(function (entry) {
-          return { label: entry.label, color: entry.color, checked: currentColor === entry.color,
+          return { label: localizedNetColorLabel(entry.color, entry.label), color: entry.color, checked: currentColor === entry.color,
             onSelect: function () { app.setNetColor(wireId, entry.color); } };
-        }).concat([{ label: '清除该 net 染色', onSelect: function () { app.setNetColor(wireId, null); } }]));
+        }).concat([{ label: t('清除该 net 染色'), onSelect: function () { app.setNetColor(wireId, null); } }]));
       } });
     }
     const editableLabelTarget = labelTarget || (selection?.kind === 'component' ? {kind:'component',id:selection.id} : null);
     if (editableLabelTarget && canEditLabels()) {
       const target = editableLabelTarget;
       const existing = objectLabel(state,target);
-      items.push({label:existing ? '编辑 label' : '添加 label',onSelect:()=>void editObjectLabel(target)});
-      if (existing) items.push({label:'删除 label',onSelect:()=>{app.commit(setObjectLabelCommand(app.getState(),target,''));app.render();}});
+      items.push({label:existing ? t('编辑 label') : t('添加 label'),onSelect:()=>void editObjectLabel(target)});
+      if (existing) items.push({label:t('删除 label'),onSelect:()=>{app.commit(setObjectLabelCommand(app.getState(),target,''));app.render();}});
     }
     if (selection && selection.kind === 'frame') {
       if (canCopySelection(state, selection)) {
         items.push({
-          label: '复制',
+          label: t('复制'),
           onSelect: function () {
             startCopy(selection);
           }
@@ -2932,7 +2935,7 @@ export function attachInput(options) {
       }
       if (frameForm) {
         items.push({
-          label: '编辑',
+          label: t('编辑'),
           onSelect: function () {
             openFrameForm(selection.id);
           }
@@ -2943,19 +2946,37 @@ export function attachInput(options) {
         ? state.components[selection.id]
         : null;
       if (single?.type === 'CLOCK' && app.openClockWindow && (!app.canEdit || app.canEdit())) {
-        items.push({ label: '自动/手动', onSelect: () => app.openClockWindow(single.id) });
+        items.push({ label: t('自动/手动'), onSelect: () => app.openClockWindow(single.id) });
       }
       if (single && single.type === 'CLOCK' && app.editClockPeriod) {
         items.push({
-          label: '设置周期…',
+          label: t('设置周期…'),
           onSelect: function () {
             void app.editClockPeriod(single.id);
           }
         });
       }
+      if (single?.type === 'CLOCK' && app.setClockDisplayMode && (!app.canEdit || app.canEdit())) {
+        const displayMode = single.displayMode === 'frequency' ? 'frequency' : 'count';
+        items.push({
+          label: t('显示内容'),
+          children: [
+            {
+              label: t('周期计数'),
+              checked: displayMode === 'count',
+              onSelect: () => app.setClockDisplayMode(single.id, 'count')
+            },
+            {
+              label: t('实际频率'),
+              checked: displayMode === 'frequency',
+              onSelect: () => app.setClockDisplayMode(single.id, 'frequency')
+            }
+          ]
+        });
+      }
       if (canCopySelection(state, selection)) {
         items.push({
-          label: '复制',
+          label: t('复制'),
           onSelect: function () {
             startCopy(selection);
           }
@@ -2963,13 +2984,13 @@ export function attachInput(options) {
       }
       if (canRotateSelection(state, selection)) {
         items.push({
-          label: '左旋 90°',
+          label: t('左旋 90°'),
           onSelect: function () {
             rotateSelection(selection, 3);
           }
         });
         items.push({
-          label: '右旋 90°',
+          label: t('右旋 90°'),
           onSelect: function () {
             rotateSelection(selection, 1);
           }
@@ -2978,14 +2999,14 @@ export function attachInput(options) {
     }
     if (canAutoRouteSelection(state, selection)) {
       items.push({
-        label: '自动布线',
+        label: t('自动布线'),
         onSelect: function () {
           autoRouteSelection(selection);
         }
       });
     }
     items.push({
-      label: '删除',
+      label: t('删除'),
       onSelect: function () {
         deleteSelection();
       }

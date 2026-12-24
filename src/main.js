@@ -1,7 +1,8 @@
 import { currentTheme, saveTheme, canvasBackground } from './ui/theme.js';
+import { currentLocale, setLocale, saveLocale, hasSavedLocale, applyDomTranslations, t } from './ui/i18n.js';
 import { renderDescription } from './ui/description-markdown.js';
 import { openShortcutDialog } from './ui/shortcut-dialog.js';
-import { shortcutSlots, defaults, readKey, loadShortcuts, saveShortcuts, pruneComponentShortcuts } from './ui/shortcuts.js';
+import { shortcutSlots, getShortcutSlots, defaults, readKey, loadShortcuts, saveShortcuts, pruneComponentShortcuts } from './ui/shortcuts.js';
 import { createDeviceController } from './ui/device-controller.js';
 import { showComponentHelp } from './ui/component-help.js';
 import { displayObserver, resetDisplayObservations } from './ui/display-observation.js';
@@ -35,6 +36,12 @@ import { createPanel } from "./ui/encapsulation-panel.js";
 import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure, extractLibraryErrorPortId, resolveDraftSaveErrorTarget } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
+import {
+  SIMULATION_MS_PER_TICK,
+  createClockRateMeter,
+  formatClockHz,
+  parseClockHz
+} from './ui/clock-frequency.js';
 import { createState } from './core/state.js';
 import { evaluateDynamic } from './core/dynamic.js';
 import { commitResult } from './core/runtime.js';
@@ -47,17 +54,16 @@ import {
   reconcileClockRuntime,
   resetClockPulseCount,
   startManualClock,
-  normalizeClockPeriod,
   resetClockRuntime
 } from './core/clock.js';
 import { CELL, componentBounds, componentDefinition, componentPins, pointInBounds, slotOffset } from './core/geometry.js';
 
-import { resetClocksCommand, setClockConfigCommand, setClockPeriodCommand, setRomContentCommand, setToneConfigCommand, setBuzzerConfigCommand } from './core/commands.js';
+import { resetClocksCommand, setClockConfigCommand, setClockDisplayModeCommand, setClockPeriodCommand, setRomContentCommand, setToneConfigCommand, setBuzzerConfigCommand } from './core/commands.js';
 import { hitPortAnnotation, hitPortAnnotationLabel, previewPortLabelRects, previewPortSlots, render, screenToWorld, worldToScreen } from './ui/view.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/oscillation-highlight.js';
 import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
 import { createComponentBoxController } from './ui/component-box-controller.js';
-import { createComponentBox } from './ui/component-box.js';
+import { createComponentBox, currentBoxSize, saveBoxSize } from './ui/component-box.js';
 import { buildCustomItems, createToolbarLayoutStore, itemKey } from './ui/component-inventory.js';
 import { createToast } from './ui/toast.js';
 import { createMenu } from './ui/menu.js';
@@ -210,7 +216,7 @@ function applyShortcuts(bindings) {
   try {
     saveShortcuts(browserLocalStorage(), shortcuts);
   } catch {
-    toast.show('无法保存到浏览器，快捷键仅本次有效');
+    toast.show(t('无法保存到浏览器，快捷键仅本次有效'));
   }
 }
 
@@ -242,13 +248,42 @@ const runtimeValidationCache = createSnapshotValidationCache();
 const mainHistory = createEditHistory(10, { clone: cloneReadonlySnapshot });
 let historyOwner = null;
 
-// 1 个仿真 tick 对应的真实毫秒；速度只影响“推进多快”，不改变边沿顺序。
-const SIMULATION_MS_PER_TICK = 50;
 const SIMULATION_MAX_TICKS_PER_FRAME = 200;
 const clockRuntime = createClockRuntime();
+const clockRateMeter = createClockRateMeter();
 const clockPulseCount = id => clockRuntime.schedule.get(id)?.pulseCount ?? 0;
+const clockActualHz = id => clockRateMeter.getHz(id);
 let clockAccumulatorMs = 0;
 let lastFrameTime = null;
+
+function syncClockRateMeter(nowMs = performance.now()) {
+  if (app.draft) return false;
+  const stable = !document.hidden &&
+    app.evaluation?.ok === true &&
+    app.evaluation.status === 'stable';
+  const ids = new Set();
+  let frequencyDisplayChanged = false;
+  for (const [id, component] of Object.entries(app.state.components)) {
+    if (!component || component.type !== 'CLOCK') continue;
+    ids.add(id);
+    const entry = clockRuntime.schedule.get(id);
+    const active = stable &&
+      Boolean(entry) &&
+      entry.nextEdge !== null &&
+      (!clockRuntime.paused || entry.manual);
+    const changed = clockRateMeter.record(id, {
+      pulseCount: entry?.pulseCount ?? 0,
+      period: entry?.period ?? null,
+      active,
+      nowMs
+    });
+    if (changed && component.displayMode === 'frequency') {
+      frequencyDisplayChanged = true;
+    }
+  }
+  clockRateMeter.prune(ids);
+  return frequencyDisplayChanged;
+}
 
 // 仅在当前视图会话显示，主图纸和各级工作台可有同名实例。
 const visibleIdsByWorkspace = new WeakMap();
@@ -301,6 +336,7 @@ const app = {
     const entry = clockRuntime.schedule.get(id);
     return {
       pulseCount: clockPulseCount(id),
+      actualHz: clockActualHz(id),
       remainingCycles: Math.ceil((entry?.remainingEdges ?? 0) / 2),
       blocked: app.evaluation?.status !== 'stable' || !app.evaluation.ok
     };
@@ -362,6 +398,16 @@ const app = {
   editClockPeriod(componentId) {
     return editClockPeriod(componentId);
   },
+  setClockDisplayMode(componentId, displayMode) {
+    if (this.draft || !this.canEdit()) return false;
+    const clock = this.state.components[componentId];
+    if (clock?.type !== 'CLOCK') return false;
+    const current = clock.displayMode === 'frequency' ? 'frequency' : 'count';
+    if (current === displayMode) return true;
+    const ok = this.commit(setClockDisplayModeCommand(this.state, componentId, displayMode));
+    if (ok) this.render();
+    return ok;
+  },
   openEncapsulationEditor(definitionId, options) {
     return openEncapsulationEditor(definitionId, options);
   },
@@ -413,7 +459,7 @@ const app = {
       // 主图纸使用与首次 Session 加载相同的只读校验，先验证再替换。
       const prepared = draft ? null : prepareSnapshotRestore(snapshot, { definitions: this.library, validationCache: runtimeValidationCache });
       if (prepared && !prepared.ok) {
-        toast.show('历史快照无法恢复：' + prepared.reason);
+        toast.show(t('历史快照无法恢复：{reason}', { reason: prepared.reason }));
         return false;
       }
       if (input) input.cancel({ discardButton: true });
@@ -525,9 +571,11 @@ const app = {
     const hasValue = this.evaluation && this.evaluation.pinValue &&
       Object.prototype.hasOwnProperty.call(this.evaluation.pinValue, key);
     pinTooltipName.textContent = def.label || def.id;
-    pinTooltipMeta.textContent = (def.passive ? '端子' : (def.dir === 'in' ? 'IN' : 'OUT')) +
-      ' · ' + (component.type === 'CUSTOM' ? (component.definitionId || 'CUSTOM') : component.type) +
-      (hasValue ? ' · 值 ' + this.evaluation.pinValue[key] : '');
+    const pinKind = def.passive ? t('端子') : (def.dir === 'in' ? 'IN' : 'OUT');
+    const pinSource = component.type === 'CUSTOM' ? (component.definitionId || 'CUSTOM') : component.type;
+    pinTooltipMeta.textContent = hasValue
+      ? t('{kind} · {source} · 值 {value}', { kind: pinKind, source: pinSource, value: this.evaluation.pinValue[key] })
+      : `${pinKind} · ${pinSource}`;
     pinTooltipMeta.hidden = false;
     pinTooltipElement.hidden = false;
     positionPinTooltip(screenPoint || worldToScreen(pin.point, this.view));
@@ -746,6 +794,7 @@ const app = {
       devices.reset({ preserveHistory: options?.preserveHistory });
       resetDisplayObservations(workspace.evaluation);
       resetClockRuntime(clockRuntime);
+      clockRateMeter.clear();
       scheduledComponents = null;
       clockRuntime.paused = false;
     }
@@ -799,7 +848,7 @@ const app = {
   },
   commit(result, options) {
     if (this.draft && this.draft.metadataOnly) {
-      toast.show('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局');
+      toast.show(t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'));
       return false;
     }
     if (this.draft && !canEditDraftStructure(this.draft)) {
@@ -999,6 +1048,7 @@ clockWindows = createClockWindows({
   },
   onReset(id) {
     if (app.draft || !app.canEdit() || !resetClockPulseCount(clockRuntime, id)) return false;
+    clockRateMeter.reset(id);
     app.render();
     return true;
   }
@@ -1085,8 +1135,8 @@ const preview = createPreview({
       section.hidden = !active;
     }
     const description = mode === 'test'
-      ? (draft.inspection ? '元件测试预览，振荡现场输入已冻结' : '元件测试预览，点击输入管脚切换 0 或 1')
-      : '元件外观预览';
+      ? (draft.inspection ? t('元件测试预览，振荡现场输入已冻结') : t('元件测试预览，点击输入管脚切换 0 或 1'))
+      : t('元件外观预览');
     encapPreview.setAttribute('aria-label', description);
     encapPreview.title = description;
     updateCursor();
@@ -1184,12 +1234,12 @@ function updateRuntimeStatus() {
   runtimeStatus.hidden = status !== 'oscillating' && status !== 'budget';
   runtimeStatus.textContent = status === 'oscillating'
     ? (app.evaluation.cycle
-      ? '检测到周期振荡（周期 ' + app.evaluation.cycle.period + ' 轮）。'
-      : '自定义元件内部检测到周期振荡。') + '已暂停传播，可修改电路恢复。'
-    : status === 'budget' ? '传播超出计算预算，暂未判定稳定性。已保留当前状态，可修改电路。' : '';
+      ? t('检测到周期振荡（周期 {period} 轮）。已暂停传播，可修改电路恢复。', { period: app.evaluation.cycle.period })
+      : t('自定义元件内部检测到周期振荡。已暂停传播，可修改电路恢复。'))
+    : status === 'budget' ? t('传播超出计算预算，暂未判定稳定性。已保留当前状态，可修改电路。') : '';
   if (status === 'oscillating' && Array.isArray(app.evaluation.oscillation?.componentIds) &&
       app.evaluation.oscillation.componentIds.some(id => app.state.components[id]?.type === 'CUSTOM')) {
-    runtimeStatus.textContent += '右键红色封装，选择“详细”可逐层定位。';
+    runtimeStatus.textContent += (currentLocale() === 'en' ? ' ' : '') + t('右键红色封装，选择“详细”可逐层定位。');
   }
 }
 
@@ -1224,6 +1274,7 @@ function renderFrame(timestamp = performance.now()) {
     reconcileClockRuntime(clockRuntime, app.state);
     scheduledComponents = app.state.components;
   }
+  syncClockRateMeter(timestamp);
   syncClockWindows();
   devices.sync();
   syncOperationPanelWindows();
@@ -1237,6 +1288,7 @@ function renderFrame(timestamp = performance.now()) {
     {
       definitions: app.getDefinitions(),
       clockPulseCount,
+      clockActualHz,
       visibleInstanceIds: app.visibleInstanceIds,
       labelDrag: app.overlay.labelDrag,
       signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
@@ -1301,13 +1353,13 @@ function updatePlacementHint() {
   const wireMode = app.mode === 'wire';
   placementHintElement.hidden = !frameMode && !wireMode && app.mode !== 'place';
   if (frameMode) {
-    placementHintElement.textContent = '在图纸上拖动画出分组框（按住 Ctrl/Cmd 可连续画框）';
+    placementHintElement.textContent = t('在图纸上拖动画出分组框（按住 Ctrl/Cmd 可连续画框）');
   } else if (wireMode) {
     placementHintElement.textContent = app.tool === 'WIRE4'
-      ? '4 位数据线只能与 4 位数据线相连，支持 T；按住 Ctrl/Cmd 可连续接线'
-      : '按住 Ctrl/Cmd 可连续接线';
+      ? t('4 位数据线只能与 4 位数据线相连，支持 T；按住 Ctrl/Cmd 可连续接线')
+      : t('按住 Ctrl/Cmd 可连续接线');
   } else {
-    placementHintElement.textContent = '按住 Ctrl/Cmd 可连续放置同类型元件';
+    placementHintElement.textContent = t('按住 Ctrl/Cmd 可连续放置同类型元件');
   }
 }
 
@@ -1405,77 +1457,77 @@ function portLabelForError(draft, result) {
 }
 
 function formatLibraryError(result, draft = app.draft) {
-  if (!result) return '未知错误';
+  if (!result) return t('未知错误');
   if (result.reason === 'REFERENCED') {
-    return '定义正被实例引用，不能删除或修改内部结构';
+    return t('定义正被实例引用，不能删除或修改内部结构');
   }
-  if (result.reason === 'DUPLICATE_NAME') return '定义名称已存在';
-  if (result.reason === 'DUPLICATE_ID') return '定义 ID 已存在';
-  if (result.reason === 'NOT_FOUND') return '定义不存在';
+  if (result.reason === 'DUPLICATE_NAME') return t('定义名称已存在');
+  if (result.reason === 'DUPLICATE_ID') return t('定义 ID 已存在');
+  if (result.reason === 'NOT_FOUND') return t('定义不存在');
   if (result.reason === 'NOT_OWNER' || result.reason === 'READ_ONLY') {
-    return '当前页面没有编辑权';
+    return t('当前页面没有编辑权');
   }
-  if (result.reason === 'REVISION') return '元件库已被其他页面修改，请重试';
-  if (result.reason === 'SESSION_FLUSH_FAILED') return '主图纸保存失败，请先处理';
+  if (result.reason === 'REVISION') return t('元件库已被其他页面修改，请重试');
+  if (result.reason === 'SESSION_FLUSH_FAILED') return t('主图纸保存失败，请先处理');
   const portName = portLabelForError(draft, result);
   if (result.reason === 'OUTPUT_PORT_UNDRIVEN') {
     return portName
-      ? '输出管脚「' + portName + '」没有接到任何信号源，已标红该线路，请接上输出端后再保存'
-      : '存在未接信号源的输出管脚，请接上输出端后再保存';
+      ? t('输出管脚「{name}」没有接到任何信号源，已标红该线路，请接上输出端后再保存', { name: portName })
+      : t('存在未接信号源的输出管脚，请接上输出端后再保存');
   }
   if (result.reason === 'INPUT_PORT_DRIVEN') {
     return portName
-      ? '输入管脚「' + portName + '」已接到内部输出端，不能再作外部输入，已标红冲突线路'
-      : '存在已接内部输出端的输入管脚，不能保存';
+      ? t('输入管脚「{name}」已接到内部输出端，不能再作外部输入，已标红冲突线路', { name: portName })
+      : t('存在已接内部输出端的输入管脚，不能保存');
   }
   if (result.reason === 'DUPLICATE_PORT_NET') {
     return portName
-      ? '输入管脚「' + portName + '」与其它输入管脚连在同一条线上，已标红该线路，请分开后再保存'
-      : '存在多个输入管脚连在同一条线上，请分开后再保存';
+      ? t('输入管脚「{name}」与其它输入管脚连在同一条线上，已标红该线路，请分开后再保存', { name: portName })
+      : t('存在多个输入管脚连在同一条线上，请分开后再保存');
   }
   if (result.reason === 'PORT_UNBOUND') {
     return portName
-      ? '管脚「' + portName + '」对应的连接已失效，请重新标注或移除该管脚'
-      : '存在失效的管脚标注，请重新标注或移除';
+      ? t('管脚「{name}」对应的连接已失效，请重新标注或移除该管脚', { name: portName })
+      : t('存在失效的管脚标注，请重新标注或移除');
   }
   if (result.reason === 'INVALID_PORTS' && typeof result.detail === 'string' && result.detail.startsWith('width:')) {
     return portName
-      ? '管脚「' + portName + '」不支持绑定 4 位数据线或插头，请改绑普通 1 位管脚或导线'
-      : '封装管脚不支持绑定 4 位数据线或插头';
+      ? t('管脚「{name}」不支持绑定 4 位数据线或插头，请改绑普通 1 位管脚或导线', { name: portName })
+      : t('封装管脚不支持绑定 4 位数据线或插头');
   }
   if (result.reason === 'SECOND_DRIVER') {
-    return '标红的线路存在两个输出端同时驱动冲突，请断开其中一个后再保存';
+    return t('标红的线路存在两个输出端同时驱动冲突，请断开其中一个后再保存');
   }
   if (result.reason === 'INITIAL_NOT_STABLE') {
-    return '当前电路仍在持续变化（存在振荡），请先消除振荡后再保存';
+    return t('当前电路仍在持续变化（存在振荡），请先消除振荡后再保存');
   }
   if (result.reason === 'INITIAL_INPUT_NONZERO') {
-    return '保存前所有输入端须为低电平（0），请检查输入状态';
+    return t('保存前所有输入端须为低电平（0），请检查输入状态');
   }
   if (result.reason === 'RECURSIVE_DEFINITION') {
-    return '存在循环嵌套引用，元件不能直接或间接包含自身';
+    return t('存在循环嵌套引用，元件不能直接或间接包含自身');
   }
   if (result.status === 'unsat') {
-    return '电路存在无法稳定的反馈环路，部分输入组合没有稳定结果，不能保存';
+    return t('电路存在无法稳定的反馈环路，部分输入组合没有稳定结果，不能保存');
   }
   if (result.status === 'undecided') {
-    return '电路反馈结构过于复杂，超出保存校验范围，请简化反馈环路或拆分封装';
+    return t('电路反馈结构过于复杂，超出保存校验范围，请简化反馈环路或拆分封装');
   }
-  return result.detail || result.reason || '保存失败';
+  return result.detail || result.reason || t('保存失败');
 }
 
 function changeDraftSize(rows, cols) {
   const draft = app.draft;
   if (!canEditDraftStructure(draft)) return;
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 32 || cols > 32) {
-    toast.show('行数和列数必须是 1..32 的整数');
+    toast.show(t('行数和列数必须是 1..32 的整数'));
     syncDraftPanel();
     return;
   }
   for (const port of draft.ports) {
     if (port.side && Number.isInteger(port.slot) &&
         !slotOffset(rows, cols, port.side, port.slot)) {
-      toast.show('新尺寸放不下已安排的管脚，请先调整槽位');
+      toast.show(t('新尺寸放不下已安排的管脚，请先调整槽位'));
       syncDraftPanel();
       return;
     }
@@ -1494,33 +1546,33 @@ async function addPortFromPick(binding) {
   if (!canEditDraftStructure(draft)) return;
   const { direction, reason, targetName } = checkPortPick(draft, binding);
   if (reason) {
-    toast.show(reason);
+    toast.show(t(reason));
     return;
   }
   const name = await dialog.prompt({
-    title: '标注管脚',
-    message: '输入管脚名称',
-    label: '名称',
+    title: t('标注管脚'),
+    message: t('输入管脚名称'),
+    label: t('名称'),
     value: suggestPortName(draft.ports, direction, targetName),
     maxLength: PORT_NAME_MAX_LENGTH,
-    confirmLabel: '确定',
-    cancelLabel: '取消'
+    confirmLabel: t('确定'),
+    cancelLabel: t('取消')
   });
   if (name === null) return;
   if (app.draft !== draft || !canEditDraftStructure(draft)) return;
   const current = checkPortPick(draft, binding);
   if (current.direction !== direction) {
-    toast.show(current.reason || '连接点的管脚方向已变化，请重新标注');
+    toast.show(current.reason ? t(current.reason) : t('连接点的管脚方向已变化，请重新标注'));
     return;
   }
   const trimmed = name.trim();
   if (!trimmed) {
-    toast.show('管脚名称不能为空');
+    toast.show(t('管脚名称不能为空'));
     return;
   }
   const slot = freeSlotFor(draft, direction);
   if (!slot) {
-    toast.show('当前尺寸没有空余槽位，请增加行数或列数');
+    toast.show(t('当前尺寸没有空余槽位，请增加行数或列数'));
     return;
   }
   app.editDraftHistory(() => {
@@ -1528,7 +1580,7 @@ async function addPortFromPick(binding) {
   });
   syncDraftPanel();
   app.render();
-  toast.show('已标注 ' + trimmed + '（' + (direction === 'in' ? 'IN' : 'OUT') + '）');
+  toast.show(t('已标注 {name}（{dir}）', { name: trimmed, dir: direction === 'in' ? 'IN' : 'OUT' }));
 }
 
 function removeDraftPort(portId) {
@@ -1540,7 +1592,7 @@ function removeDraftPort(portId) {
     delete inputs[portId];
     const result = evaluateDraft({ ...draft, ports, inputs }, draft.evaluation);
     if (!result.ok) {
-      toast.show('求值失败：' + (result.reason || '未知错误'));
+      toast.show(t('求值失败：{reason}', { reason: result.reason || t('未知错误') }));
       return false;
     }
     draft.ports = ports;
@@ -1560,7 +1612,7 @@ function changePortSide(port, side) {
   if (!canEditDraftStructure(draft)) return;
   const target = firstFreeSlotOnSide(draft, side, port);
   if (target === null) {
-    toast.show('该边没有空余槽位');
+    toast.show(t('该边没有空余槽位'));
     syncDraftPanel();
     return;
   }
@@ -1577,35 +1629,37 @@ function changePortSlot(port, slot) {
 
 async function editClockPeriod(componentId) {
   if (!app.canEdit()) {
-    toast.show('当前为只读，不能修改时钟周期');
+    toast.show(t('当前为只读，不能修改时钟周期'));
     return false;
   }
   const component = app.getState().components[componentId];
   if (!component || component.type !== 'CLOCK') {
     return false;
   }
+  const minHzText = formatClockHz(CLOCK_MAX_PERIOD);
+  const maxHzText = formatClockHz(CLOCK_MIN_PERIOD);
   const value = await dialog.prompt({
-    title: '设置时钟周期',
-    message: '周期是一个完整 0→1→0 循环所占的仿真时间单位数。',
-    label: '周期',
-    value: String(component.period),
-    maxLength: 7,
-    confirmLabel: '确定',
-    cancelLabel: '取消'
+    title: t('设置时钟周期'),
+    message: t('输入时钟频率（Hz，赫兹），数值越大变化越快（有效范围 {min}～{max} Hz，默认 1 Hz；超出范围也可保存，按边界速率运行）。', { min: minHzText, max: maxHzText }),
+    label: t('频率 (Hz)'),
+    value: formatClockHz(component),
+    maxLength: 16,
+    confirmLabel: t('确定'),
+    cancelLabel: t('取消')
   });
   if (value === null) {
     return false;
   }
-  const period = normalizeClockPeriod(value);
-  if (period === null) {
-    toast.show('周期必须是 ' + CLOCK_MIN_PERIOD + ' 到 ' + CLOCK_MAX_PERIOD + ' 的整数');
+  const parsed = parseClockHz(value);
+  if (parsed === null) {
+    toast.show(t('频率必须是大于 0 的数值'));
     return false;
   }
   const current = app.getState().components[componentId];
   if (!current || current.type !== 'CLOCK') {
     return false;
   }
-  const result = setClockPeriodCommand(app.getState(), componentId, period);
+  const result = setClockPeriodCommand(app.getState(), componentId, parsed.period, parsed.hz);
   if (!app.commit(result)) {
     return false;
   }
@@ -1623,7 +1677,7 @@ function toggleDraftInput(portId) {
     const next = { ...draft.inputs, [portId]: draft.inputs[portId] ? 0 : 1 };
     const result = evaluateDraft(Object.assign({}, draft, { inputs: next }), draft.evaluation);
     if (!result.ok) {
-      toast.show('求值失败：' + (result.reason || '未知错误'));
+      toast.show(t('求值失败：{reason}', { reason: result.reason || t('未知错误') }));
       return false;
     }
     draft.inputs = next;
@@ -1653,17 +1707,17 @@ async function editDraftPortLabel(portId) {
     return false;
   }
   if (!canEditDraftStructure(draft)) {
-    toast.show('当前不能修改管脚名称');
+    toast.show(t('当前不能修改管脚名称'));
     return false;
   }
   const value = await dialog.prompt({
-    title: '修改管脚名称',
-    message: '输入新的管脚名称',
-    label: '名称',
+    title: t('修改管脚名称'),
+    message: t('输入新的管脚名称'),
+    label: t('名称'),
     value: port.name,
     maxLength: PORT_NAME_MAX_LENGTH,
-    confirmLabel: '确定',
-    cancelLabel: '取消'
+    confirmLabel: t('确定'),
+    cancelLabel: t('取消')
   });
   if (value === null) {
     return false;
@@ -1677,7 +1731,7 @@ async function editDraftPortLabel(portId) {
   }
   const name = value.trim();
   if (!name) {
-    toast.show('管脚名称不能为空');
+    toast.show(t('管脚名称不能为空'));
     return false;
   }
   app.editDraftHistory(() => { current.name = name; });
@@ -1705,7 +1759,7 @@ function handlePreviewDoubleClick(...args) { return preview.handlePreviewDoubleC
 function moveDraftPortToSlot(portId, side, slot) {
   const moved = app.editDraftHistory(() => {
     const result = moveDraftPort(app.draft, portId, side, slot);
-    if (result === 'occupied') toast.show('该槽位已被其他管脚占用');
+    if (result === 'occupied') toast.show(t('该槽位已被其他管脚占用'));
     return result === 'ok';
   });
   if (moved) syncDraftPanel();
@@ -1830,7 +1884,7 @@ encapName.addEventListener('change', function () {
   const value = encapName.value.trim();
   if (!value) {
     encapName.value = app.draft.name;
-    toast.show('定义名称不能为空');
+    toast.show(t('定义名称不能为空'));
     return;
   }
   app.editDraftHistory(() => { app.draft.name = value; });
@@ -1914,19 +1968,19 @@ async function renameBoxTab(pageIndex, currentLabel) {
     return;
   }
   const label = await dialog.prompt({
-    title: '重命名箱子页签',
-    message: '修改自定义页签的显示名称。',
-    label: '页签名称',
+    title: t('重命名箱子页签'),
+    message: t('修改自定义页签的显示名称。'),
+    label: t('页签名称'),
     value: currentLabel,
     maxLength: 20,
-    confirmLabel: '保存'
+    confirmLabel: t('保存')
   });
   if (label === null) {
     return;
   }
   const trimmed = label.trim();
   if (!trimmed) {
-    toast.show('页签名称不能为空');
+    toast.show(t('页签名称不能为空'));
     return;
   }
   if (trimmed === currentLabel) {
@@ -1940,7 +1994,7 @@ function deleteBoxTab(pageIndex) { return boxController.deleteTab(pageIndex); }
 function moveBoxItemToTab(item, targetPage) {
   if (!item || item.kind !== 'custom') return false;
   const result = boxController.moveToTab(item.key, targetPage);
-  if (result === 'unavailable') toast.show('目标页签已满，无法放入该元件');
+  if (result === 'unavailable') toast.show(t('目标页签已满，无法放入该元件'));
   return result === 'moved';
 }
 function moveBoxItem(item, page, cell) {
@@ -1952,7 +2006,7 @@ function canPinToolbarItem(item) {
 
 function pinToolbarItem(item) {
   const result = boxController.pin(item.key, componentBar.refreshCapacity());
-  if (result === 'full') toast.show('元件栏已满');
+  if (result === 'full') toast.show(t('元件栏已满'));
   return result === 'pinned';
 }
 function removeToolbarItem(type, definitionId) {
@@ -1983,7 +2037,7 @@ const { activateItem, startComponentDragFromBar, isDropOnCanvas, placeFromBox } 
   getControls: () => ({ componentBar, componentBox, toolBar, input })
 });
 
-function applyClockAdvance(result) {
+function applyClockAdvance(result, nowMs = performance.now()) {
   if (!result || result.ok !== true || !result.changed) {
     return false;
   }
@@ -1994,6 +2048,7 @@ function applyClockAdvance(result) {
     app.draft.state = result.state;
     app.draft.evaluation = result.evaluation;
   }
+  syncClockRateMeter(nowMs);
   updateRuntimeStatus();
   app.render();
   return true;
@@ -2024,22 +2079,25 @@ function toggleClockSimulation() {
   clockRuntime.paused = !clockRuntime.paused;
   clockAccumulatorMs = 0;
   lastFrameTime = null;
+  syncClockRateMeter();
   if (clockRuntime.paused && session && !app.draft) {
     // 暂停是自然的保存点：把当前 CLOCK 相位写入 Session。
     session.notifyCommit();
   }
   syncSimulationToolState();
   devices.syncAudio();
+  app.render();
   ensureSimulationLoop();
 }
 
 function resetClockSimulation() {
   if (!app.canEdit()) {
-    toast.show('当前为只读，不能重置仿真');
+    toast.show(t('当前为只读，不能重置仿真'));
     return false;
   }
   toneSync.stopAll();
   resetClockRuntime(clockRuntime);
+  clockRateMeter.clear();
   clockAccumulatorMs = 0;
   lastFrameTime = null;
   const result = resetClocksCommand(app.state);
@@ -2128,6 +2186,7 @@ function simulationFrame(timestamp) {
   lastFrameTime = timestamp;
 
   clockAccumulatorMs += elapsed;
+  let rendered = false;
   const dueTicks = Math.floor(clockAccumulatorMs / SIMULATION_MS_PER_TICK);
   if (dueTicks > 0) {
     const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
@@ -2145,8 +2204,11 @@ function simulationFrame(timestamp) {
       editorEvalOptions({ definitions: app.getDefinitions() })
     );
     if (result.ok === true) {
-      applyClockAdvance(result);
+      rendered = applyClockAdvance(result, timestamp);
     }
+  }
+  if (!rendered && syncClockRateMeter(timestamp)) {
+    app.render();
   }
   ensureSimulationLoop();
 }
@@ -2206,6 +2268,29 @@ componentBox = createComponentBox({
 });
 componentBox.setActive(null);
 
+function applyBoxSize(size) {
+  const next = size === 'large' ? 'large' : 'small';
+  if (next === currentBoxSize()) return;
+  document.documentElement.dataset.boxSize = next;
+  if (!saveBoxSize(browserLocalStorage(), next)) {
+    toast.show(t('无法保存到浏览器，箱子大小仅本次有效'));
+  }
+}
+
+if (componentBoxToggleElement) {
+  componentBoxToggleElement.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    const size = currentBoxSize();
+    menu.openAt(event.clientX, event.clientY, [{
+      label: t('箱子大小'),
+      children: [
+        { label: t('小'), checked: size === 'small', onSelect: () => applyBoxSize('small') },
+        { label: t('大'), checked: size === 'large', onSelect: () => applyBoxSize('large') }
+      ]
+    }]);
+  });
+}
+
 if (componentBoxElement) {
   componentBoxElement.addEventListener('pointerdown', function () {
     setBoxOnTop(true);
@@ -2238,16 +2323,16 @@ toolBar = createToolBar(toolsElement, {
     if (dialog.isOpen()) return;
     const draft = app.draft;
     const value = await dialog.prompt({
-      title: '搜索元件',
-      message: '输入当前图纸上的实例 ID（如 c12），按回车定位。',
-      label: '实例 ID',
-      confirmLabel: '定位'
+      title: t('搜索元件'),
+      message: t('输入当前图纸上的实例 ID（如 c12），按回车定位。'),
+      label: t('实例 ID'),
+      confirmLabel: t('定位')
     });
     if (value === null || draft !== app.draft) return;
     const id = value.trim();
-    if (!id) return toast.show('请输入实例 ID');
+    if (!id) return toast.show(t('请输入实例 ID'));
     const components = app.getState().components;
-    if (!Object.hasOwn(components, id)) return toast.show('当前图纸未找到实例 ' + id);
+    if (!Object.hasOwn(components, id)) return toast.show(t('当前图纸未找到实例 {id}', { id }));
     const bounds = componentBounds(components[id], app.getDefinitions());
     input.cancelWire();
     app.setMode('select');
@@ -2260,10 +2345,13 @@ toolBar = createToolBar(toolsElement, {
   },
   onSettings: function () {
     if (dialog.isOpen()) return;
+    const initialLocale = currentLocale();
     openShortcutDialog({
-      slots: shortcutSlots, bindings: shortcuts, defaults, readKey,
-      components: COMPONENT_SLOTS.filter(Boolean).map(({ type, label, icon }) => ({
-        key: itemKey(type), kind: 'system', label, icon
+      slots: shortcutSlots,
+      getSlots: () => (typeof getShortcutSlots === 'function' ? getShortcutSlots() : shortcutSlots),
+      bindings: shortcuts, defaults, readKey,
+      getComponents: () => COMPONENT_SLOTS.filter(Boolean).map(({ type, label, icon }) => ({
+        key: itemKey(type), kind: 'system', label: t(label), icon
       })).concat(buildCustomItems(app.library)),
       theme: currentTheme(),
       previewTheme(theme) {
@@ -2276,9 +2364,19 @@ toolBar = createToolBar(toolsElement, {
           operationPanelEditor?.render(app.draft, app.getDefinitions());
         }
       },
-      save(bindings, theme) {
+      locale: initialLocale,
+      previewLocale(nextLocale) {
+        if (nextLocale === currentLocale()) return;
+        refreshLocaleUI(nextLocale);
+      },
+      save(bindings, theme, nextLocale, localeTouched) {
         applyShortcuts(bindings);
-        if (!saveTheme(browserLocalStorage(), theme)) toast.show('无法保存到浏览器，主题仅本次有效');
+        if (!saveTheme(browserLocalStorage(), theme)) toast.show(t('无法保存到浏览器，主题仅本次有效'));
+        if (localeTouched || hasSavedLocale(browserLocalStorage())) {
+          if (!saveLocale(browserLocalStorage(), nextLocale)) {
+            toast.show(t('无法保存到浏览器，语言仅本次有效'));
+          }
+        }
       }
     });
   },
@@ -2293,7 +2391,7 @@ toolBar = createToolBar(toolsElement, {
   onRedo: function () { app.moveHistory('redo'); },
   onExport: function () {
     if (!bundleController) {
-      toast.show('Session 尚未就绪');
+      toast.show(t('Session 尚未就绪'));
       return;
     }
     // 工具栏在 pointerdown 阻止默认失焦，先让工作台输入框提交 change。
@@ -2302,14 +2400,14 @@ toolBar = createToolBar(toolsElement, {
   },
   onImport: function () {
     if (!bundleController) {
-      toast.show('Session 尚未就绪');
+      toast.show(t('Session 尚未就绪'));
       return;
     }
     bundleController.openImportPicker();
   },
   onNewSession: function () {
     if (app.draft) {
-      toast.show(app.draft.readOnly ? '请先关闭封装详情' : '请先保存或取消封装编辑');
+      toast.show(app.draft.readOnly ? t('请先关闭封装详情') : t('请先保存或取消封装编辑'));
       return;
     }
     if (session) {
@@ -2325,8 +2423,8 @@ toolBar = createToolBar(toolsElement, {
   onCopyTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
-        : '只读详情不能编辑；请先点击“编辑”');
+        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }
     if (input && input.toggleCopyTool) {
@@ -2336,8 +2434,8 @@ toolBar = createToolBar(toolsElement, {
   onDeleteTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
-        : '只读详情不能编辑；请先点击“编辑”');
+        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }
     const selection = app.getSelection();
@@ -2367,8 +2465,8 @@ toolBar = createToolBar(toolsElement, {
   onCutTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
-        : '只读详情不能编辑；请先点击“编辑”');
+        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }
     activateItem('CUT');
@@ -2378,10 +2476,33 @@ toolBar = createToolBar(toolsElement, {
   }
 });
 toolBar.setActive(null);
+applyDomTranslations(document);
 syncSimulationToolState();
 updateCursor();
 updatePlacementHint();
 syncSideTabsTop();
+
+function refreshLocaleUI(nextLocale) {
+  setLocale(nextLocale, document);
+  toolBar?.refreshLocale?.();
+  componentBar?.refreshLocale?.();
+  componentBox?.refresh?.();
+  syncSimulationToolState();
+  updatePlacementHint();
+  updateRuntimeStatus();
+  if (gifRecording) updateGifButton(gifRecording.status());
+  if (app.draft) {
+    panel?.refreshDraftUI?.();
+    renderDraftPreview();
+    operationPanelEditor?.render(app.draft, app.getDefinitions());
+  }
+  clockWindows?.refreshLocale?.();
+  operationPanelWindows?.refreshLocale?.();
+  instanceCircuitWindows?.refreshLocale?.();
+  devices?.refreshLocale?.();
+  session?.refreshLocale?.();
+  app.render();
+}
 
 function getOrCreateTabId() {
   const key = 'my-circuit-tab-id';
@@ -2419,19 +2540,19 @@ session = createSessionController({
   confirm: function (message, options) {
     const opts = options || {};
     return dialog.confirm({
-      title: opts.title || '请确认',
+      title: opts.title || t('请确认'),
       message,
-      confirmLabel: opts.confirmLabel || '确定',
-      cancelLabel: opts.cancelLabel || '取消',
+      confirmLabel: opts.confirmLabel || t('确定'),
+      cancelLabel: opts.cancelLabel || t('取消'),
       danger: Boolean(opts.danger)
     });
   },
   confirmNew: async function () {
     const result = await dialog.confirm({
-      title: '新建工作现场？',
-      message: '新建会清空当前工作现场，且无法撤销。勾选后也会删除全部自定义元件及自定义 tab。',
-      confirmLabel: '新建',
-      options: [{ id: 'clear-definitions', label: '清空自定义元件', description: '同时清除自定义 tab，恢复默认空白页', checked: false }]
+      title: t('新建工作现场？'),
+      message: t('新建会清空当前工作现场，且无法撤销。勾选后也会删除全部自定义元件及自定义 tab。'),
+      confirmLabel: t('新建'),
+      options: [{ id: 'clear-definitions', label: t('清空自定义元件'), description: t('同时清除自定义 tab，恢复默认空白页'), checked: false }]
     });
     return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
@@ -2449,7 +2570,7 @@ session = createSessionController({
       view: { scale: 2, pan: { x: 100, y: 100 } }
     };
   },
-  applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件', mutationKind } = {}) {
+  applyLibrary: function (library, { importedDefinitionIds, importTabLabel = t('导入元件'), mutationKind } = {}) {
     boxController.syncLayout();
     app.setLibrary(library, { mutationKind });
     const retained = pruneComponentShortcuts(shortcuts, library.definitions);
@@ -2469,8 +2590,8 @@ try {
   await session.initialize();
 } catch (error) {
   console.error('Session initialization failed', error);
-  sessionUi.showBlocker('Session 初始化失败', String(error && error.message || error), [{
-    label: '重试',
+  sessionUi.showBlocker(t('Session 初始化失败'), String(error && error.message || error), [{
+    label: t('重试'),
     primary: true,
     onClick: function () { window.location.reload(); }
   }]);
@@ -2546,7 +2667,7 @@ if (encapTab) {
         if (copySnapshot.components.some(function (component) {
           return component && component.type === 'CLOCK';
         })) {
-          toast.show('封装电路暂不支持 CLOCK');
+          toast.show(t('封装电路暂不支持 CLOCK'));
           return;
         }
         void openEncapsulationEditor(null, { copySnapshot });
@@ -2635,6 +2756,7 @@ window.addEventListener('pagehide', function (event) {
 });
 document.addEventListener('visibilitychange', function () {
   devices.visibilityChanged();
+  clockRateMeter.clear();
   if (!document.hidden) {
     lastFrameTime = null;
     clockAccumulatorMs = 0;
@@ -2667,8 +2789,8 @@ function chooseGifMode() {
   const rect = button.getBoundingClientRect();
   const supported = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   menu.openAt(rect.left, rect.bottom + 4, [
-    { label: '录图纸', data: { gifMode: 'drawing' }, onSelect: () => gifRecording.toggle(recordingIdentity) },
-    { label: supported ? '录屏' : '录屏（当前浏览器或页面不支持）', disabled: !supported,
+    { label: t('录图纸'), data: { gifMode: 'drawing' }, onSelect: () => gifRecording.toggle(recordingIdentity) },
+    { label: supported ? t('录屏') : t('录屏（当前浏览器或页面不支持）'), disabled: !supported,
       data: { gifMode: 'screen' }, onSelect: () => gifRecording.toggle(recordingIdentity, 'screen') }
   ]);
 }
@@ -2690,7 +2812,7 @@ function captureRecordingFrame(width, height) {
   }
   const x = Math.max(boardRect.left, area.left), y = Math.max(boardRect.top, area.top);
   const w = Math.min(boardRect.right, area.right) - x, h = Math.min(boardRect.bottom, area.bottom) - y;
-  if (w <= 0 || h <= 0) throw new Error('当前绘图区不可见');
+  if (w <= 0 || h <= 0) throw new Error(t('当前绘图区不可见'));
   // 将可见区域对齐到画布像素。同尺寸帧直接取像素，避免缩放和亚像素插值。
   const scaleX = canvas.width / boardRect.width, scaleY = canvas.height / boardRect.height;
   const sx = Math.round((x - boardRect.left) * scaleX);
@@ -2698,13 +2820,14 @@ function captureRecordingFrame(width, height) {
   const sw = Math.max(1, Math.round(w * scaleX)), sh = Math.max(1, Math.round(h * scaleY));
   const outputWidth = width || sw, outputHeight = height || sh;
   if (outputWidth * outputHeight * 4 > GIF_QUEUE_LIMIT) {
-    throw new Error('单帧超过 64 MiB，请缩小浏览器窗口后重新录制');
+    throw new Error(t('单帧超过 64 MiB，请缩小浏览器窗口后重新录制'));
   }
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
   const ctx = source.getContext('2d');
   render(ctx, source.width, source.height, app.state, app.view, {
     definitions: app.getDefinitions(), signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
     clockPulseCount,
+    clockActualHz,
     visibleInstanceIds: app.visibleInstanceIds,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
@@ -2733,11 +2856,11 @@ function updateGifButton({phase, frames}) {
   toolBar.setItemDisabled('GIF_RECORD',phase !== 'idle' && phase !== 'recording');
   button.style.color = phase === 'recording' ? '#ff5a5a' : '';
   const titles = {
-    recording: `停止 GIF 录像（${frames}/300帧）`,
-    requesting: '正在等待共享授权…',
-    encoding: '正在生成 GIF…'
+    recording: t('停止 GIF 录像（{frames}/300帧）', { frames }),
+    requesting: t('正在等待共享授权…'),
+    encoding: t('正在生成 GIF…')
   };
-  button.title = titles[phase] || '开始 GIF 录像';
+  button.title = titles[phase] || t('开始 GIF 录像');
   button.setAttribute('aria-label',button.title);
   let count = button.querySelector('.gif-frame-count');
   if (phase === 'recording') {

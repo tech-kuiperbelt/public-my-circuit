@@ -1,4 +1,5 @@
 import {canvasBackground, currentTheme, isLightTheme, polarBlocks, blockPalette, themeColor} from './theme.js';
+import { formatActualClockHz } from './clock-frequency.js';
 import {drawDeviceSymbol,isDevice} from './device-layout.js';
 import { isDisplayType } from '../core/display.js';
 import { drawDisplayBody } from './display-renderer.js';
@@ -1491,8 +1492,10 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.fillStyle = themeColor('#d2e6ff', '#294979');
     ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.27)) + 'px monospace';
     ctx.textAlign = 'right';
-    const count = definitionOptions.clockPulseCount?.(component.id) ?? 0;
-    ctx.fillText(String(count), rect.x + rect.width - size * 0.06, rect.y + size * 0.18, size * 0.88);
+    const topRightText = component.displayMode === 'frequency'
+      ? formatActualClockHz(definitionOptions.clockActualHz?.(component.id) ?? 0)
+      : String(definitionOptions.clockPulseCount?.(component.id) ?? 0);
+    ctx.fillText(topRightText, rect.x + rect.width - size * 0.06, rect.y + size * 0.18, size * 0.88);
     ctx.restore();
   } else if (component.type === 'LAMP4') {
     for (const item of LAMP4_LIGHTS) {
@@ -2888,6 +2891,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     drawComponent(ctx, component, view, evaluation, {
       definitions: defs,
       clockPulseCount: overlay.clockPulseCount,
+      clockActualHz: overlay.clockActualHz,
       plugWireColor: plugVisual ? plugVisual.color : null,
       plugWireReversed: plugVisual ? plugVisual.reversed : false,
       animTime: overlay.reducedMotion ? null : overlay.oscillationTimeMs,

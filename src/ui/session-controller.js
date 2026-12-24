@@ -22,6 +22,7 @@ import {
   emptyLibrary,
   validateLibraryRecord
 } from './library.js';
+import { t } from './i18n.js';
 
 const LOCK_NAME = 'my-circuit-session-editor';
 const CHANNEL_NAME = 'my-circuit-session';
@@ -42,12 +43,12 @@ function errorInfo(error) {
 
 function reasonText(result) {
   if (!result) {
-    return '未知错误';
+    return t('未知错误');
   }
   if (result.error) {
     return result.error.name + ': ' + result.error.message;
   }
-  return result.reason || '未知错误';
+  return result.reason || t('未知错误');
 }
 
 function normalizeView(view) {
@@ -195,7 +196,10 @@ export function createSessionController(options = {}) {
   let generation = 0;
   let writing = null;
   let saveError = null;
+  let saveErrorEntry = null;
   let notice = '';
+  let noticeKey = '';
+  let blockerState = null;
   let viewDirty = false;
   let viewTimer = null;
   let heartbeatTimer = null;
@@ -371,6 +375,50 @@ export function createSessionController(options = {}) {
     }
   }
 
+  function setNotice(key) {
+    noticeKey = key || '';
+    notice = noticeKey ? t(noticeKey) : '';
+  }
+
+  function setSaveError(entry) {
+    saveErrorEntry = entry || null;
+    if (!entry) {
+      saveError = null;
+    } else if (typeof entry === 'string') {
+      saveError = entry;
+    } else {
+      saveError = t(entry.key, entry.params);
+    }
+  }
+
+  function renderBlocker() {
+    if (!ui || !blockerState) return;
+    const { titleKey, messageKey, messageParams, rawMessage, clearAll } = blockerState;
+    const message = messageKey ? t(messageKey, messageParams) : rawMessage;
+    ui.showBlocker(t(titleKey), message, [
+      {
+        label: t('重试'),
+        primary: true,
+        onClick: reload
+      },
+      {
+        label: clearAll ? t('放弃并清空全部数据') : t('放弃并清空'),
+        onClick: function () { return abandonWorkspace(clearAll); }
+      }
+    ]);
+  }
+
+  function refreshLocale() {
+    if (noticeKey) notice = t(noticeKey);
+    if (saveErrorEntry && typeof saveErrorEntry !== 'string') {
+      saveError = t(saveErrorEntry.key, saveErrorEntry.params);
+    }
+    if (blocked && blockerState) {
+      renderBlocker();
+    }
+    updateBanner();
+  }
+
   function updateBanner() {
     if (ui) {
       if (blocked) {
@@ -378,14 +426,14 @@ export function createSessionController(options = {}) {
       } else if (!ready) {
         ui.hideBanner();
       } else if (busy) {
-        ui.showBanner('正在准备 Session…', null, null);
+        ui.showBanner(t('正在准备 Session…'), null, null);
       } else if (!owner) {
         const text = notice || (ownerRecord
-          ? '另一个页面正在编辑，本页面暂时不可编辑。'
-          : '当前没有编辑者。');
-        ui.showBanner(text, '接管编辑', takeover);
+          ? t('另一个页面正在编辑，本页面暂时不可编辑。')
+          : t('当前没有编辑者。'));
+        ui.showBanner(text, t('接管编辑'), takeover);
       } else if (saveError) {
-        ui.showBanner('修改尚未持久化：' + saveError, '重试保存', retrySave);
+        ui.showBanner(t('修改尚未持久化：{error}', { error: saveError }), t('重试保存'), retrySave);
       } else {
         ui.hideBanner();
       }
@@ -393,29 +441,22 @@ export function createSessionController(options = {}) {
     notifyStatusChange();
   }
 
-  function enterBlocked(title, message, discardMode) {
+  function enterBlocked(titleKey, messageSpec, discardMode) {
     const clearAll = discardMode === 'all';
     blocked = true;
     ready = true;
     busy = false;
     owner = false;
     ownerRecord = null;
-    notice = '';
-    saveError = null;
+    setNotice('');
+    setSaveError(null);
     cancelPending();
     stopTimers();
     releaseLock();
-    ui.showBlocker(title, message, [
-      {
-        label: '重试',
-        primary: true,
-        onClick: reload
-      },
-      {
-        label: clearAll ? '放弃并清空全部数据' : '放弃并清空',
-        onClick: function () { return abandonWorkspace(clearAll); }
-      }
-    ]);
+    blockerState = typeof messageSpec === 'string'
+      ? { titleKey, messageKey: messageSpec, messageParams: null, rawMessage: messageSpec, clearAll }
+      : { titleKey, messageKey: messageSpec.key || '', messageParams: messageSpec.params || null, rawMessage: messageSpec.raw || '', clearAll };
+    renderBlocker();
     ui.hideBanner();
     notifyStatusChange();
     broadcast('owner-changed');
@@ -441,11 +482,11 @@ export function createSessionController(options = {}) {
       return { ok: false, reason: 'BUSY' };
     }
     const message = includeLibrary
-      ? '放弃并清空本地元件库与 Session？此操作无法撤销。'
-      : '放弃并清空本地 Session？此操作无法撤销。';
+      ? t('放弃并清空本地元件库与 Session？此操作无法撤销。')
+      : t('放弃并清空本地 Session？此操作无法撤销。');
     const confirmed = await confirmAction(message, {
-      title: '放弃本地数据？',
-      confirmLabel: '放弃并清空',
+      title: t('放弃本地数据？'),
+      confirmLabel: t('放弃并清空'),
       danger: true
     });
     if (!confirmed) {
@@ -479,7 +520,7 @@ export function createSessionController(options = {}) {
     if (!claimed.ok) {
       releaseLock();
       busy = false;
-      enterBlocked('无法取得编辑权', '清空失败：' + reasonText(claimed), includeLibrary ? 'all' : 'session');
+      enterBlocked('无法取得编辑权', { key: '清空失败：{reason}', params: { reason: reasonText(claimed) } }, includeLibrary ? 'all' : 'session');
       return { ok: false, reason: claimed.reason || 'CLAIM_FAILED' };
     }
     owner = true;
@@ -490,7 +531,7 @@ export function createSessionController(options = {}) {
       : await store.clearSession({ tabId, instanceId });
     if (!cleared.ok) {
       busy = false;
-      enterBlocked('清空本地数据失败', '原数据已保留：' + reasonText(cleared), includeLibrary ? 'all' : 'session');
+      enterBlocked('清空本地数据失败', { key: '原数据已保留：{reason}', params: { reason: reasonText(cleared) } }, includeLibrary ? 'all' : 'session');
       return { ok: false, reason: cleared.reason || 'CLEAR_FAILED' };
     }
     if (includeLibrary) {
@@ -501,15 +542,16 @@ export function createSessionController(options = {}) {
       applyBlank();
     } catch (error) {
       busy = false;
-      enterBlocked('应用空白工作区失败', errorInfo(error).message, includeLibrary ? 'all' : 'session');
+      enterBlocked('应用空白工作区失败', { raw: errorInfo(error).message }, includeLibrary ? 'all' : 'session');
       return { ok: false, blocked: true, reason: 'BLANK_FAILED' };
     }
 
     blocked = false;
+    blockerState = null;
     ready = true;
     busy = false;
-    notice = '';
-    saveError = null;
+    setNotice('');
+    setSaveError(null);
     if (!channel) {
       setupChannel();
     }
@@ -541,8 +583,8 @@ export function createSessionController(options = {}) {
     lastRevision = 0;
     lastSavedRevision = null;
     lastSavedEvaluation = null;
-    notice = '';
-    saveError = null;
+    setNotice('');
+    setSaveError(null);
   }
 
   async function applyRecord(record) {
@@ -560,12 +602,12 @@ export function createSessionController(options = {}) {
     }
     if (!isSupportedSessionSchemaVersion(record.schemaVersion)) {
       if (!owner) {
-        notice = '本地 Session 版本不兼容；接管编辑后可处理。';
+        setNotice('本地 Session 版本不兼容；接管编辑后可处理。');
         return { ok: false, blocked: false, reason: 'INCOMPATIBLE_READONLY' };
       }
-      const confirmed = await confirmAction('本地 Session 版本不兼容。清空本地 Session 并重新开始？', {
-        title: 'Session 版本不兼容',
-        confirmLabel: '清空并开始'
+      const confirmed = await confirmAction(t('本地 Session 版本不兼容。清空本地 Session 并重新开始？'), {
+        title: t('Session 版本不兼容'),
+        confirmLabel: t('清空并开始')
       });
       if (!confirmed) {
         enterBlocked('本地 Session 版本不兼容', '未清空本地数据。请重试，或使用“放弃并清空”重新开始。');
@@ -573,7 +615,7 @@ export function createSessionController(options = {}) {
       }
       const cleared = await store.clearSession({ tabId, instanceId });
       if (!cleared.ok) {
-        enterBlocked('清空本地 Session 失败', '原数据已保留：' + reasonText(cleared));
+        enterBlocked('清空本地 Session 失败', { key: '原数据已保留：{reason}', params: { reason: reasonText(cleared) } });
         return { ok: false, blocked: true, reason: 'CLEAR_FAILED' };
       }
       applyBlank();
@@ -593,8 +635,10 @@ export function createSessionController(options = {}) {
       : record;
     const prepared = prepareSnapshotRestore(recordForRestore, { definitions: library });
     if (!prepared.ok) {
-      enterBlocked('本地 Session 数据损坏', '快照校验失败，原数据已保留：' +
-        prepared.reason + (prepared.detail ? ' / ' + prepared.detail : ''));
+      enterBlocked('本地 Session 数据损坏', {
+        key: '快照校验失败，原数据已保留：{detail}',
+        params: { detail: prepared.reason + (prepared.detail ? ' / ' + prepared.detail : '') }
+      });
       return { ok: false, blocked: true, reason: 'CORRUPT' };
     }
     const view = normalizeView(record.view);
@@ -611,8 +655,8 @@ export function createSessionController(options = {}) {
     lastRevision = record.revision;
     lastSavedRevision = record.revision;
     lastSavedEvaluation = getWorkspace()?.evaluation || null;
-    notice = '';
-    saveError = null;
+    setNotice('');
+    setSaveError(null);
     return { ok: true, restored: true };
   }
 
@@ -623,7 +667,7 @@ export function createSessionController(options = {}) {
     started = true;
     const opened = await store.open();
     if (!opened.ok) {
-      enterBlocked('无法读取本地 Session', 'IndexedDB 不可用或打开失败：' + reasonText(opened));
+      enterBlocked('无法读取本地 Session', { key: 'IndexedDB 不可用或打开失败：{reason}', params: { reason: reasonText(opened) } });
       return { ok: false, blocked: true };
     }
 
@@ -648,7 +692,7 @@ export function createSessionController(options = {}) {
           owner = false;
           ownerRecord = claimed.owner || null;
         } else {
-          enterBlocked('无法取得编辑权', 'IndexedDB 写入失败：' + reasonText(claimed));
+          enterBlocked('无法取得编辑权', { key: 'IndexedDB 写入失败：{reason}', params: { reason: reasonText(claimed) } });
           return { ok: false, blocked: true };
         }
       } else {
@@ -662,14 +706,14 @@ export function createSessionController(options = {}) {
 
     const loaded = await store.readWorkspaceBundle();
     if (!loaded.ok) {
-      enterBlocked('无法读取本地数据', '读取失败，原数据已保留：' + reasonText(loaded));
+      enterBlocked('无法读取本地数据', { key: '读取失败，原数据已保留：{reason}', params: { reason: reasonText(loaded) } });
       return { ok: false, blocked: true };
     }
 
     const preparedLibrary = prepareLibrary(loaded.library);
     if (!preparedLibrary.ok) {
       if (!owner) {
-        notice = '本地元件库不可用；接管编辑后可处理。';
+        setNotice('本地元件库不可用；接管编辑后可处理。');
         ready = true;
         setupChannel();
         startTimers();
@@ -678,8 +722,10 @@ export function createSessionController(options = {}) {
       }
       const message = preparedLibrary.reason === 'LIBRARY_INCOMPATIBLE'
         ? '本地元件库版本不兼容，原数据已保留。'
-        : '本地元件库损坏或校验失败，原数据已保留：' +
-          (preparedLibrary.detail || preparedLibrary.reason);
+        : {
+          key: '本地元件库损坏或校验失败，原数据已保留：{detail}',
+          params: { detail: preparedLibrary.detail || preparedLibrary.reason }
+        };
       enterBlocked('本地元件库不可用', message, 'all');
       return { ok: false, blocked: true, reason: preparedLibrary.reason };
     }
@@ -704,12 +750,12 @@ export function createSessionController(options = {}) {
     };
   }
 
-  function loseOwnership(message) {
+  function loseOwnership(messageKey) {
     owner = false;
     ownerRecord = null;
     busy = false;
-    saveError = null;
-    notice = message || '编辑权已被其他页面接管。';
+    setSaveError(null);
+    setNotice(messageKey || '编辑权已被其他页面接管。');
     cancelPending();
     stopTimers();
     releaseLock();
@@ -759,7 +805,7 @@ export function createSessionController(options = {}) {
       return { ok: owner, reason: owner ? 'ALREADY_OWNER' : 'BUSY' };
     }
     busy = true;
-    notice = '';
+    setNotice('');
     updateBanner();
     cancelPending();
     if (writing) {
@@ -772,7 +818,7 @@ export function createSessionController(options = {}) {
     const lock = await acquireLock(locks, lockName, true);
     if (!lock.ok && lock.reason !== 'LOCK_ERROR') {
       busy = false;
-      notice = '接管失败：编辑锁仍被占用。';
+      setNotice('接管失败：编辑锁仍被占用。');
       updateBanner();
       return { ok: false, reason: lock.reason || 'LOCK_FAILED' };
     }
@@ -783,7 +829,7 @@ export function createSessionController(options = {}) {
     if (!claimed.ok) {
       releaseLock();
       busy = false;
-      notice = '接管失败。';
+      setNotice('接管失败。');
       updateBanner();
       return { ok: false, reason: claimed.reason || 'CLAIM_FAILED' };
     }
@@ -792,13 +838,15 @@ export function createSessionController(options = {}) {
     broadcast('owner-changed');
     const loaded = await store.readWorkspaceBundle();
     if (!loaded.ok) {
-      enterBlocked('无法读取最新数据', '读取失败，原数据已保留：' + reasonText(loaded));
+      enterBlocked('无法读取最新数据', { key: '读取失败，原数据已保留：{reason}', params: { reason: reasonText(loaded) } });
       return { ok: false, blocked: true };
     }
     const preparedLibrary = prepareLibrary(loaded.library);
     if (!preparedLibrary.ok) {
-      enterBlocked('本地元件库不可用', '接管后校验失败，原数据已保留：' +
-        (preparedLibrary.detail || preparedLibrary.reason), 'all');
+      enterBlocked('本地元件库不可用', {
+        key: '接管后校验失败，原数据已保留：{detail}',
+        params: { detail: preparedLibrary.detail || preparedLibrary.reason }
+      }, 'all');
       return { ok: false, blocked: true, reason: preparedLibrary.reason };
     }
     const applied = await applyRecord(loaded.session);
@@ -841,7 +889,7 @@ export function createSessionController(options = {}) {
     const workspace = getWorkspace();
     const view = normalizeView(workspace.view);
     if (!view) {
-      saveError = '画布视图无效';
+      setSaveError({ key: '画布视图无效' });
       updateBanner();
       return;
     }
@@ -873,13 +921,13 @@ export function createSessionController(options = {}) {
     const snapshot = captureSaveSnapshot(workspace.state, workspace.evaluation);
     const checked = validateSaveSnapshot(snapshot, { definitions: library });
     if (!checked.ok) {
-      saveError = '快照校验失败：' + checked.reason;
+      setSaveError({ key: '快照校验失败：{reason}', params: { reason: checked.reason } });
       updateBanner();
       return;
     }
     const view = normalizeView(workspace.view);
     if (!view) {
-      saveError = '画布视图无效';
+      setSaveError({ key: '画布视图无效' });
       updateBanner();
       return;
     }
@@ -947,7 +995,7 @@ export function createSessionController(options = {}) {
             lastSavedEvaluation = item.evaluation;
           }
           if (item.generation === generation) {
-            saveError = null;
+            setSaveError(null);
             if (owner) {
               updateBanner();
             }
@@ -962,7 +1010,7 @@ export function createSessionController(options = {}) {
           break;
         }
         if (item.generation === generation) {
-          saveError = reasonText(result);
+          setSaveError(reasonText(result));
           pending = item;
           updateBanner();
         }
@@ -1024,10 +1072,10 @@ export function createSessionController(options = {}) {
       return { ok: false, reason: 'BUSY' };
     }
     const confirmationOptions = {
-      title: '新建工作现场？',
-      confirmLabel: '新建'
+      title: t('新建工作现场？'),
+      confirmLabel: t('新建')
     };
-    const message = '新建会清空当前工作现场，且无法撤销。继续？';
+    const message = t('新建会清空当前工作现场，且无法撤销。继续？');
     const confirmation = typeof options.confirmNew === 'function'
       ? await options.confirmNew(message, confirmationOptions)
       : await confirmAction(message, confirmationOptions) ? { clearDefinitions: false } : null;
@@ -1037,7 +1085,7 @@ export function createSessionController(options = {}) {
     if (!canEdit()) return { ok: false, reason: 'READ_ONLY' };
     const clearDefinitions = confirmation.clearDefinitions === true;
     busy = true;
-    notice = '';
+    setNotice('');
     updateBanner();
     cancelPending();
     if (writing) {
@@ -1057,7 +1105,7 @@ export function createSessionController(options = {}) {
       workspace = createBlankWorkspace();
     } catch (error) {
       busy = false;
-      saveError = errorInfo(error).message;
+      setSaveError(errorInfo(error).message);
       updateBanner();
       return { ok: false, reason: 'BLANK_FAILED' };
     }
@@ -1066,7 +1114,7 @@ export function createSessionController(options = {}) {
     const view = normalizeView(workspace.view);
     if (!checked.ok || !view) {
       busy = false;
-      saveError = checked.ok ? '空白工作区视图无效' : '空白工作区快照无效';
+      setSaveError({ key: checked.ok ? '空白工作区视图无效' : '空白工作区快照无效' });
       updateBanner();
       return { ok: false, reason: 'INVALID_BLANK' };
     }
@@ -1084,7 +1132,7 @@ export function createSessionController(options = {}) {
       if (saved.reason === 'NOT_OWNER') {
         loseOwnership('编辑权已被其他页面接管，新建未保存。');
       } else {
-        saveError = reasonText(saved);
+        setSaveError(reasonText(saved));
         updateBanner();
       }
       return { ok: false, reason: saved.reason || 'SAVE_FAILED' };
@@ -1101,10 +1149,10 @@ export function createSessionController(options = {}) {
       lastSavedEvaluation = getWorkspace()?.evaluation || null;
       viewDirty = false;
     } catch (error) {
-      enterBlocked('应用新工作区失败', errorInfo(error).message);
+      enterBlocked('应用新工作区失败', { raw: errorInfo(error).message });
       return { ok: false, blocked: true };
     }
-    saveError = null;
+    setSaveError(null);
     busy = false;
     updateBanner();
     broadcast('session-updated');
@@ -1311,7 +1359,7 @@ export function createSessionController(options = {}) {
         lastSavedEvaluation = getWorkspace()?.evaluation || null;
         viewDirty = false;
       }
-      saveError = null;
+      setSaveError(null);
       broadcast('session-updated');
       return {
         ok: true,
@@ -1431,6 +1479,7 @@ export function createSessionController(options = {}) {
     takeover,
     flush,
     retrySave,
+    refreshLocale,
     pagehide,
     resume,
     dispose

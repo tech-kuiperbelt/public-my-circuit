@@ -271,7 +271,7 @@ function splitByteListTokens(tokens, startIndex) {
 
 export function parseRomText(text) {
   if (typeof text !== 'string') {
-    return { ok: false, error: 'ROM 文本必须是字符串' };
+    return { ok: false, error: 'ROM 文本必须是字符串', errorCode: 'ROM_TEXT_NOT_STRING' };
   }
   const bytes = new Uint8Array(ROM_BYTE_COUNT);
   const notes = {};
@@ -316,18 +316,18 @@ export function parseRomText(text) {
       const addrRaw = t0.slice(0, -1);
       const addr = parseAddressToken(addrRaw);
       if (addr < 0) {
-        return { ok: false, error: '第 ' + lineNo + ' 行地址格式无效：' + t0 };
+        return { ok: false, error: '第 ' + lineNo + ' 行地址格式无效：' + t0, errorCode: 'ROM_INVALID_ADDRESS', errorParams: { lineNo, token: t0 } };
       }
       if (addr >= ROM_BYTE_COUNT) {
-        return { ok: false, error: '第 ' + lineNo + ' 行地址超出范围（0-255）：' + t0 };
+        return { ok: false, error: '第 ' + lineNo + ' 行地址超出范围（0-255）：' + t0, errorCode: 'ROM_ADDRESS_OUT_OF_RANGE', errorParams: { lineNo, token: t0 } };
       }
       if (tokens.length < 2) {
-        return { ok: false, error: '第 ' + lineNo + ' 行缺少数据字节' };
+        return { ok: false, error: '第 ' + lineNo + ' 行缺少数据字节', errorCode: 'ROM_MISSING_DATA', errorParams: { lineNo } };
       }
       const list = splitByteListTokens(tokens, 1);
       if (list) {
         if (addr + list.byteValues.length > ROM_BYTE_COUNT) {
-          return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限' };
+          return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限', errorCode: 'ROM_OVERFLOW', errorParams: { lineNo } };
         }
         for (let i = 0; i < list.byteValues.length; i += 1) {
           bytes[addr + i] = list.byteValues[i];
@@ -344,7 +344,7 @@ export function parseRomText(text) {
       }
       const firstVal = parseByteToken(stripTrailingComma(tokens[1].text));
       if (firstVal < 0) {
-        return { ok: false, error: '第 ' + lineNo + ' 行数据格式无效：' + tokens[1].text };
+        return { ok: false, error: '第 ' + lineNo + ' 行数据格式无效：' + tokens[1].text, errorCode: 'ROM_INVALID_DATA', errorParams: { lineNo, token: tokens[1].text } };
       }
       bytes[addr] = firstVal;
       const note = cleanNoteText(stripCommentMarker(trimmed.slice(tokens[1].end)));
@@ -377,7 +377,7 @@ export function parseRomText(text) {
     const byteList = splitByteListTokens(tokens, 0);
     if (byteList) {
       if (cursor + byteList.byteValues.length > ROM_BYTE_COUNT) {
-        return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限' };
+        return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限', errorCode: 'ROM_OVERFLOW', errorParams: { lineNo } };
       }
       for (let i = 0; i < byteList.byteValues.length; i += 1) {
         bytes[cursor + i] = byteList.byteValues[i];
@@ -413,7 +413,7 @@ export function parseRomText(text) {
     const singleVal = parseByteToken(t0);
     if (singleVal >= 0) {
       if (cursor >= ROM_BYTE_COUNT) {
-        return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限' };
+        return { ok: false, error: '第 ' + lineNo + ' 行数据超出 256 字节容量上限', errorCode: 'ROM_OVERFLOW', errorParams: { lineNo } };
       }
       bytes[cursor] = singleVal;
       if (tokens.length > 1) {
@@ -430,9 +430,9 @@ export function parseRomText(text) {
     // Check if t0 looks like an out-of-range hex/numeric address
     const maybeAddr = parseAddressToken(t0);
     if (maybeAddr >= ROM_BYTE_COUNT) {
-      return { ok: false, error: '第 ' + lineNo + ' 行地址或数据超出范围（0-255）：' + t0 };
+      return { ok: false, error: '第 ' + lineNo + ' 行地址或数据超出范围（0-255）：' + t0, errorCode: 'ROM_VALUE_OUT_OF_RANGE', errorParams: { lineNo, token: t0 } };
     }
-    return { ok: false, error: '第 ' + lineNo + ' 行数据格式无效：' + t0 };
+    return { ok: false, error: '第 ' + lineNo + ' 行数据格式无效：' + t0, errorCode: 'ROM_INVALID_DATA', errorParams: { lineNo, token: t0 } };
   }
 
   let data = '';

@@ -5,6 +5,7 @@ import {
   validateDefinitionSave,
   validateDefinitionStructure
 } from '../core/definition.js';
+import { t } from './i18n.js';
 
 export function emptyLibrary() {
   return { definitions: {} };
@@ -105,7 +106,7 @@ export function definitionReferenceTree(library, sessionState, definitionId) {
     if (entry.session.length > 0) {
       children.push({
         kind: 'session',
-        name: '主图纸',
+        name: t('主图纸'),
         count: entry.session.length,
         references: []
       });
@@ -125,16 +126,16 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
   const definitions = definitionsOf(library);
   const definition = definitions[definitionId];
   if (!definition) {
-    return { allowed: false, metadataOnly: false, reason: '定义不存在', references: [] };
+    return { allowed: false, metadataOnly: false, reason: t('定义不存在'), references: [] };
   }
   const references = definitionReferences(library, sessionState, definitionId);
   if (!canEdit) {
-    return { allowed: false, metadataOnly: false, reason: '当前页面没有编辑权', references };
+    return { allowed: false, metadataOnly: false, reason: t('当前页面没有编辑权'), references };
   }
   if (references.length > 0) {
     const sources = references.map(function (reference) {
       if (reference.kind === 'session') {
-        return '主图纸';
+        return t('主图纸');
       }
       const source = definitions[reference.definitionId];
       const sourceName = source && source.name ? source.name : reference.definitionId;
@@ -143,7 +144,7 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
     return {
       allowed: true,
       metadataOnly: true,
-      reason: '正被引用：' + Array.from(new Set(sources)).join('、'),
+      reason: t('正被引用：{sources}', { sources: Array.from(new Set(sources)).join(t('、')) }),
       references
     };
   }

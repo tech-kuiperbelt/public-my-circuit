@@ -12,6 +12,7 @@ import {
 const FREQ_SLIDER_MAX = 1000;
 const FREQ_RATIO = BUZZER_MAX_FREQ / BUZZER_MIN_FREQ; // 1000
 import { createFloatingWindows, bindAutoplayNotice } from './floating-window.js';
+import { t } from './i18n.js';
 
 const STYLE = `
 .buzzer-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
@@ -64,13 +65,35 @@ function freqToSlider(freq) {
 
 function buildWaveformOptionsMarkup() {
   return BUZZER_WAVEFORM_OPTIONS.map(opt =>
-    `<option value="${opt.value}">${opt.label}</option>`
+    `<option value="${opt.value}">${t(opt.label)}</option>`
   ).join('');
 }
 
 export function createBuzzerWindows({ onConfig, onPreview, audioEngine } = {}) {
   const { open, close, closeAll, windows, setHidden } =
     createFloatingWindows('buzzer-windows', STYLE, create);
+
+  function applyWinLocale(win) {
+    win.closeBtn.setAttribute('aria-label', t('关闭'));
+    setText(win.freqLabel, t('频率'));
+    win.freqSlider.setAttribute('aria-label', t('频率滑块'));
+    win.freqInput.setAttribute('aria-label', t('频率'));
+    setText(win.volumeLabel, t('音量'));
+    win.volumeRange.setAttribute('aria-label', t('音量'));
+    setText(win.waveformLabel, t('波形'));
+    win.waveformSelect.setAttribute('aria-label', t('波形'));
+    for (const opt of BUZZER_WAVEFORM_OPTIONS) {
+      const el = win.waveformSelect.querySelector(`option[value="${opt.value}"]`);
+      if (el) setText(el, t(opt.label));
+    }
+    setText(win.mutedLabel, t('静音'));
+    setText(win.previewBtn, t('试听'));
+    setText(win.autoplayNotice, t('点击页面任意位置启用音频'));
+  }
+
+  function refreshLocale() {
+    for (const win of windows.values()) applyWinLocale(win);
+  }
 
   function create(id) {
     const element = document.createElement('section');
@@ -79,49 +102,55 @@ export function createBuzzerWindows({ onConfig, onPreview, audioEngine } = {}) {
     element.setAttribute('role', 'dialog');
     element.setAttribute('aria-modal', 'false');
     element.innerHTML = `
-      <header><strong>Buzzer</strong><button type="button" aria-label="关闭">×</button></header>
+      <header><strong>Buzzer</strong><button type="button" data-role="close">×</button></header>
       <div class="buzzer-section">
         <div class="buzzer-row">
-          <span class="buzzer-row-label">频率</span>
+          <span class="buzzer-row-label" data-role="freq-label"></span>
           <div class="buzzer-freq-controls">
-            <input type="range" min="0" max="${FREQ_SLIDER_MAX}" step="1" value="${freqToSlider(BUZZER_DEFAULT_CONFIG.frequency)}" data-role="frequency-slider" aria-label="频率滑块">
-            <input type="number" min="${BUZZER_MIN_FREQ}" max="${BUZZER_MAX_FREQ}" step="1" value="${BUZZER_DEFAULT_CONFIG.frequency}" data-role="frequency-input" aria-label="频率">
+            <input type="range" min="0" max="${FREQ_SLIDER_MAX}" step="1" value="${freqToSlider(BUZZER_DEFAULT_CONFIG.frequency)}" data-role="frequency-slider">
+            <input type="number" min="${BUZZER_MIN_FREQ}" max="${BUZZER_MAX_FREQ}" step="1" value="${BUZZER_DEFAULT_CONFIG.frequency}" data-role="frequency-input">
             <span class="buzzer-unit">Hz</span>
           </div>
         </div>
         <div class="buzzer-row">
-          <span class="buzzer-row-label">音量</span>
-          <input type="range" min="0" max="100" step="1" value="${BUZZER_DEFAULT_CONFIG.volume}" data-role="volume" aria-label="音量">
+          <span class="buzzer-row-label" data-role="volume-label"></span>
+          <input type="range" min="0" max="100" step="1" value="${BUZZER_DEFAULT_CONFIG.volume}" data-role="volume">
           <output data-role="volume-out">${BUZZER_DEFAULT_CONFIG.volume}%</output>
         </div>
         <div class="buzzer-row">
-          <span class="buzzer-row-label">波形</span>
-          <select data-role="waveform" aria-label="波形">${buildWaveformOptionsMarkup()}</select>
+          <span class="buzzer-row-label" data-role="waveform-label"></span>
+          <select data-role="waveform">${buildWaveformOptionsMarkup()}</select>
         </div>
         <div class="buzzer-row">
-          <label><span class="buzzer-row-label">静音</span><input type="checkbox" data-role="muted"></label>
+          <label><span class="buzzer-row-label" data-role="muted-label"></span><input type="checkbox" data-role="muted"></label>
         </div>
-        <button type="button" class="buzzer-preview" data-role="preview">试听</button>
+        <button type="button" class="buzzer-preview" data-role="preview"></button>
       </div>
-      <div class="buzzer-autoplay-notice" data-role="autoplay-notice" role="status" hidden>点击页面任意位置启用音频</div>`;
+      <div class="buzzer-autoplay-notice" data-role="autoplay-notice" role="status" hidden></div>`;
 
     const find = selector => element.querySelector(selector);
     const win = {
       id,
       element,
       title: find('header strong'),
+      closeBtn: find('[data-role="close"]'),
+      freqLabel: find('[data-role="freq-label"]'),
       freqSlider: find('[data-role="frequency-slider"]'),
       freqInput: find('[data-role="frequency-input"]'),
+      volumeLabel: find('[data-role="volume-label"]'),
       volumeRange: find('[data-role="volume"]'),
       volumeOut: find('[data-role="volume-out"]'),
+      waveformLabel: find('[data-role="waveform-label"]'),
       waveformSelect: find('[data-role="waveform"]'),
+      mutedLabel: find('[data-role="muted-label"]'),
       mutedInput: find('[data-role="muted"]'),
       previewBtn: find('[data-role="preview"]'),
       autoplayNotice: find('[data-role="autoplay-notice"]'),
       lastFreq: BUZZER_DEFAULT_CONFIG.frequency
     };
+    applyWinLocale(win);
 
-    find('header button').addEventListener('click', () => close(id));
+    win.closeBtn.addEventListener('click', () => close(id));
 
     win.freqSlider.addEventListener('input', () => {
       if (win.freqSlider.disabled || !onConfig) return;
@@ -249,5 +278,5 @@ export function createBuzzerWindows({ onConfig, onPreview, audioEngine } = {}) {
     }
   }
 
-  return { open, close, closeAll, sync };
+  return { open, close, closeAll, sync, refreshLocale };
 }

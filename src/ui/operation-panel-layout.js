@@ -1,5 +1,6 @@
 // 操作面板是定义的展示 metadata；这里只处理绑定、名称与网格，不进行逻辑求值。
 import { getDefinition } from '../core/definition-source.js';
+import { t } from './i18n.js';
 
 export const OPERATION_PANEL_DEFAULT_COLUMNS = 2;
 export const OPERATION_PANEL_TYPES = new Set([
@@ -30,10 +31,11 @@ export function operationPanelComponentLabel(definition, componentId, definition
   const component = components[componentId];
   if (!component) return '';
   if (component.type === 'CUSTOM') {
-    return getDefinition(definitions, component.definitionId)?.name || '子元件';
+    return getDefinition(definitions, component.definitionId)?.name || t('子元件');
   }
   const peers = Object.values(components).filter(item => item.type === component.type);
-  return `${TYPE_LABELS[component.type] || component.type} ${peers.findIndex(item => item.id === componentId) + 1}`;
+  const typeLabel = TYPE_LABELS[component.type] ? t(TYPE_LABELS[component.type]) : component.type;
+  return `${typeLabel} ${peers.findIndex(item => item.id === componentId) + 1}`;
 }
 
 function usableComponents(definition, definitions, visiting) {

@@ -78,8 +78,16 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     else syncAudio();
   }
 
+  function refreshLocale() {
+    rom.refreshLocale();
+    display.refreshLocale();
+    tone.refreshLocale();
+    buzzer.refreshLocale();
+    app.refreshDeviceLocale?.();
+  }
+
   return {
-    canEdit, reset, sync, syncAudio, visibilityChanged,
+    canEdit, reset, sync, syncAudio, visibilityChanged, refreshLocale,
     openDisplay: id => open(id, display, isDisplayType),
     openRom: id => open(id, rom, type => type === 'ROM'),
     openTone: id => open(id, tone, type => type === 'TONE_GENERATOR'),

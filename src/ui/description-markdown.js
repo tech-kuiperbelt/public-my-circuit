@@ -1,4 +1,6 @@
 // 说明可来自导入的元件。仅构造固定标签，原始 HTML 和图片均不作为资源解析。
+import { t } from './i18n.js';
+
 function child(parent, tag) {
   const element = parent.ownerDocument.createElement(tag);
   parent.append(element);
@@ -36,7 +38,7 @@ function inline(parent, text) {
 export function renderDescription(element, source) {
   element.replaceChildren();
   if (!source?.trim()) {
-    element.append('暂无使用说明');
+    element.append(t('暂无使用说明'));
     return;
   }
   const lines = source.split(/\r\n?|\n/);

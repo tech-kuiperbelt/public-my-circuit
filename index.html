@@ -8,14 +8,38 @@ layout: null
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>
     let initialTheme = 'dark';
+    let initialBoxSize = 'small';
+    let initialLocale = 'zh';
     try {
       const savedTheme = localStorage.getItem('my-circuit.theme');
       if (savedTheme === 'playful') {
         initialTheme = 'candy';
         localStorage.setItem('my-circuit.theme', initialTheme);
       } else if (['light', 'candy', 'polar'].includes(savedTheme)) initialTheme = savedTheme;
+      if (localStorage.getItem('my-circuit.box-size') === 'large') initialBoxSize = 'large';
+      const savedLocale = localStorage.getItem('my-circuit.locale');
+      if (savedLocale === 'zh' || savedLocale === 'en') {
+        initialLocale = savedLocale;
+      } else if (typeof navigator !== 'undefined' && navigator) {
+        const langs = Array.isArray(navigator.languages) && navigator.languages.length
+          ? navigator.languages
+          : (typeof navigator.language === 'string' && navigator.language ? [navigator.language] : []);
+        if (langs.length) {
+          initialLocale = 'en';
+          for (const entry of langs) {
+            if (typeof entry !== 'string') continue;
+            const tag = entry.trim();
+            if (!tag) continue;
+            if (/^zh(?:\b|[-_])/i.test(tag)) { initialLocale = 'zh'; break; }
+            if (/^en(?:\b|[-_])/i.test(tag)) { initialLocale = 'en'; break; }
+          }
+        }
+      }
     } catch {}
     document.documentElement.dataset.theme = initialTheme;
+    document.documentElement.dataset.boxSize = initialBoxSize;
+    document.documentElement.dataset.locale = initialLocale;
+    document.documentElement.lang = initialLocale === 'en' ? 'en' : 'zh-CN';
   </script>
   <title>my-circuit</title>
   <style>
@@ -224,9 +248,9 @@ layout: null
     }
     #component-box {
       position: fixed;
-      left: 64px;
+      left: 72px;
       bottom: 8px;
-      width: min(800px, calc(100vw - 72px));
+      width: min(608px, calc(100vw - 80px));
       max-height: min(600px, calc(100vh - 60px));
       box-sizing: border-box;
       display: flex;
@@ -234,8 +258,8 @@ layout: null
       padding: 10px;
       background: var(--ui-panel, rgba(24, 24, 24, 0.98));
       border: 1px solid var(--ui-hover, #333);
-      border-left: 0;
-      box-shadow: 8px 0 24px var(--ui-shadow, rgba(0, 0, 0, 0.35));
+      border-radius: 10px;
+      box-shadow: 0 8px 24px var(--ui-shadow, rgba(0, 0, 0, 0.35));
       z-index: 11;
       user-select: none;
     }
@@ -392,7 +416,7 @@ layout: null
     }
     .box-grid {
       display: grid;
-      grid-template-columns: repeat(16, 44px);
+      grid-template-columns: repeat(12, 44px);
       gap: 4px;
       width: max-content;
     }
@@ -500,6 +524,101 @@ layout: null
       width: 26px;
       height: 26px;
     }
+    :root[data-box-size="large"] #component-box {
+      width: min(790px, calc(100vw - 80px));
+      max-height: min(780px, calc(100vh - 60px));
+      padding: 13px;
+      border-radius: 13px;
+    }
+    :root[data-box-size="large"] .box-tabs-row {
+      gap: 5px;
+      padding-bottom: 10px;
+    }
+    :root[data-box-size="large"] .box-tabs {
+      gap: 5px;
+    }
+    :root[data-box-size="large"] .box-tabs-arrow {
+      width: 31px;
+      height: 36px;
+      border-radius: 6px;
+      font-size: 18px;
+    }
+    :root[data-box-size="large"] .box-tab {
+      gap: 5px;
+      padding: 7px 13px;
+      border-radius: 6px;
+      font-size: 17px;
+    }
+    :root[data-box-size="large"] .box-tab-add {
+      min-width: 39px;
+      padding: 7px 10px;
+      font-size: 21px;
+    }
+    :root[data-box-size="large"] .box-tab-delete {
+      width: 21px;
+      height: 21px;
+      font-size: 18px;
+    }
+    :root[data-box-size="large"] #component-box-results {
+      font-size: 16px;
+    }
+    :root[data-box-size="large"] #component-box-search {
+      width: min(135px, 38%);
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 17px;
+    }
+    :root[data-box-size="large"] .box-page {
+      padding-top: 13px;
+    }
+    :root[data-box-size="large"] .box-page-note {
+      margin-bottom: 10px;
+      font-size: 16px;
+    }
+    :root[data-box-size="large"] .box-grid {
+      grid-template-columns: repeat(12, 57px);
+      gap: 5px;
+    }
+    :root[data-box-size="large"] .box-cell {
+      width: 57px;
+      height: 57px;
+      padding: 3px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    :root[data-box-size="large"] .box-cell.box-cell-pinned::after {
+      right: 3px;
+      top: 3px;
+      width: 5px;
+      height: 5px;
+    }
+    :root[data-box-size="large"] .box-cell.box-cell-badged.box-cell-pinned::after {
+      top: auto;
+      bottom: 3px;
+    }
+    :root[data-box-size="large"] .box-cell svg {
+      width: 34px;
+      height: 34px;
+    }
+    :root[data-box-size="large"] .box-cell .component-icon-badge {
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 4px;
+      font-size: 12px;
+      line-height: 16px;
+    }
+    :root[data-box-size="large"] .box-drag-ghost {
+      width: 57px;
+      height: 57px;
+      padding: 3px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    :root[data-box-size="large"] .box-drag-ghost svg {
+      width: 34px;
+      height: 34px;
+    }
     .bar-item {
       width: 44px;
       height: 44px;
@@ -600,6 +719,17 @@ layout: null
     }
     :root:is([data-theme="light"], [data-theme="candy"]) #components {
       box-shadow: 2px 0 #dbe3ec, 5px 0 6px -2px rgb(38 55 78 / 19%);
+    }
+    :root:is([data-theme="light"], [data-theme="candy"]) #component-box {
+      border-color: #a9b8c8;
+      box-shadow: 2px 2px 0 #dbe3ec, 0 8px 24px rgb(34 57 80 / 22%);
+    }
+    :root:is([data-theme="light"], [data-theme="candy"]) #component-box .box-tabs-row {
+      border-bottom-color: #d2dce6;
+    }
+    :root:is([data-theme="light"], [data-theme="candy"]) #component-box .box-cell.box-cell-empty:not(.box-cell-drop-target):not(:hover) {
+      border-color: #b7c5d4;
+      background: #f3f6fa;
     }
     #tools .bar-item {
       width: 44px;
@@ -709,6 +839,7 @@ layout: null
         box-shadow: none;
       }
       & #theme-title { color: #a99af5; }
+      & #language-title { color: #62c8bf; }
       & #toolbar-shortcuts-title { color: #56b6e9; }
       & #component-shortcuts-title { color: #65c497; }
       & #shortcut-dialog .settings-sections:focus-visible {
@@ -2375,7 +2506,7 @@ layout: null
     .theme-options { flex-wrap:wrap; }
     .theme-options label { cursor:pointer; padding:6px 12px; border:1px solid #8888; border-radius:6px; }
     .theme-options label:has(:checked) { border-color:currentColor; }
-    .theme-options span { width:32px; height:20px; border:1px solid #888; border-radius:3px;
+    .theme-options span[aria-hidden="true"] { width:32px; height:20px; border:1px solid #888; border-radius:3px;
       background:linear-gradient(#333 30%, #1b1b1b 30% 60%, #63b08a 60% 70%, #1b1b1b 70%); }
     .theme-options input[value="light"] + span {
       background:linear-gradient(white 30%, #fafaf7 30% 60%, #49637a 60% 70%, #fafaf7 70%); }
@@ -2399,6 +2530,7 @@ layout: null
       & h3 { display: flex; align-items: center; gap: 8px; }
       & h3::before { content: ""; width: 6px; height: 16px; border-radius: 4px; background: #669dff; }
       & #theme-title::before { background: #ab86ee; }
+      & #language-title::before { background: #2eb5a8; }
       & #component-shortcuts-title::before { background: #39bc94; }
       & .theme-options { padding: 3px; gap: 10px; }
       & .theme-options label {
@@ -2408,7 +2540,7 @@ layout: null
       & .theme-options label:has(:checked) {
         color: #5634a1; background: #efe7ff; border-color: #a27ae8;
       }
-      & .theme-options span { border-color: #56648644; border-radius: 6px; }
+      & .theme-options span[aria-hidden="true"] { border-color: #56648644; border-radius: 6px; }
       & .theme-options input { margin: 0; accent-color: #7145c5; }
       & .theme-options input:focus-visible { outline: none; }
       & .theme-options label:has(:focus-visible) { outline: 2px solid #6544be; outline-offset: 1px; }
@@ -2447,25 +2579,25 @@ layout: null
 <body>
   <canvas id="board"></canvas>
   <span id="release-commit" data-revision="{{ site.github.build_revision }}" hidden></span>
-  <div id="components" aria-label="元件栏"></div>
+  <div id="components" aria-label="元件栏" data-i18n-aria-label="元件栏"></div>
   <div id="component-box-toggle" class="bar-item" role="button" tabindex="0"
-       aria-label="箱子" aria-expanded="false" aria-controls="component-box"
-       title="箱子（管理元件）"></div>
-  <div id="component-box" aria-label="元件箱" hidden>
+       aria-label="箱子" data-i18n-aria-label="箱子" aria-expanded="false" aria-controls="component-box"
+       title="箱子（管理元件）" data-i18n-title="箱子（管理元件）"></div>
+  <div id="component-box" aria-label="元件箱" data-i18n-aria-label="元件箱" hidden>
     <div class="box-tabs-row">
       <button id="component-box-tabs-prev" class="box-tabs-arrow" type="button"
-              aria-label="向左滚动页签" title="向左滚动页签" hidden>&lt;</button>
+              aria-label="向左滚动页签" data-i18n-aria-label="向左滚动页签" title="向左滚动页签" data-i18n-title="向左滚动页签" hidden>&lt;</button>
       <div id="component-box-tabs" class="box-tabs" role="tablist"></div>
       <button id="component-box-tabs-next" class="box-tabs-arrow" type="button"
-              aria-label="向右滚动页签" title="向右滚动页签" hidden>&gt;</button>
+              aria-label="向右滚动页签" data-i18n-aria-label="向右滚动页签" title="向右滚动页签" data-i18n-title="向右滚动页签" hidden>&gt;</button>
       <span id="component-box-results" role="status"></span>
-      <input id="component-box-search" type="search" placeholder="搜索元件" aria-label="搜索元件名称" autocomplete="off">
+      <input id="component-box-search" type="search" placeholder="搜索元件" data-i18n-placeholder="搜索元件" aria-label="搜索元件名称" data-i18n-aria-label="搜索元件名称" autocomplete="off">
     </div>
     <div id="component-box-page" class="box-page" role="tabpanel"></div>
   </div>
-  <div id="tools" aria-label="工具栏"></div>
+  <div id="tools" aria-label="工具栏" data-i18n-aria-label="工具栏"></div>
   <input id="bundle-file-input" type="file" accept=".json,.mycircuit,application/json" hidden>
-  <div id="placement-hint" class="placement-hint" role="status" aria-live="polite" hidden>按住 Ctrl/Cmd 可连续放置同类型元件</div>
+  <div id="placement-hint" class="placement-hint" role="status" aria-live="polite" hidden data-i18n="按住 Ctrl/Cmd 可连续放置同类型元件">按住 Ctrl/Cmd 可连续放置同类型元件</div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="pin-tooltip" role="tooltip" hidden>
     <div id="pin-tooltip-name" class="pin-tooltip-name"></div>
@@ -2476,94 +2608,95 @@ layout: null
   <div id="encap-icon-menu" class="icon-picker-menu" hidden></div>
   <div id="frame-form" class="frame-form" hidden>
     <form id="frame-form-element" role="dialog" aria-modal="true" aria-labelledby="frame-form-title">
-      <h2 id="frame-form-title">编辑分组框</h2>
+      <h2 id="frame-form-title" data-i18n="编辑分组框">编辑分组框</h2>
       <label class="frame-field">
-        颜色
+        <span data-i18n="颜色">颜色</span>
         <input id="frame-form-color" type="color" value="#8a8a8a">
       </label>
       <label class="frame-field">
-        标签
+        <span data-i18n="标签">标签</span>
         <input id="frame-form-label" type="text" maxlength="40" value="未定义" autocomplete="off">
       </label>
       <div class="frame-form-actions">
-        <button type="button" id="frame-form-cancel">取消</button>
-        <button type="submit">保存</button>
+        <button type="button" id="frame-form-cancel" data-i18n="取消">取消</button>
+        <button type="submit" data-i18n="保存">保存</button>
       </div>
     </form>
   </div>
   <div id="encap-backdrop" hidden></div>
   <div id="encap-main-blocker" hidden>
-    <div class="encap-main-note">主图纸<span id="encap-main-note-text">封装编辑中 · 暂不可操作</span></div>
+    <div class="encap-main-note"><span data-i18n="主图纸">主图纸</span><span id="encap-main-note-text" data-i18n="封装编辑中 · 暂不可操作">封装编辑中 · 暂不可操作</span></div>
   </div>
-  <div id="side-tabs" aria-label="侧边标签">
+  <div id="side-tabs" aria-label="侧边标签" data-i18n-aria-label="侧边标签">
     <button id="encap-tab" class="side-tab" type="button"
-            title="封装电路：打开封装工作台（创建用户元件）" aria-label="封装电路：打开封装工作台">
-      <span class="side-tab-text">封装电路</span>
+            title="封装电路：打开封装工作台（创建用户元件）" data-i18n-title="封装电路：打开封装工作台（创建用户元件）"
+            aria-label="封装电路：打开封装工作台" data-i18n-aria-label="封装电路：打开封装工作台">
+      <span class="side-tab-text" data-i18n="封装电路">封装电路</span>
     </button>
   </div>
-  <aside id="encap-workbench" aria-label="封装工作台" aria-hidden="true">
+  <aside id="encap-workbench" aria-label="封装工作台" data-i18n-aria-label="封装工作台" aria-hidden="true">
     <header id="encap-workbench-header">
       <div class="encap-workbench-heading">
-        <div class="encap-workbench-title" id="encap-workbench-title">封装工作台</div>
+        <div class="encap-workbench-title" id="encap-workbench-title" data-i18n="封装工作台">封装工作台</div>
         <div class="encap-kind" id="encap-kind"></div>
       </div>
       <div class="encap-workbench-actions">
-        <span id="encap-readonly" class="encap-badge" hidden>只读</span>
-        <button id="encap-copy" type="button" title="另存为新元件并切换到编辑">另存为</button>
-        <button id="encap-edit" type="button">编辑</button>
-        <button id="encap-save" type="button" class="primary" title="保存定义并继续编辑">保存</button>
-        <button id="encap-close" class="encap-close" type="button" aria-label="关闭封装工作台">×</button>
+        <span id="encap-readonly" class="encap-badge" hidden data-i18n="只读">只读</span>
+        <button id="encap-copy" type="button" title="另存为新元件并切换到编辑" data-i18n-title="另存为新元件并切换到编辑" data-i18n="另存为">另存为</button>
+        <button id="encap-edit" type="button" data-i18n="编辑">编辑</button>
+        <button id="encap-save" type="button" class="primary" title="保存定义并继续编辑" data-i18n-title="保存定义并继续编辑" data-i18n="保存">保存</button>
+        <button id="encap-close" class="encap-close" type="button" aria-label="关闭封装工作台" data-i18n-aria-label="关闭封装工作台">×</button>
       </div>
     </header>
     <div class="encap-workbench-body">
       <div id="encap-canvas-window" class="encap-canvas-window">
-        <button id="encap-expand" type="button" aria-label="展开工作台图纸" title="展开工作台图纸" aria-pressed="false">
+        <button id="encap-expand" type="button" aria-label="展开工作台图纸" data-i18n-aria-label="展开工作台图纸" title="展开工作台图纸" data-i18n-title="展开工作台图纸" aria-pressed="false">
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
         </button>
-        <span class="encap-canvas-label">内部电路</span>
+        <span class="encap-canvas-label" data-i18n="内部电路">内部电路</span>
       </div>
       <div id="encap-panel" hidden>
         <div class="encap-row encap-identity-row">
-          <label class="encap-field encap-name-field">名称 <input id="encap-name" type="text" maxlength="60" autocomplete="off"></label>
-          <label class="encap-field encap-badge-field" title="显示在图标右上角的角标，最多 4 个字符">角标
+          <label class="encap-field encap-name-field"><span data-i18n="名称">名称</span> <input id="encap-name" type="text" maxlength="60" autocomplete="off"></label>
+          <label class="encap-field encap-badge-field" title="显示在图标右上角的角标，最多 4 个字符" data-i18n-title="显示在图标右上角的角标，最多 4 个字符"><span data-i18n="角标">角标</span>
             <input id="encap-icon-badge" type="text"
                    placeholder="4" autocomplete="off">
           </label>
         </div>
         <div class="encap-field">
-          <span>图标</span>
+          <span data-i18n="图标">图标</span>
           <button id="encap-icon-trigger" class="encap-icon-trigger" type="button"
-                  title="选择元件图标" aria-label="选择元件图标">
+                  title="选择元件图标" data-i18n-title="选择元件图标" aria-label="选择元件图标" data-i18n-aria-label="选择元件图标">
             <span id="encap-icon-current" class="encap-icon-current" aria-hidden="true"></span>
-            <span id="encap-icon-current-label" class="encap-icon-current-label">无图标</span>
+            <span id="encap-icon-current-label" class="encap-icon-current-label" data-i18n="无图标">无图标</span>
             <span class="encap-icon-caret" aria-hidden="true">▾</span>
           </button>
         </div>
         <div class="encap-row">
-          <label class="encap-field">行 <input id="encap-rows" type="number" min="1" max="32" value="1"></label>
-          <label class="encap-field">列 <input id="encap-cols" type="number" min="1" max="32" value="1"></label>
+          <label class="encap-field"><span data-i18n="行">行</span> <input id="encap-rows" type="number" min="1" max="32" value="1"></label>
+          <label class="encap-field"><span data-i18n="列">列</span> <input id="encap-cols" type="number" min="1" max="32" value="1"></label>
         </div>
         <div id="encap-preview-header">
           <div class="encap-preview-wrap">
-            <canvas id="encap-preview" class="encap-preview" aria-label="元件外观预览" title="元件外观预览"></canvas>
+            <canvas id="encap-preview" class="encap-preview" aria-label="元件外观预览" data-i18n-aria-label="元件外观预览" title="元件外观预览" data-i18n-title="元件外观预览"></canvas>
           </div>
-          <div id="encap-preview-tabs" class="encap-actions" role="group" aria-label="元件预览模式">
+          <div id="encap-preview-tabs" class="encap-actions" role="group" aria-label="元件预览模式" data-i18n-aria-label="元件预览模式">
             <button id="encap-preview-general" type="button" aria-pressed="false" aria-controls="encap-general-section">General</button>
-            <button id="encap-preview-layout" type="button" aria-pressed="false" aria-controls="encap-port-section">布局</button>
-            <button id="encap-preview-operation" type="button" aria-pressed="false" aria-controls="encap-operation-section">操作面板</button>
-            <button id="encap-preview-test" type="button" aria-pressed="false" aria-controls="encap-input-section">测试</button>
-            <button id="encap-preview-references" type="button" aria-pressed="false" aria-controls="encap-reference-section">被引用</button>
+            <button id="encap-preview-layout" type="button" aria-pressed="false" aria-controls="encap-port-section" data-i18n="布局">布局</button>
+            <button id="encap-preview-operation" type="button" aria-pressed="false" aria-controls="encap-operation-section" data-i18n="操作面板">操作面板</button>
+            <button id="encap-preview-test" type="button" aria-pressed="false" aria-controls="encap-input-section" data-i18n="测试">测试</button>
+            <button id="encap-preview-references" type="button" aria-pressed="false" aria-controls="encap-reference-section" data-i18n="被引用">被引用</button>
           </div>
         </div>
         <div class="encap-actions">
-          <button id="encap-annotate" type="button">标注管脚</button>
-          <button id="encap-remove-port" type="button">移除管脚</button>
+          <button id="encap-annotate" type="button" data-i18n="标注管脚">标注管脚</button>
+          <button id="encap-remove-port" type="button" data-i18n="移除管脚">移除管脚</button>
         </div>
         <div id="encap-general-section" role="region" aria-labelledby="encap-preview-general" hidden>
-          <article class="description-markdown" id="encap-description-view" aria-label="使用说明" hidden></article>
+          <article class="description-markdown" id="encap-description-view" aria-label="使用说明" data-i18n-aria-label="使用说明" hidden></article>
           <div id="encap-description-editor" hidden>
-            <label for="encap-description">使用说明（Markdown）</label>
-            <textarea id="encap-description" rows="8" placeholder="支持 Markdown，按原文保存"></textarea>
+            <label for="encap-description" data-i18n="使用说明（Markdown）">使用说明（Markdown）</label>
+            <textarea id="encap-description" rows="8" placeholder="支持 Markdown，按原文保存" data-i18n-placeholder="支持 Markdown，按原文保存"></textarea>
           </div>
         </div>
         <div id="encap-port-section" role="region" aria-labelledby="encap-preview-layout" hidden>
@@ -2580,41 +2713,48 @@ layout: null
       </div>
     </div>
     <footer id="encap-workbench-footer">
-      <div class="encap-workbench-crumb" id="encap-workbench-crumb">主图纸 / 封装</div>
+      <div class="encap-workbench-crumb" id="encap-workbench-crumb" data-i18n="主图纸 / 封装">主图纸 / 封装</div>
     </footer>
   </aside>
   <dialog id="shortcut-dialog" class="app-dialog-panel" aria-labelledby="shortcut-title">
-    <h2 id="shortcut-title">设置</h2>
+    <h2 id="shortcut-title" data-i18n="设置">设置</h2>
     <div class="settings-sections">
       <section aria-labelledby="theme-title">
-        <div class="settings-section-header"><h3 id="theme-title">主题</h3></div>
+        <div class="settings-section-header"><h3 id="theme-title" data-i18n="主题">主题</h3></div>
         <div class="theme-options">
-          <label><input type="radio" name="theme" value="dark"><span aria-hidden="true"></span>暗色</label>
-          <label><input type="radio" name="theme" value="polar"><span aria-hidden="true"></span>极夜</label>
-          <label><input type="radio" name="theme" value="light"><span aria-hidden="true"></span>浅色</label>
-          <label><input type="radio" name="theme" value="candy"><span aria-hidden="true"></span>糖果</label>
+          <label><input type="radio" name="theme" value="dark"><span aria-hidden="true"></span><span data-i18n="暗色">暗色</span></label>
+          <label><input type="radio" name="theme" value="polar"><span aria-hidden="true"></span><span data-i18n="极夜">极夜</span></label>
+          <label><input type="radio" name="theme" value="light"><span aria-hidden="true"></span><span data-i18n="浅色">浅色</span></label>
+          <label><input type="radio" name="theme" value="candy"><span aria-hidden="true"></span><span data-i18n="糖果">糖果</span></label>
+        </div>
+      </section>
+      <section aria-labelledby="language-title">
+        <div class="settings-section-header"><h3 id="language-title" data-i18n="语言">语言</h3></div>
+        <div class="theme-options language-options">
+          <label><input type="radio" name="language" value="zh">中文</label>
+          <label><input type="radio" name="language" value="en">English</label>
         </div>
       </section>
       <section aria-labelledby="toolbar-shortcuts-title">
         <div class="settings-section-header app-dialog-actions">
-          <h3 id="toolbar-shortcuts-title">顶部工具栏快捷键</h3>
-          <button id="shortcut-defaults" type="button">恢复默认</button>
+          <h3 id="toolbar-shortcuts-title" data-i18n="顶部工具栏快捷键">顶部工具栏快捷键</h3>
+          <button id="shortcut-defaults" type="button" data-i18n="恢复默认">恢复默认</button>
         </div>
         <div class="shortcut-list">
           <table>
-            <thead><tr><th>名称</th><th>图标</th><th>示意</th><th>快捷键</th></tr></thead>
+            <thead><tr><th data-i18n="名称">名称</th><th data-i18n="图标">图标</th><th data-i18n="示意">示意</th><th data-i18n="快捷键">快捷键</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
       </section>
       <section id="component-shortcuts" aria-labelledby="component-shortcuts-title">
         <div class="settings-section-header app-dialog-actions">
-          <h3 id="component-shortcuts-title">元件快捷键</h3>
-          <button id="component-shortcut-add" type="button" aria-label="添加元件快捷键">＋</button>
+          <h3 id="component-shortcuts-title" data-i18n="元件快捷键">元件快捷键</h3>
+          <button id="component-shortcut-add" type="button" aria-label="添加元件快捷键" data-i18n-aria-label="添加元件快捷键">＋</button>
         </div>
         <div class="shortcut-list">
           <table>
-            <thead><tr><th>元件名称</th><th>快捷键</th><th>操作</th></tr></thead>
+            <thead><tr><th data-i18n="元件名称">元件名称</th><th data-i18n="快捷键">快捷键</th><th data-i18n="操作">操作</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -2622,8 +2762,8 @@ layout: null
     </div>
     <p id="shortcut-hint" role="status"></p>
     <div class="app-dialog-actions">
-      <button id="shortcut-cancel" type="button">取消</button>
-      <button id="shortcut-save" type="button" class="primary">保存</button>
+      <button id="shortcut-cancel" type="button" data-i18n="取消">取消</button>
+      <button id="shortcut-save" type="button" class="primary" data-i18n="保存">保存</button>
     </div>
   </dialog>
   <div id="app-dialog" class="app-dialog" hidden>
@@ -2637,20 +2777,20 @@ layout: null
         <input id="app-dialog-input" type="text" autocomplete="off">
       </label>
       <div class="app-dialog-actions">
-        <button id="app-dialog-cancel" type="button">取消</button>
-        <button id="app-dialog-confirm" type="button" class="primary">确定</button>
+        <button id="app-dialog-cancel" type="button" data-i18n="取消">取消</button>
+        <button id="app-dialog-confirm" type="button" class="primary" data-i18n="确定">确定</button>
       </div>
     </div>
   </div>
   <div id="encap-close-dialog" class="encap-close-dialog" hidden>
     <div class="encap-close-panel" role="alertdialog" aria-modal="true"
          aria-labelledby="encap-close-title" aria-describedby="encap-close-text">
-      <h2 id="encap-close-title">保存封装修改？</h2>
-      <p id="encap-close-text">当前封装有未保存的修改。保存后关闭工作台，或放弃修改直接关闭。</p>
+      <h2 id="encap-close-title" data-i18n="保存封装修改？">保存封装修改？</h2>
+      <p id="encap-close-text" data-i18n="当前封装有未保存的修改。保存后关闭工作台，或放弃修改直接关闭。">当前封装有未保存的修改。保存后关闭工作台，或放弃修改直接关闭。</p>
       <div class="encap-close-actions">
-        <button id="encap-close-cancel" type="button">取消</button>
-        <button id="encap-close-discard" type="button" class="danger">不保存</button>
-        <button id="encap-close-save" type="button" class="primary">保存并关闭</button>
+        <button id="encap-close-cancel" type="button" data-i18n="取消">取消</button>
+        <button id="encap-close-discard" type="button" class="danger" data-i18n="不保存">不保存</button>
+        <button id="encap-close-save" type="button" class="primary" data-i18n="保存并关闭">保存并关闭</button>
       </div>
     </div>
   </div>
@@ -2660,23 +2800,26 @@ layout: null
   </div>
   <div id="session-blocker" hidden>
     <div class="session-blocker-panel" role="alertdialog" aria-modal="true" aria-labelledby="session-blocker-title">
-      <h2 id="session-blocker-title">Session 错误</h2>
+      <h2 id="session-blocker-title" data-i18n="Session 错误">Session 错误</h2>
       <p id="session-blocker-text"></p>
       <div id="session-blocker-actions"></div>
     </div>
   </div>
   <div id="boot-error" class="boot-error" hidden>
-    <h2>页面未能启动</h2>
-    <p>本项目使用原生 ES modules，浏览器不允许通过 <code>file://</code> 加载模块。</p>
-    <p>请在项目根目录运行 <code>./start.sh</code>，再打开 <code>http://127.0.0.1:8000/</code>；不要直接双击 index.html。</p>
-    <p>如果已经通过 HTTP 打开，请按 F12 查看 Console 里的模块加载错误。</p>
+    <h2 data-i18n="页面未能启动">页面未能启动</h2>
+    <p data-i18n="本项目使用原生 ES modules，浏览器不允许通过 file:// 加载模块。">本项目使用原生 ES modules，浏览器不允许通过 <code>file://</code> 加载模块。</p>
+    <p data-i18n="请在项目根目录运行 ./start.sh，再打开 http://127.0.0.1:8000/；不要直接双击 index.html。">请在项目根目录运行 <code>./start.sh</code>，再打开 <code>http://127.0.0.1:8000/</code>；不要直接双击 index.html。</p>
+    <p data-i18n="如果已经通过 HTTP 打开，请按 F12 查看 Console 里的模块加载错误。">如果已经通过 HTTP 打开，请按 F12 查看 Console 里的模块加载错误。</p>
   </div>
   <script type="module" src="./src/main.js"></script>
   <script>
     const releaseCommit = document.getElementById('release-commit');
     const revision = releaseCommit.dataset.revision;
     if (/^[0-9a-f]{40}$/.test(revision)) {
-      releaseCommit.textContent = 'kuiperbelt.tech 出品， commit version: ' + revision.slice(0, 7);
+      const shortRev = revision.slice(0, 7);
+      releaseCommit.textContent = document.documentElement.dataset.locale === 'en'
+        ? 'by kuiperbelt.tech, commit version: ' + shortRev
+        : 'kuiperbelt.tech 出品， commit version: ' + shortRev;
       releaseCommit.hidden = false;
     }
 

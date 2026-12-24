@@ -3,6 +3,7 @@ import { isDisplayType } from '../core/display.js';
 import { clearDisplayHold, setDisplayMode } from './display-observation.js';
 import { drawDisplayPixels, readDisplayFrame } from './display-renderer.js';
 import { createFloatingWindows } from './floating-window.js';
+import { t } from './i18n.js';
 
 const STYLE = `
 .display-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
@@ -25,26 +26,56 @@ const STYLE = `
 
 function describe(frame) {
   if (!frame.mode) {
-    if (frame.address === undefined) return '等待仿真';
+    if (frame.address === undefined) return t('等待仿真');
     const x = (frame.address & 7) * 8;
     return `ADDR 0x${formatByteHex(frame.address)}   DATA 0x${formatByteHex(frame.data)}   x=${x}～${x + 7}   y=${frame.address >>> 3}\n` +
-      `WE ${frame.we}   CLK ${frame.clk}   CLR ${frame.clr}   D7 在左`;
+      `WE ${frame.we}   CLK ${frame.clk}   CLR ${frame.clr}   ${t('D7 在左')}`;
   }
-  const row = '行 ' + frame.row + '   OE ' + frame.enabled;
-  if (frame.mode === 'instant') return row + '   仅显示当前驱动行';
-  const coverage = `最近 32 次刷新覆盖 ${frame.refreshed} 行`;
+  const row = t('行 {row}   OE {oe}', { row: frame.row, oe: frame.enabled });
+  if (frame.mode === 'instant') return row + '   ' + t('仅显示当前驱动行');
+  const coverage = t('最近 32 次刷新覆盖 {count} 行', { count: frame.refreshed });
   if (frame.mode === 'hold') return row + '   ' + coverage;
   return [
     row + '   ' + coverage,
-    `DIN ${frame.din}   SCLK ${frame.sclk}   LAT ${frame.lat}   移位计数 ${frame.count}`,
-    '移位  ' + frame.shift,
-    '锁存  ' + frame.latch
+    t('DIN {din}   SCLK {sclk}   LAT {lat}   移位计数 {count}', {
+      din: frame.din, sclk: frame.sclk, lat: frame.lat, count: frame.count
+    }),
+    t('移位  {bits}', { bits: frame.shift }),
+    t('锁存  {bits}', { bits: frame.latch })
   ].join('\n');
 }
 
 export function createDisplayWindows({ onRender }) {
   const { open, close, closeAll, windows, place } =
     createFloatingWindows('display-windows', STYLE, create);
+
+  function applyWinLocale(win) {
+    const large = win.element.classList.contains('large');
+    win.zoom.textContent = large ? t('还原 1×') : t('放大 2×');
+    win.closeBtn.setAttribute('aria-label', t('关闭'));
+    win.ctx.canvas.setAttribute('aria-label', t('64×32 黑白显示器'));
+    win.controls.setAttribute('aria-label', t('观察模式'));
+    for (const button of win.modes) {
+      const m = button.dataset.mode;
+      button.textContent = m === 'hold' ? t('暂留') : m === 'instant' ? t('瞬时') : t('调试');
+    }
+    win.clearBtn.textContent = t('清除残影');
+    if (win.lastType) {
+      const title = t(win.lastType === 'DISPLAY_64x32' ? '显存屏' : '裸点阵') + ' · ' + win.lastName;
+      if (title !== win.title.textContent) {
+        win.title.textContent = title;
+        win.element.setAttribute('aria-label', title);
+      }
+    }
+    if (win.lastFrame) {
+      const detail = describe(win.lastFrame);
+      if (detail !== win.output.textContent) win.output.textContent = detail;
+    }
+  }
+
+  function refreshLocale() {
+    for (const win of windows.values()) applyWinLocale(win);
+  }
 
   function create(id) {
     const element = document.createElement('section');
@@ -53,38 +84,40 @@ export function createDisplayWindows({ onRender }) {
     element.setAttribute('role', 'dialog');
     element.innerHTML = `
       <header><strong></strong>
-        <button type="button" class="display-zoom" aria-pressed="false">放大 2×</button>
-        <button type="button" class="display-close" aria-label="关闭">×</button>
+        <button type="button" class="display-zoom" aria-pressed="false"></button>
+        <button type="button" class="display-close">×</button>
       </header>
-      <canvas width="384" height="192" aria-label="64×32 黑白显示器"></canvas>
-      <footer aria-label="观察模式">
-        <button type="button" data-mode="hold">暂留</button>
-        <button type="button" data-mode="instant">瞬时</button>
-        <button type="button" data-mode="debug">调试</button>
-        <button type="button" class="display-clear">清除残影</button>
+      <canvas width="384" height="192"></canvas>
+      <footer>
+        <button type="button" data-mode="hold"></button>
+        <button type="button" data-mode="instant"></button>
+        <button type="button" data-mode="debug"></button>
+        <button type="button" class="display-clear"></button>
       </footer>
       <output></output>`;
     const find = selector => element.querySelector(selector);
+    const zoom = find('.display-zoom');
     const win = {
       element, title: find('strong'), output: find('output'), controls: find('footer'),
+      zoom, closeBtn: find('.display-close'), clearBtn: find('.display-clear'),
       modes: element.querySelectorAll('[data-mode]'), ctx: find('canvas').getContext('2d')
     };
+    applyWinLocale(win);
     for (const button of win.modes) {
       button.addEventListener('click', () => {
         setDisplayMode(win.evaluation, id, button.dataset.mode);
         onRender();
       });
     }
-    find('.display-clear').addEventListener('click', () => {
+    win.clearBtn.addEventListener('click', () => {
       clearDisplayHold(win.evaluation, id);
       onRender();
     });
-    find('.display-close').addEventListener('click', () => close(id));
-    const zoom = find('.display-zoom');
+    win.closeBtn.addEventListener('click', () => close(id));
     zoom.addEventListener('click', () => {
       const large = element.classList.toggle('large');
       zoom.setAttribute('aria-pressed', String(large));
-      zoom.textContent = large ? '还原 1×' : '放大 2×';
+      zoom.textContent = large ? t('还原 1×') : t('放大 2×');
       win.ctx.canvas.width = large ? 768 : 384;
       win.ctx.canvas.height = large ? 384 : 192;
       place(win);
@@ -102,7 +135,10 @@ export function createDisplayWindows({ onRender }) {
       if (!isDisplayType(component?.type)) { close(id); continue; }
       win.evaluation = evaluation;
       const frame = readDisplayFrame(component, evaluation);
-      const title = (component.type === 'DISPLAY_64x32' ? '显存屏' : '裸点阵') + ' · ' + (component.label?.text || id);
+      win.lastType = component.type;
+      win.lastName = component.label?.text || id;
+      win.lastFrame = frame;
+      const title = t(component.type === 'DISPLAY_64x32' ? '显存屏' : '裸点阵') + ' · ' + win.lastName;
       if (title !== win.title.textContent) {
         win.title.textContent = title;
         win.element.setAttribute('aria-label', title);
@@ -122,5 +158,5 @@ export function createDisplayWindows({ onRender }) {
     }
   }
 
-  return { open, sync, closeAll };
+  return { open, sync, closeAll, refreshLocale };
 }

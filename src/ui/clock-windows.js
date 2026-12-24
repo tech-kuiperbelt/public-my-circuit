@@ -1,4 +1,5 @@
 import { CLOCK_MAX_RUN_CYCLES } from '../core/entities.js';
+import { t } from './i18n.js';
 
 const STYLE = `
 .clock-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
@@ -60,8 +61,31 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     win.input.toggleAttribute('disabled', !win.editable || !win.manual || win.running);
     win.run.toggleAttribute('disabled', win.input.disabled || win.blocked || invalid);
     win.reset.toggleAttribute('disabled', !win.editable);
-    setText(win.message, invalid ? `请输入 1 到 ${CLOCK_MAX_RUN_CYCLES} 的整数`
-      : win.blocked ? '仿真暂时无法推进' : '');
+    setText(win.message, invalid ? t('请输入 1 到 {max} 的整数', { max: CLOCK_MAX_RUN_CYCLES })
+      : win.blocked ? t('仿真暂时无法推进') : '');
+  }
+  function applyWinLocale(win) {
+    win.closeBtn.setAttribute('aria-label', t('关闭'));
+    win.modesGroup.setAttribute('aria-label', t('运行模式'));
+    for (const button of win.modes) {
+      setText(button, button.dataset.mode === 'manual' ? t('手动') : t('自动'));
+    }
+    setText(win.cyclesLabel, t('运行周期数'));
+    setText(win.pulsesLabel, t('累计脉冲数'));
+    setText(win.remainingLabel, t('剩余周期数'));
+    setText(win.run, t('运行'));
+    setText(win.reset, t('重置计数'));
+    if (win.name !== undefined) {
+      const title = t('时钟 · {name}', { name: win.name });
+      if (win.title.textContent !== title) {
+        win.title.textContent = title;
+        win.element.setAttribute('aria-label', title);
+      }
+    }
+    updateControls(win);
+  }
+  function refreshLocale() {
+    for (const win of windows.values()) applyWinLocale(win);
   }
   function open(id, point) {
     const existing = windows.get(id);
@@ -75,22 +99,30 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     element.setAttribute('role', 'dialog');
     element.setAttribute('aria-modal', 'false');
     element.innerHTML = `
-      <header><strong></strong><button type="button" aria-label="关闭">×</button></header>
-      <div class="clock-modes" role="group" aria-label="运行模式">
-        <button type="button" data-mode="auto">自动</button>
-        <button type="button" data-mode="manual">手动</button>
+      <header><strong></strong><button type="button" class="clock-close">×</button></header>
+      <div class="clock-modes" role="group">
+        <button type="button" data-mode="auto"></button>
+        <button type="button" data-mode="manual"></button>
       </div>
-      <label>运行周期数<input type="number" required min="1" max="${CLOCK_MAX_RUN_CYCLES}" step="1" value="1"></label>
-      <div>累计脉冲数<output class="clock-pulses">0</output></div>
-      <div>剩余周期数<output class="clock-remaining">0</output></div>
+      <label><span class="clock-cycles-label"></span><input type="number" required min="1" max="${CLOCK_MAX_RUN_CYCLES}" step="1" value="1"></label>
+      <div><span class="clock-pulses-label"></span><output class="clock-pulses">0</output></div>
+      <div><span class="clock-remaining-label"></span><output class="clock-remaining">0</output></div>
       <small role="status"></small>
-      <footer><button type="button" class="clock-run">运行</button><button type="button" class="clock-reset">重置计数</button></footer>`;
+      <footer><button type="button" class="clock-run"></button><button type="button" class="clock-reset"></button></footer>`;
     const find = selector => element.querySelector(selector);
     const input = find('input');
     const win = {
-      element, input, modes: element.querySelectorAll('[data-mode]'), title: find('strong'), run: find('.clock-run'), reset: find('.clock-reset'),
+      element, input,
+      closeBtn: find('.clock-close'),
+      modesGroup: find('.clock-modes'),
+      modes: element.querySelectorAll('[data-mode]'),
+      cyclesLabel: find('.clock-cycles-label'),
+      pulsesLabel: find('.clock-pulses-label'),
+      remainingLabel: find('.clock-remaining-label'),
+      title: find('strong'), run: find('.clock-run'), reset: find('.clock-reset'),
       pulses: find('.clock-pulses'), remaining: find('.clock-remaining'), message: find('small')
     };
+    applyWinLocale(win);
     for (const button of win.modes) {
       button.addEventListener('click', () => onMode(id, button.dataset.mode));
     }
@@ -137,7 +169,8 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     for (const [id, win] of windows) {
       const clock = state.components[id];
       if (clock?.type !== 'CLOCK') { close(id); continue; }
-      const title = `时钟 · ${clock.label?.text || id}`;
+      win.name = clock.label?.text || id;
+      const title = t('时钟 · {name}', { name: win.name });
       if (win.title.textContent !== title) {
         win.title.textContent = title;
         win.element.setAttribute('aria-label', title);
@@ -176,5 +209,5 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
   window.addEventListener('resize', () => {
     for (const win of windows.values()) place(win, win.x, win.y);
   });
-  return { open, closeAll, sync };
+  return { open, closeAll, sync, refreshLocale };
 }
