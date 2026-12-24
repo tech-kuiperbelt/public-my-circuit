@@ -6,20 +6,20 @@ import { createFloatingWindows } from './floating-window.js';
 
 const STYLE = `
 .display-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
-.display-window{position:absolute;pointer-events:auto;box-sizing:border-box;width:410px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:14px sans-serif;padding:0 12px 12px}
+.display-window{position:absolute;pointer-events:auto;box-sizing:border-box;width:410px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:var(--ui-panel, #19232d);color:var(--ui-text, #e1eaf1);border:1px solid var(--ui-edge, #586674);border-radius:8px;box-shadow:0 8px 30px var(--ui-shadow, #0008);font:14px sans-serif;padding:0 12px 12px}
 .display-window header,.display-window footer{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .display-window.large{width:794px}
-.display-window header{margin:0 -12px 12px;padding:6px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
+.display-window header{margin:0 -12px 12px;padding:6px 12px;background:var(--ui-control, #293746);cursor:move;touch-action:none;user-select:none}
 .display-window strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .display-window canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:black}
-.display-window button{cursor:pointer;font:inherit;padding:5px 8px;color:inherit;border:1px solid #586674;border-radius:5px;background:#293746}
+.display-window button{cursor:pointer;font:inherit;padding:5px 8px;color:inherit;border:1px solid var(--ui-edge, #586674);border-radius:5px;background:var(--ui-control, #293746)}
 .display-window button:hover{filter:brightness(1.25)}
-.display-window button[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:white}
+.display-window button[aria-pressed=true]{background:#295579;border-color:var(--ui-focus, #76b6ec);color:white}
 .display-window header button{border:0;font-size:20px;padding:0 4px}
 .display-window footer{margin-top:12px;flex-wrap:wrap}
 .display-window button[data-mode]{flex:1}
-.display-window output{display:block;margin-top:10px;color:#bbd6e3;font:13px/1.55 monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.display-window .display-zoom{font-size:14px;color:#bbd6e3}
+.display-window output{display:block;margin-top:10px;color:var(--ui-secondary, #bbd6e3);font:13px/1.55 monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.display-window .display-zoom{font-size:14px;color:var(--ui-secondary, #bbd6e3)}
 .display-window [hidden]{display:none}
 `;
 

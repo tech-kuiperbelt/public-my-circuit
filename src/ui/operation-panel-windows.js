@@ -1,3 +1,4 @@
+import { currentTheme } from './theme.js';
 import { resolveControlScene } from '../core/instance-control.js';
 import { operationPanelItems, operationPanelRows } from './operation-panel-layout.js';
 import { getDefinition } from '../core/definition-source.js';
@@ -22,20 +23,20 @@ const LABEL_WIDTH = OPERATION_PANEL_LABEL_WIDTH;
 
 const STYLE = `
 .operation-windows{position:fixed;inset:0;pointer-events:none;z-index:65}
-.operation-window{position:absolute;pointer-events:auto;display:flex;flex-direction:column;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border:1px solid #586674;border-radius:8px;background:#19232d;color:#e1eaf1;box-shadow:0 8px 30px #0008;overflow:hidden;font:14px sans-serif}
+.operation-window{position:absolute;pointer-events:auto;display:flex;flex-direction:column;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border:1px solid var(--ui-edge, #586674);border-radius:8px;background:var(--ui-panel, #19232d);color:var(--ui-text, #e1eaf1);box-shadow:0 8px 30px var(--ui-shadow, #0008);overflow:hidden;font:14px sans-serif}
 .operation-window[hidden]{display:none}
-.operation-window-header{display:flex;align-items:center;gap:12px;padding:9px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
+.operation-window-header{display:flex;align-items:center;gap:12px;padding:9px 12px;background:var(--ui-control, #293746);cursor:move;touch-action:none;user-select:none}
 .operation-window-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .operation-window-close{border:0;background:transparent;color:inherit;cursor:pointer;font:20px sans-serif}
 .operation-window-grid{display:grid;grid-auto-rows:${SLOT}px;gap:0;padding:0;overflow:auto;max-width:100%;position:relative}
 .operation-window-cell{position:relative;min-width:0;overflow:hidden}
 .operation-window-symbol{position:absolute;left:0;top:0;pointer-events:none}
 .operation-window-hit{position:absolute;inset:0;border:0;padding:0;background:transparent;color:transparent;font:0/0 sans-serif;cursor:pointer;touch-action:none}
-.operation-window-hit:focus-visible,.operation-window-bit:focus-visible{outline:2px solid #ffd166;outline-offset:-2px}
+.operation-window-hit:focus-visible,.operation-window-bit:focus-visible{outline:2px solid var(--ui-accent-text, #ffd166);outline-offset:-2px}
 .operation-window-bit{position:absolute;border:0;padding:0;background:transparent;color:transparent;font:0/0 sans-serif;cursor:pointer;touch-action:none;border-radius:2px;transform:translate(-50%,-50%)}
 .operation-window-hit:disabled,.operation-window-bit:disabled{cursor:default;opacity:.5}
 .operation-window-row-label{overflow-wrap:anywhere;min-width:0;padding-right:8px;text-align:right;align-self:center;color:${OPERATION_PANEL_LABEL_COLOR};font:${OPERATION_PANEL_LABEL_FONT}}
-.operation-window-status{padding:0 12px 9px;color:#f7be80;font-size:12px}
+.operation-window-status{padding:0 12px 9px;color:var(--ui-accent-text, #f7be80);font-size:12px}
 `;
 
 export function controlWindowTitle(state, path, definitions) {
@@ -126,7 +127,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       gridTemplateColumns: `${LABEL_WIDTH}px repeat(${columns}, ${SLOT}px)`,
       width: `${LABEL_WIDTH + columns * SLOT}px`,
       height: `${rows * SLOT}px`,
-      backgroundColor: '#19232d'
+      backgroundColor: 'var(--ui-panel, #19232d)'
     });
     win.rowLabels = [];
     for (let row = 0; row < rows; row++) {
@@ -287,7 +288,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         const component = current.component;
         const source = resolved.controlState?.sources?.[current.componentId];
         const visual = operationPanelVisualComponent(component, current.rotation, source);
-        const symbolSignature = operationPanelSymbolSignature(visual, resolvedEvaluation, definitions);
+        const symbolSignature = currentTheme() + ':' + operationPanelSymbolSignature(visual, resolvedEvaluation, definitions);
         if (control.symbolSignature !== symbolSignature) {
           drawOperationPanelSymbol(control.canvas, SLOT, SLOT, visual, resolvedEvaluation, definitions);
           control.symbolSignature = symbolSignature;

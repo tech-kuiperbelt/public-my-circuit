@@ -235,6 +235,9 @@ export function validateDefinitionStructure(candidate, library) {
   if (!isId(candidate.name)) {
     return { ok: false, reason: 'INVALID_DEFINITION', detail: 'name' };
   }
+  if (candidate.description !== undefined && typeof candidate.description !== 'string') {
+    return { ok: false, reason: 'INVALID_DEFINITION', detail: 'description' };
+  }
   if (candidate.icon !== undefined && candidate.icon !== null &&
       (typeof candidate.icon !== 'string' || candidate.icon.length === 0 ||
        candidate.icon.length > 32)) {

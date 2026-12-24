@@ -15,53 +15,53 @@ import {
 
 const STYLE = `
 .rom-windows{position:fixed;inset:0;pointer-events:none;z-index:40}
-.rom-window{position:absolute;pointer-events:auto;width:640px;height:560px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);display:flex;flex-direction:column;background:#141920;color:#e8eff6;border:1px solid #485869;border-radius:8px;box-shadow:0 10px 34px #000a;font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden}
-.rom-window header{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#1e2733;border-bottom:1px solid #303d4d;cursor:move;touch-action:none;user-select:none;flex:none}
+.rom-window{position:absolute;pointer-events:auto;width:640px;height:560px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);display:flex;flex-direction:column;background:var(--ui-panel, #141920);color:var(--ui-text, #e8eff6);border:1px solid var(--ui-edge, #485869);border-radius:8px;box-shadow:0 10px 34px var(--ui-shadow, #000a);font:15px/1.4 system-ui,-apple-system,sans-serif;overflow:hidden}
+.rom-window header{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--ui-control, #1e2733);border-bottom:1px solid var(--ui-border, #303d4d);cursor:move;touch-action:none;user-select:none;flex:none}
 .rom-window header strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
-.rom-live-badge{flex:none;font:bold 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#ffd166;background:#10161d;border:1px solid #3c4d61;border-radius:4px;padding:3px 9px;white-space:nowrap}
+.rom-live-badge{flex:none;font:bold 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ui-accent-text, #ffd166);background:var(--ui-panel, #10161d);border:1px solid var(--ui-edge, #3c4d61);border-radius:4px;padding:3px 9px;white-space:nowrap}
 .rom-window header button{background:transparent;border:0;color:inherit;font-size:24px;line-height:1;cursor:pointer;padding:0 5px;flex:none}
-.rom-window header button:hover{color:#fff}
-.rom-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1e2733;border-bottom:1px solid #2b3746;flex:none;flex-wrap:wrap}
-.rom-toolbar button,.rom-import-actions button{font:14px system-ui,-apple-system,sans-serif;color:#e4ecf4;background:#263242;border:1px solid #485869;border-radius:5px;padding:5px 11px;cursor:pointer}
+.rom-window header button:hover{color:var(--ui-focus, #fff)}
+.rom-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--ui-control, #1e2733);border-bottom:1px solid var(--ui-border, #2b3746);flex:none;flex-wrap:wrap}
+.rom-toolbar button,.rom-import-actions button{font:14px system-ui,-apple-system,sans-serif;color:var(--ui-text, #e4ecf4);background:var(--ui-control, #263242);border:1px solid var(--ui-edge, #485869);border-radius:5px;padding:5px 11px;cursor:pointer}
 .rom-toolbar button:hover:enabled,.rom-import-actions button:hover:enabled{filter:brightness(1.2)}
-.rom-toolbar .rom-follow[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:#fff}
+.rom-toolbar .rom-follow[aria-pressed=true]{background:#295579;border-color:var(--ui-focus, #76b6ec);color:#fff}
 .rom-toolbar .rom-clear:hover:enabled,.rom-toolbar .rom-delete:hover:enabled{background:#4f262a;border-color:#a24d54;color:#fff}
-.rom-toolbar .rom-sel-clear{background:#1d3550;border-color:#58a6ff;color:#cfe7ff}
+.rom-toolbar .rom-sel-clear{background:var(--ui-selected, #1d3550);border-color:var(--ui-focus, #58a6ff);color:var(--ui-link, #cfe7ff)}
 .rom-toolbar .rom-sel-clear[hidden]{display:none}
-.rom-status{margin-left:auto;font-size:13.5px;color:#93d6a9;white-space:nowrap}
+.rom-status{margin-left:auto;font-size:13.5px;color:var(--ui-success, #93d6a9);white-space:nowrap}
 .rom-status:empty{display:none}
-.rom-import-panel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:#10151c;border-bottom:1px solid #2b3746;flex:none}
+.rom-import-panel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--ui-panel, #10151c);border-bottom:1px solid var(--ui-border, #2b3746);flex:none}
 .rom-import-panel[hidden]{display:none}
-.rom-import-text{width:100%;box-sizing:border-box;min-height:110px;resize:vertical;background:#0c1016;color:#e6edf5;border:1px solid #3d4d60;border-radius:5px;padding:8px 10px;font:14.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.rom-import-text{width:100%;box-sizing:border-box;min-height:110px;resize:vertical;background:var(--ui-panel, #0c1016);color:var(--ui-text, #e6edf5);border:1px solid var(--ui-edge, #3d4d60);border-radius:5px;padding:8px 10px;font:14.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .rom-import-actions{display:flex;align-items:center;gap:8px}
 .rom-import-actions .rom-import-apply{background:#226854;border-color:#459f81;color:#fff}
-.rom-import-error{display:block;color:#f7be80;font-size:13.5px}
+.rom-import-error{display:block;color:var(--ui-accent-text, #f7be80);font-size:13.5px}
 .rom-import-error:empty{display:none}
 .rom-columns,.rom-row{display:grid;grid-template-columns:20px 36px 92px 176px 46px minmax(0,1fr);align-items:center;gap:8px;padding:0 12px}
-.rom-columns{padding-top:6px;padding-bottom:6px;background:#18202a;border-bottom:1px solid #2b3746;color:#a5b6c9;font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;user-select:none;flex:none}
+.rom-columns{padding-top:6px;padding-bottom:6px;background:var(--ui-control, #18202a);border-bottom:1px solid var(--ui-border, #2b3746);color:var(--ui-secondary, #a5b6c9);font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;user-select:none;flex:none}
 .rom-rows{flex:1;overflow-y:auto;overflow-x:hidden;font:15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.rom-row{height:30px;border-bottom:1px solid #1c242e;position:relative}
-.rom-row:nth-child(even){background:#161c24}
-.rom-row.is-selected{background:rgba(74,158,255,0.22);box-shadow:inset 3px 0 0 #58a6ff}
-.rom-row:hover{background:rgba(118,182,236,0.11);outline:1.5px solid #6cb4ee;outline-offset:-1.5px;z-index:1}
-.rom-row.is-selected:hover{background:rgba(74,158,255,0.30);outline:1.5px solid #6cb4ee;outline-offset:-1.5px;z-index:1}
-.rom-row.is-active{background:rgba(255,209,102,0.16);box-shadow:inset 3px 0 0 #ffd166}
-.rom-row.is-active.is-selected{background:rgba(155,190,185,0.26);box-shadow:inset 3px 0 0 #ffd166}
-.rom-row.is-active:hover{background:rgba(255,209,102,0.22);outline:1.5px solid #6cb4ee;outline-offset:-1.5px;z-index:1}
-.rom-arrow{color:#ffd166;font-size:14px;text-align:center;user-select:none;cursor:pointer}
-.rom-addr-hex{color:#b6c8dc;font-weight:600;user-select:none;cursor:pointer}
-.rom-row.is-active .rom-addr-hex{color:#ffd166}
-.rom-addr-bin{color:#91a4ba;user-select:none;cursor:pointer}
-.rom-row.is-active .rom-addr-bin{color:#ffe08a}
+.rom-row{height:30px;border-bottom:1px solid var(--ui-border, #1c242e);position:relative}
+.rom-row:nth-child(even){background:var(--ui-canvas, #161c24)}
+.rom-row.is-selected{background:rgba(74,158,255,0.22);box-shadow:inset 3px 0 0 var(--ui-focus, #58a6ff)}
+.rom-row:hover{background:rgba(118,182,236,0.11);outline:1.5px solid var(--ui-focus, #6cb4ee);outline-offset:-1.5px;z-index:1}
+.rom-row.is-selected:hover{background:rgba(74,158,255,0.30);outline:1.5px solid var(--ui-focus, #6cb4ee);outline-offset:-1.5px;z-index:1}
+.rom-row.is-active{background:rgba(255,209,102,0.16);box-shadow:inset 3px 0 0 var(--ui-accent-text, #ffd166)}
+.rom-row.is-active.is-selected{background:rgba(155,190,185,0.26);box-shadow:inset 3px 0 0 var(--ui-accent-text, #ffd166)}
+.rom-row.is-active:hover{background:rgba(255,209,102,0.22);outline:1.5px solid var(--ui-focus, #6cb4ee);outline-offset:-1.5px;z-index:1}
+.rom-arrow{color:var(--ui-accent-text, #ffd166);font-size:14px;text-align:center;user-select:none;cursor:pointer}
+.rom-addr-hex{color:var(--ui-text, #b6c8dc);font-weight:600;user-select:none;cursor:pointer}
+.rom-row.is-active .rom-addr-hex{color:var(--ui-accent-text, #ffd166)}
+.rom-addr-bin{color:var(--ui-secondary, #91a4ba);user-select:none;cursor:pointer}
+.rom-row.is-active .rom-addr-bin{color:var(--ui-accent-text, #ffe08a)}
 .rom-data-bin{display:flex;align-items:center;gap:2px}
-.rom-bit{width:18px;height:24px;padding:0;border:1px solid #2e3b4c;border-radius:3px;background:#0e1319;color:#7f93a8;font:600 14px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none}
+.rom-bit{width:18px;height:24px;padding:0;border:1px solid var(--ui-edge, #2e3b4c);border-radius:3px;background:var(--ui-panel, #0e1319);color:var(--ui-secondary, #7f93a8);font:600 14px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer;display:flex;align-items:center;justify-content:center;user-select:none}
 .rom-bit[data-bit="4"]{margin-right:12px}
-.rom-bit[aria-pressed="true"]{background:#224c6b;border-color:#6cb4ee;color:#ffd166}
-.rom-bit:hover:enabled{border-color:#93c5fd;filter:brightness(1.18)}
-.rom-row input{box-sizing:border-box;width:100%;height:25px;padding:1px 6px;background:#0e1319;color:#eef4fa;border:1px solid #2e3b4c;border-radius:3px;font:inherit;outline:none}
-.rom-row input:focus{border-color:#76b6ec;background:#0a0f15}
+.rom-bit[aria-pressed="true"]{background:var(--ui-highlight-strong, #224c6b);border-color:var(--ui-focus, #6cb4ee);color:var(--ui-accent-text, #ffd166)}
+.rom-bit:hover:enabled{border-color:var(--ui-focus, #93c5fd);filter:brightness(1.18)}
+.rom-row input{box-sizing:border-box;width:100%;height:25px;padding:1px 6px;background:var(--ui-panel, #0e1319);color:var(--ui-text, #eef4fa);border:1px solid var(--ui-edge, #2e3b4c);border-radius:3px;font:inherit;outline:none}
+.rom-row input:focus{border-color:var(--ui-focus, #76b6ec);background:var(--ui-panel, #0a0f15)}
 .rom-row input.rom-data-hex{text-align:center;text-transform:uppercase}
-.rom-row input.rom-note{font-family:system-ui,-apple-system,sans-serif;color:#cddae8}
+.rom-row input.rom-note{font-family:system-ui,-apple-system,sans-serif;color:var(--ui-text, #cddae8)}
 .rom-window :disabled{opacity:.55;cursor:default}
 `;
 

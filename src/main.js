@@ -1,3 +1,7 @@
+import { currentTheme, saveTheme, canvasBackground } from './ui/theme.js';
+import { renderDescription } from './ui/description-markdown.js';
+import { openShortcutDialog } from './ui/shortcut-dialog.js';
+import { shortcutSlots, defaults, readKey, loadShortcuts, saveShortcuts, pruneComponentShortcuts } from './ui/shortcuts.js';
 import { createDeviceController } from './ui/device-controller.js';
 import { showComponentHelp } from './ui/component-help.js';
 import { displayObserver, resetDisplayObservations } from './ui/display-observation.js';
@@ -54,10 +58,10 @@ import { getOscillationHighlight, hasVisibleOscillationHighlight } from './ui/os
 import { COMPONENT_SLOTS, createComponentBar, createToolBar } from './ui/toolbar.js';
 import { createComponentBoxController } from './ui/component-box-controller.js';
 import { createComponentBox } from './ui/component-box.js';
-import { createToolbarLayoutStore, itemKey } from './ui/component-inventory.js';
+import { buildCustomItems, createToolbarLayoutStore, itemKey } from './ui/component-inventory.js';
 import { createToast } from './ui/toast.js';
 import { createMenu } from './ui/menu.js';
-import { cursorSpec, eraserCursor, itemCursor } from './ui/cursor.js';
+import { cursorSpec, eraserCursor, inspectCursor, itemCursor } from './ui/cursor.js';
 import { attachInput } from './ui/input.js';
 import { createFrameForm } from './ui/frame-form.js';
 import { createDialog } from './ui/dialog.js';
@@ -157,6 +161,7 @@ const encapReferences = document.getElementById('encap-references');
 const encapPreview = document.getElementById('encap-preview');
 const encapPortSection = document.getElementById('encap-port-section');
 const encapPreviewTabs = [
+  ['general', document.getElementById('encap-preview-general'), document.getElementById('encap-general-section')],
   ['layout', document.getElementById('encap-preview-layout'), encapPortSection],
   ['operation', document.getElementById('encap-preview-operation'), document.getElementById('encap-operation-section')],
   ['test', document.getElementById('encap-preview-test'), document.getElementById('encap-input-section')],
@@ -198,6 +203,25 @@ function browserLocalStorage() {
   }
 }
 
+let shortcuts = loadShortcuts(browserLocalStorage());
+
+function applyShortcuts(bindings) {
+  shortcuts = bindings;
+  try {
+    saveShortcuts(browserLocalStorage(), shortcuts);
+  } catch {
+    toast.show('无法保存到浏览器，快捷键仅本次有效');
+  }
+}
+
+function activateShortcut(key) {
+  if (Object.hasOwn(defaults, key)) return toolBar.activateTool(key);
+  // 工作台可能临时隐藏元件。只激活当前可用项，保留完整配置。
+  const items = key.startsWith('custom:') ? componentInventory.customs : componentInventory.systems;
+  const item = items.find(candidate => candidate.key === key);
+  if (item) activateItem(item.type, item.definitionId);
+}
+
 const toolbarLayoutStore = createToolbarLayoutStore(browserLocalStorage());
 const boxController = createComponentBoxController({
   store: toolbarLayoutStore,
@@ -226,7 +250,14 @@ const clockPulseCount = id => clockRuntime.schedule.get(id)?.pulseCount ?? 0;
 let clockAccumulatorMs = 0;
 let lastFrameTime = null;
 
+// 仅在当前视图会话显示，主图纸和各级工作台可有同名实例。
+const visibleIdsByWorkspace = new WeakMap();
 const app = {
+  get visibleInstanceIds() {
+    const workspace = this.draft || this;
+    if (!visibleIdsByWorkspace.has(workspace)) visibleIdsByWorkspace.set(workspace, new Set());
+    return visibleIdsByWorkspace.get(workspace);
+  },
   state: createState(),
   library: { definitions: {} },
   showNetColors: readNetColorsVisible(browserLocalStorage()),
@@ -284,8 +315,8 @@ const app = {
     syncClockWindows();
     return true;
   },
-  openComponentHelp(type) {
-    return showComponentHelp(dialog, type);
+  openComponentHelp(type, definition) {
+    return showComponentHelp(dialog, type, definition);
   },
   openDisplayWindow(id) {
     return devices.openDisplay(id);
@@ -695,6 +726,7 @@ const app = {
   },
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
+    if (!options?.preserveHistory && !options?.preserveClockRuntime) visibleIdsByWorkspace.delete(this);
     runtimeValidationCache.clear();
     operationPanelWindows?.releaseAll();
     workspace = { ...workspace, state: normalizeNetColors(workspace.state, this.getDefinitions()) };
@@ -767,7 +799,7 @@ const app = {
   },
   commit(result, options) {
     if (this.draft && this.draft.metadataOnly) {
-      toast.show('该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局');
+      toast.show('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局');
       return false;
     }
     if (this.draft && !canEditDraftStructure(this.draft)) {
@@ -1143,7 +1175,7 @@ const runtimeStatus = document.createElement('div');
 runtimeStatus.id = 'runtime-status';
 runtimeStatus.setAttribute('role', 'status');
 runtimeStatus.setAttribute('aria-live', 'polite');
-runtimeStatus.style.cssText = 'position:fixed;right:18px;top:64px;z-index:25;max-width:360px;padding:10px 14px;background:#4a1515;color:#ffe3e3;border:1px solid #ff6b6b;border-radius:6px;font:14px system-ui';
+runtimeStatus.style.cssText = 'position:fixed;right:18px;top:64px;z-index:25;max-width:360px;padding:10px 14px;background:light-dark(#ffe3e3,#4a1515);color:light-dark(#811919,#ffe3e3);border:1px solid #ff6b6b;border-radius:6px;font:14px system-ui';
 runtimeStatus.hidden = true;
 document.body.appendChild(runtimeStatus);
 function updateRuntimeStatus() {
@@ -1205,6 +1237,7 @@ function renderFrame(timestamp = performance.now()) {
     {
       definitions: app.getDefinitions(),
       clockPulseCount,
+      visibleInstanceIds: app.visibleInstanceIds,
       labelDrag: app.overlay.labelDrag,
       signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
       showWelcomeWatermark: !app.draft,
@@ -1239,7 +1272,7 @@ function renderFrame(timestamp = performance.now()) {
 function updateCursor() {
   document.body.classList.toggle('inspect-mode', app.mode === 'inspect');
   if (app.mode === 'inspect') {
-    canvas.style.cursor = 'zoom-in';
+    canvas.style.cursor = inspectCursor;
     if (encapPreview) encapPreview.style.cursor = 'default';
     return;
   }
@@ -1706,9 +1739,37 @@ function syncOperationPanelEditor() {
   syncOperationPanelVisibility();
 }
 
+const descriptionView = document.getElementById('encap-description-view');
+const descriptionEditor = document.getElementById('encap-description-editor');
+let renderedDescription;
+const descriptionField = document.getElementById('encap-description');
+
+function syncDescription() {
+  const draft = app.draft;
+  if (!draft) return;
+  const editable = canEditDraftMetadata(draft);
+  descriptionEditor.hidden = !editable;
+  descriptionView.hidden = editable;
+  const source = draft.description || '';
+  if (!editable) {
+    if (renderedDescription !== source) {
+      renderDescription(descriptionView, source);
+      renderedDescription = source;
+    }
+    return;
+  }
+  if (descriptionField.value !== source) descriptionField.value = source;
+}
+
+descriptionField.addEventListener('input', () => {
+  if (!canEditDraftMetadata(app.draft)) return;
+  app.draft.description = descriptionField.value;
+});
+
 function syncDraftPanel(...args) {
   workbenchPresentation.syncExpansion();
   const result = panel.syncDraftPanel(...args);
+  syncDescription();
   syncOperationPanelEditor();
   return result;
 }
@@ -2173,6 +2234,54 @@ toolBar = createToolBar(toolsElement, {
     syncSimulationToolState();
     app.render();
   },
+  async onSearch() {
+    if (dialog.isOpen()) return;
+    const draft = app.draft;
+    const value = await dialog.prompt({
+      title: '搜索元件',
+      message: '输入当前图纸上的实例 ID（如 c12），按回车定位。',
+      label: '实例 ID',
+      confirmLabel: '定位'
+    });
+    if (value === null || draft !== app.draft) return;
+    const id = value.trim();
+    if (!id) return toast.show('请输入实例 ID');
+    const components = app.getState().components;
+    if (!Object.hasOwn(components, id)) return toast.show('当前图纸未找到实例 ' + id);
+    const bounds = componentBounds(components[id], app.getDefinitions());
+    input.cancelWire();
+    app.setMode('select');
+    app.setSelection({ kind: 'component', id });
+    app.centerOnBounds({
+      minX: bounds.x, maxX: bounds.x + bounds.w,
+      minY: bounds.y, maxY: bounds.y + bounds.h
+    });
+    app.render();
+  },
+  onSettings: function () {
+    if (dialog.isOpen()) return;
+    openShortcutDialog({
+      slots: shortcutSlots, bindings: shortcuts, defaults, readKey,
+      components: COMPONENT_SLOTS.filter(Boolean).map(({ type, label, icon }) => ({
+        key: itemKey(type), kind: 'system', label, icon
+      })).concat(buildCustomItems(app.library)),
+      theme: currentTheme(),
+      previewTheme(theme) {
+        if (theme === currentTheme()) return;
+        document.documentElement.dataset.theme = theme;
+        updateCursor();
+        app.render();
+        if (app.draft) {
+          renderDraftPreview();
+          operationPanelEditor?.render(app.draft, app.getDefinitions());
+        }
+      },
+      save(bindings, theme) {
+        applyShortcuts(bindings);
+        if (!saveTheme(browserLocalStorage(), theme)) toast.show('无法保存到浏览器，主题仅本次有效');
+      }
+    });
+  },
   onGifRecord: chooseGifMode,
   onToggleFloatingSignals: function () {
     app.signalDisplayLevel = (app.signalDisplayLevel + 1) % 5;
@@ -2216,7 +2325,7 @@ toolBar = createToolBar(toolsElement, {
   onCopyTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
+        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -2227,7 +2336,7 @@ toolBar = createToolBar(toolsElement, {
   onDeleteTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
+        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -2258,7 +2367,7 @@ toolBar = createToolBar(toolsElement, {
   onCutTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
+        ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
         : '只读详情不能编辑；请先点击“编辑”');
       return;
     }
@@ -2343,6 +2452,8 @@ session = createSessionController({
   applyLibrary: function (library, { importedDefinitionIds, importTabLabel = '导入元件', mutationKind } = {}) {
     boxController.syncLayout();
     app.setLibrary(library, { mutationKind });
+    const retained = pruneComponentShortcuts(shortcuts, library.definitions);
+    if (retained !== shortcuts) applyShortcuts(retained);
     if (mutationKind === 'clear') {
       boxController.clearCustomLayout();
       definitionMenu.clearCustom();
@@ -2385,7 +2496,7 @@ if (bundleFileInput) {
 
 function handleWorkbenchOutsidePointer(event) {
   // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window, .rom-window, [data-device-window], .menu, #tools [data-type="EXPORT"], #app-dialog')) return;
+  if (event.target.closest?.('.operation-window, .rom-window, [data-device-window], .menu, #tools [data-type="EXPORT"], #tools [data-type="SETTINGS"], #shortcut-dialog, #app-dialog')) return;
   if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
   if (!draft || !encapWorkbench) {
@@ -2418,7 +2529,11 @@ function handleWorkbenchOutsidePointer(event) {
   }
 }
 
-input = attachInput({ canvas, app, toast, menu, frameForm, dialog });
+input = attachInput({
+  canvas, app, toast, menu, frameForm, dialog,
+  getShortcuts: () => shortcuts,
+  activateTool: activateShortcut
+});
 if (encapTab) {
   encapTab.addEventListener('click', function (event) {
     if (app.draft) {
@@ -2590,6 +2705,7 @@ function captureRecordingFrame(width, height) {
   render(ctx, source.width, source.height, app.state, app.view, {
     definitions: app.getDefinitions(), signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
     clockPulseCount,
+    visibleInstanceIds: app.visibleInstanceIds,
     showWelcomeWatermark: !app.draft, reducedMotion: true,
     portAnnotations: draftPortAnnotations(app.draft)
   }, app.evaluation);
@@ -2597,7 +2713,7 @@ function captureRecordingFrame(width, height) {
   // 录制中切换工作区域或调整窗口时，仍按首帧尺寸等比居中。
   const output = document.createElement('canvas'); output.width = outputWidth; output.height = outputHeight;
   const out = output.getContext('2d'), fit = Math.min(output.width/sw, output.height/sh);
-  out.fillStyle = '#1b1b1b'; out.fillRect(0,0,output.width,output.height);
+  out.fillStyle = canvasBackground(); out.fillRect(0,0,output.width,output.height);
   out.drawImage(source, sx, sy, sw, sh,
     (output.width-sw*fit)/2,(output.height-sh*fit)/2,sw*fit,sh*fit);
   return out.getImageData(0,0,output.width,output.height);

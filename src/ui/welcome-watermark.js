@@ -1,3 +1,4 @@
+import { themeColor } from './theme.js';
 // Temporary main-sheet decoration; fixed world position (sized to default viewport), below every circuit object.
 const DEFAULT_VIEW = { scale: 2, pan: { x: 100, y: 100 } };
 const ART_BOX = { minX: 6, minY: 6, maxX: 124, maxY: 98 };
@@ -67,7 +68,7 @@ export function drawWelcomeWatermark(ctx, view, width = 1280, height = 720) {
   ctx.setLineDash([4 * scale, 4 * scale]);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(235, 240, 245, 0.13)';
+  ctx.strokeStyle = themeColor('rgba(235, 240, 245, 0.13)', 'rgba(37, 48, 65, 0.14)', 'rgba(238, 232, 213, 0.13)');
 
   // 1. CRT Monitor outer shell & bezel
   strokeRoundRect(25, 6, 68, 48, 4.5);

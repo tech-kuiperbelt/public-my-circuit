@@ -1,3 +1,4 @@
+import { lookupShortcut } from './shortcuts.js';
 import {DEFAULT_MAPPING} from '../core/devices.js';
 import {attachDevices} from './device-input.js';
 import {isDevice} from './device-layout.js';
@@ -2881,8 +2882,20 @@ export function attachInput(options) {
     let helpType = selectedDevice?.type;
     if (selection?.kind === 'wire') helpType = isBandWire(state.wires[selection.id]) ? 'WIRE4' : 'WIRE';
     if (selection?.kind === 'frame') helpType = 'FRAME';
-    const help = componentHelpItem(app, helpType);
+    const help = componentHelpItem(app, helpType, customDefinitionId);
     if (help) items.push(help);
+    if (componentId) {
+      const ids = app.visibleInstanceIds;
+      const visible = ids.has(componentId);
+      items.push({
+        label: visible ? '隐藏实例 ID' : '显示实例 ID',
+        onSelect() {
+          if (visible) ids.delete(componentId);
+          else ids.add(componentId);
+          app.render();
+        }
+      });
+    }
     if (app.isDraftStructureLocked()) {
       if (items.length > 0) {
         menu.openAt(event.clientX, event.clientY, items);
@@ -3003,31 +3016,19 @@ export function attachInput(options) {
       return;
     }
 
-    // Ctrl/Cmd+Z 撤销；Ctrl/Cmd+Shift+Z 与 Ctrl/Cmd+Y 重做。
-    // 输入框由前面的 isEditable 分支保留原生文本撤销。
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.defaultPrevented &&
-        typeof app.moveHistory === 'function') {
-      const key = event.key?.toLowerCase();
-      if (key === 'z') {
-        event.preventDefault();
-        app.moveHistory(event.shiftKey ? 'redo' : 'undo');
-        return;
-      }
-      if (key === 'y') {
-        event.preventDefault();
-        app.moveHistory('redo');
-        return;
-      }
-    }
-
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
-        event.key?.toLowerCase() === 'c') {
-      if (event.defaultPrevented || app.isDraftStructureLocked() || window.getSelection()?.toString()) {
-        return;
-      }
+    if (event.defaultPrevented || event.isComposing || options.dialog?.isOpen?.()) return;
+    const tool = lookupShortcut(event, options.getShortcuts?.());
+    if (tool) {
+      if (tool === 'COPY' && (app.isDraftStructureLocked() || window.getSelection()?.toString())) return;
       event.preventDefault();
-      if (!event.repeat && app.getMode() !== 'copy') {
-        toggleCopyTool();
+      if (tool === 'UNDO' || tool === 'REDO') {
+        app.moveHistory?.(tool === 'UNDO' ? 'undo' : 'redo');
+      } else if (!event.repeat) {
+        if (tool === 'COPY') {
+          if (app.getMode() !== 'copy') toggleCopyTool();
+        } else {
+          options.activateTool?.(tool);
+        }
       }
       return;
     }

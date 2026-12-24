@@ -156,6 +156,7 @@ function metadataCandidate(current, payload) {
     icon: payload && payload.icon !== undefined ? payload.icon : null,
     iconBadge: payload && payload.iconBadge !== undefined ? payload.iconBadge : null
   });
+  if (payload && Object.hasOwn(payload, 'description')) candidate.description = payload.description;
   if (payload && Object.hasOwn(payload, 'operationPanel')) {
     if (payload.operationPanel === null || payload.operationPanel === undefined) delete candidate.operationPanel;
     else candidate.operationPanel = JSON.parse(JSON.stringify(payload.operationPanel));

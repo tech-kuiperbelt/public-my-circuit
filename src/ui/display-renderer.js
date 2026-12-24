@@ -1,3 +1,4 @@
+import { blockPalette, currentTheme, themeColor } from './theme.js';
 import { componentPins } from '../core/geometry.js';
 import { getDisplayObservation } from './display-observation.js';
 
@@ -101,18 +102,19 @@ export function drawDisplayPixels(ctx, component, frame, x, y, width, height, sc
 
 // 图纸仅显示设备类型。完整像素与观察模式由显示器窗口绘制。
 export function drawDisplayBody(ctx, rect, component, scale) {
+  const output = currentTheme() === 'polar' ? blockPalette('polar').output : null;
   const memory = component.type === 'DISPLAY_64x32';
   ctx.save();
   ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
   ctx.rotate((component.rotation || 0) * Math.PI / 2);
   ctx.scale(scale, scale);
   ctx.translate(-20, -20);
-  ctx.fillStyle = '#c3d5e6';
+  ctx.fillStyle = output?.ink ?? themeColor('#c3d5e6', '#253041');
   if (memory) {
     ctx.fillRect(9, 10, 22, 15);
-    ctx.fillStyle = '#19232d';
+    ctx.fillStyle = output?.fill ?? themeColor('#19232d', '#fff');
     ctx.fillRect(11, 12, 18, 11);
-    ctx.fillStyle = '#c3d5e6';
+    ctx.fillStyle = output?.ink ?? themeColor('#c3d5e6', '#253041');
     ctx.fillRect(19, 25, 2, 3);
     ctx.fillRect(14, 28, 12, 2);
   } else {
@@ -130,8 +132,10 @@ export function drawDisplayBody(ctx, rect, component, scale) {
     ctx.textBaseline = 'middle';
     for (const pin of componentPins(component)) {
       const { x, y } = pin.offset;
-      if (y === 40) ctx.fillText(pin.label, x, 35);
-      else ctx.fillText(pin.label, x === 0 ? 5.5 : 34.5, y, 6);
+      if (y === 40) {
+        // 浅色底板的底边标签向中间收拢，避开 A7 和 D7。
+        ctx.fillText(pin.label, themeColor(x, 20 + (x - 20) * 0.75), 35);
+      } else ctx.fillText(pin.label, x === 0 ? 5.5 : 34.5, y, 6);
     }
   }
   ctx.restore();

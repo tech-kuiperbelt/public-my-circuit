@@ -29,6 +29,20 @@ const BOX_OPEN_ICON = `
 
 const DRAG_THRESHOLD = 4;
 
+export function matchesComponentName(item, query) {
+  const letters = Array.from(query.toLowerCase().replace(/\s/g, ''));
+  if (!letters.length) return false;
+  function matches(name) {
+    let index = 0;
+    for (const letter of name.toLowerCase()) {
+      if (letter === letters[index] && ++index === letters.length) return true;
+    }
+    return false;
+  }
+  return matches(item.label) ||
+    (item.kind === 'system' && matches(item.title.split('（')[0]));
+}
+
 export function createComponentBox(options) {
   const opts = options || {};
   const doc = opts.document || document;
@@ -37,6 +51,8 @@ export function createComponentBox(options) {
   const tabs = opts.tabs || doc.getElementById('component-box-tabs');
   const tabsPrev = opts.tabsPrev || doc.getElementById('component-box-tabs-prev');
   const tabsNext = opts.tabsNext || doc.getElementById('component-box-tabs-next');
+  const search = doc.getElementById('component-box-search');
+  const status = doc.getElementById('component-box-results');
   const page = opts.page || doc.getElementById('component-box-page');
 
   if (!toggle || !panel || !tabs || !page) {
@@ -397,7 +413,7 @@ export function createComponentBox(options) {
         (pageInfo.kind === 'custom' ? '；双击重命名页签' : '');
       button.addEventListener('click', function () {
         activePage = pageInfo.index;
-        render();
+        render('tab');
       });
       let tabContainer = button;
       if (pageInfo.kind === 'custom') {
@@ -559,7 +575,7 @@ export function createComponentBox(options) {
     page.appendChild(grid);
   }
 
-  function render() {
+  function render(reason) {
     const inv = inventory();
     if (activePage >= inv.pages.length) {
       activePage = inv.pages.length - 1;
@@ -567,8 +583,37 @@ export function createComponentBox(options) {
     if (activePage < 0) {
       activePage = 0;
     }
+    const query = search?.value.trim();
+    const matchingPages = new Set();
+    const matchingItems = new Set();
+    if (query) {
+      for (const info of inv.pages) {
+        for (const item of info.items) {
+          if (!matchesComponentName(item, query)) continue;
+          matchingPages.add(info.index);
+          matchingItems.add(item.key);
+        }
+      }
+      if (reason === 'search' && matchingPages.size && !matchingPages.has(activePage)) {
+        activePage = matchingPages.values().next().value;
+      }
+    }
     renderTabs(inv);
     renderPage(inv);
+    for (const tab of tabs.querySelectorAll('.box-tab[data-page]')) {
+      tab.classList.toggle('box-match', matchingPages.has(Number(tab.dataset.page)));
+    }
+    for (const cell of page.querySelectorAll('.box-cell[data-item-key]')) {
+      cell.classList.toggle('box-match', matchingItems.has(cell.dataset.itemKey));
+    }
+    if (status) {
+      status.textContent = !query ? '' : matchingItems.size
+        ? matchingItems.size + ' 个元件 · ' + matchingPages.size + ' 页' : '未找到元件';
+    }
+    if (reason === 'search' && matchingItems.size) revealActiveTab();
+    if (query && (reason === 'search' || reason === 'tab')) {
+      page.querySelector('.box-match')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     updateNotifyIndicator();
   }
 
@@ -601,6 +646,9 @@ export function createComponentBox(options) {
       updateNotifyIndicator();
     }
   }
+
+  search?.addEventListener('input', () => render('search'));
+  search?.addEventListener('keydown', event => event.stopPropagation());
 
   toggle.addEventListener('click', function (event) {
     event.preventDefault();

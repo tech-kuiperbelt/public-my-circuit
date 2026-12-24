@@ -1,3 +1,4 @@
+import { canvasBackground } from './theme.js';
 import { GIF_QUEUE_LIMIT } from './gif-encoder.js';
 
 const stopped = () => new DOMException('屏幕共享已结束', 'AbortError');
@@ -94,7 +95,7 @@ export async function openGifScreen({ onEnded }, view = window) {
     if (canvas.height !== height) canvas.height = height;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const fit = Math.min(width / sw, height / sh);
-    ctx.fillStyle = '#1b1b1b';
+    ctx.fillStyle = canvasBackground();
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(video, (width - sw * fit) / 2, (height - sh * fit) / 2, sw * fit, sh * fit);
     return ctx.getImageData(0, 0, width, height);

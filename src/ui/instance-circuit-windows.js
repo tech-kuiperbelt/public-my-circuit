@@ -1,3 +1,5 @@
+import { currentTheme } from './theme.js';
+import { inspectCursor } from './cursor.js';
 import { componentBounds, pointInBounds } from '../core/geometry.js';
 import { hitObjectLabel } from './object-labels.js';
 import { getOscillationHighlight, hasVisibleOscillationHighlight } from './oscillation-highlight.js';
@@ -12,9 +14,9 @@ const STYLE = `
 .instance-circuit-window header { flex:none;gap:8px }
 .instance-circuit-window canvas { flex:1;width:100%;min-height:0;height:0;touch-action:none;cursor:grab }
 .instance-circuit-window canvas:active { cursor:grabbing }
-.inspect-mode .instance-circuit-window canvas { cursor:zoom-in }
-.instance-circuit-fit { background:#1d2935;border:1px solid #586674;color:inherit;border-radius:4px;padding:3px 8px;cursor:pointer }
-.instance-circuit-error { pointer-events:none;position:absolute;top:50%;align-self:center;color:#f7be80;padding:8px }
+.inspect-mode .instance-circuit-window canvas { cursor:${inspectCursor} }
+.instance-circuit-fit { background:var(--ui-control, #1d2935);border:1px solid var(--ui-edge, #586674);color:inherit;border-radius:4px;padding:3px 8px;cursor:pointer }
+.instance-circuit-error { pointer-events:none;position:absolute;top:50%;align-self:center;color:var(--ui-accent-text, #f7be80);padding:8px }
 `;
 
 function childAt(win, screen) {
@@ -137,8 +139,10 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
         position(win, win.element.offsetLeft, win.element.offsetTop);
       }
       const currentLevel = signalLevel();
+      const theme = currentTheme();
       if (!changed && !win.pulse && !motionChanged &&
-          win.level === currentLevel && win.colors === app.showNetColors) continue;
+          win.theme === theme && win.level === currentLevel && win.colors === app.showNetColors) continue;
+      win.theme = theme;
       win.level = currentLevel;
       win.colors = app.showNetColors;
       paint(win, timestamp);

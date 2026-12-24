@@ -1,3 +1,4 @@
+import { renderDescription } from './description-markdown.js';
 // 项目统一对话框：确认、单行输入与多选 checkbox，不依赖浏览器原生 confirm/prompt。
 export function createDialog(root) {
   const titleElement = root.querySelector('#app-dialog-title');
@@ -117,7 +118,9 @@ export function createDialog(root) {
     const field = mode === 'prompt' ? opts : opts.field;
     previousFocus = document.activeElement;
     titleElement.textContent = opts.title || '请确认';
-    messageElement.textContent = opts.message || '';
+    messageElement.classList.toggle('description-markdown', Boolean(opts.markdown));
+    if (opts.markdown) renderDescription(messageElement, opts.message);
+    else messageElement.textContent = opts.message || '';
     messageElement.hidden = !opts.message;
     fieldElement.hidden = !field;
     optionsElement.hidden = mode !== 'checks' && !(mode === 'confirm' && opts.options?.length);

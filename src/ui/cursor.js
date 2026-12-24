@@ -1,6 +1,11 @@
+import { currentTheme, themeColor } from './theme.js';
 // 职责：激活元件/工具后，把画布光标替换成对应栏位图标。
 // cursorSpec 是纯函数（可单测）；itemCursor 只在浏览器里生成 data URL。
 import { itemLabel } from './toolbar.js';
+
+// 点击热点位于瞳孔中心。
+const eyeSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M1 14Q14-3 27 14Q14 31 1 14Z" fill="white" stroke="black" stroke-width="2"/><circle cx="14" cy="14" r="5"/></svg>';
+export const inspectCursor = `url("data:image/svg+xml,${encodeURIComponent(eyeSvg)}") 14 14, crosshair`;
 
 export function cursorSpec(mode, type) {
   if (mode === 'place' && type) {
@@ -48,8 +53,8 @@ function withGlyph(ctx, draw) {
   ctx.save();
   ctx.translate(6, 6);
   ctx.scale(20 / 24, 20 / 24);
-  ctx.strokeStyle = '#e8e8e8';
-  ctx.fillStyle = '#e8e8e8';
+  ctx.strokeStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
+  ctx.fillStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -201,7 +206,7 @@ function drawComponentGlyph(type, ctx) {
         g.lineTo(20, 7);
         g.stroke();
         g.lineWidth = 1;
-        g.strokeStyle = '#161616';
+        g.strokeStyle = themeColor('#161616', '#fff', '#17191D');
         for (let x = 7; x <= 19; x += 3) {
           g.beginPath();
           g.moveTo(x, 5);
@@ -384,7 +389,7 @@ function drawCopyGlyph(ctx) {
   ctx.save();
   ctx.translate(6, 6);
   ctx.scale(20 / 24, 20 / 24);
-  ctx.strokeStyle = '#e8e8e8';
+  ctx.strokeStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -409,7 +414,7 @@ function drawDeleteGlyph(ctx) {
   ctx.save();
   ctx.translate(6, 6);
   ctx.scale(20 / 24, 20 / 24);
-  ctx.strokeStyle = '#e8e8e8';
+  ctx.strokeStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -457,7 +462,7 @@ function drawCutGlyph(ctx) {
 }
 
 export function eraserCursor() {
-  const cacheKey = '__eraser__';
+  const cacheKey = currentTheme() + ':' + '__eraser__';
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey);
   }
@@ -470,9 +475,9 @@ export function eraserCursor() {
     return 'default';
   }
   roundedRect(ctx, 1.5, 1.5, size - 3, size - 3, 6);
-  ctx.fillStyle = '#2a2a2a';
+  ctx.fillStyle = themeColor('#2a2a2a', '#fff', '#1D222A');
   ctx.fill();
-  ctx.strokeStyle = '#8a8a8a';
+  ctx.strokeStyle = themeColor('#8a8a8a', '#8a8a8a', '#A1B2B8');
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -482,7 +487,7 @@ export function eraserCursor() {
   roundedRect(ctx, -10, -5, 20, 10, 2);
   ctx.fillStyle = '#f2b8c6';
   ctx.fill();
-  ctx.strokeStyle = '#e8e8e8';
+  ctx.strokeStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.beginPath();
@@ -502,7 +507,7 @@ export function itemCursor(type) {
   if (!label) {
     return 'default';
   }
-  const cacheKey = type || label;
+  const cacheKey = currentTheme() + ':' + (type || label);
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey);
   }
@@ -517,9 +522,9 @@ export function itemCursor(type) {
   }
 
   roundedRect(ctx, 1.5, 1.5, size - 3, size - 3, 6);
-  ctx.fillStyle = '#2a2a2a';
+  ctx.fillStyle = themeColor('#2a2a2a', '#fff', '#1D222A');
   ctx.fill();
-  ctx.strokeStyle = '#8a8a8a';
+  ctx.strokeStyle = themeColor('#8a8a8a', '#8a8a8a', '#A1B2B8');
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
@@ -530,7 +535,7 @@ export function itemCursor(type) {
   } else if (type === 'CUT') {
     drawCutGlyph(ctx);
   } else if (!drawComponentGlyph(type, ctx)) {
-    ctx.fillStyle = '#e8e8e8';
+    ctx.fillStyle = themeColor('#e8e8e8', '#253041', '#EEE8D5');
     ctx.font = 'bold ' + (label.length > 1 ? 12 : 17) + 'px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

@@ -15,7 +15,7 @@ export function createComponentPlacement({
   function placementBlocked() {
     if (!app.isDraftStructureLocked()) return false;
     toast.show(app.draft?.metadataOnly
-      ? '该定义正在使用中，只能修改名称、图标和角标，或调整操作面板布局'
+      ? '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'
       : '只读详情不能编辑；请先点击“编辑”');
     return true;
   }

@@ -3,6 +3,13 @@ import { iconMarkupWithBadge } from './component-icons.js';
 // 顶部 = 工具：点击产生动作或切换模式（删除等）。
 // 左侧 = meta 元件/工具：系统内建定义的图标；线也是元件（特殊：点击进入画线/接线模式）。
 // 元件拖到图纸上创建真实实例；元件栏只显示已固定项，完整集合由箱子管理。
+const SETTINGS_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+     stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <path d="M10 2h4l.6 2.6 2 .9 2.4-1.3 2 3.5-2 1.9v4.8l2 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 2-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"></path>
+  <circle cx="12" cy="12" r="3.5"></circle>
+</svg>`.trim();
+
 const NEW_ICON = `
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -152,8 +159,10 @@ const FRAME_ICON = `
 const INSPECT_ICON = `
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-  <circle cx="10.5" cy="10.5" r="6.5"></circle>
-  <path d="m20 20-4.6-4.6"></path>
+  <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+  <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"></path>
+  <path d="M7 12q5-7 10 0-5 7-10 0Z" stroke-width="1.5"></path>
+  <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"></circle>
 </svg>`.trim();
 
 export const TOOL_SLOTS = Object.freeze([
@@ -168,9 +177,11 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'GIF_RECORD', label: '录像', title: '开始 GIF 录像', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>' }),
   Object.freeze({ type: 'EXPORT', label: '导出', title: '导出到文件', icon: EXPORT_ICON }),
   Object.freeze({ type: 'IMPORT', label: '导入', title: '从文件导入', icon: IMPORT_ICON }),
-  Object.freeze({ type: 'UNDO', label: '后退', title: '后退（Ctrl/Cmd+Z，最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
-  Object.freeze({ type: 'REDO', label: '前进', title: '前进（Ctrl/Cmd+Shift+Z 或 Ctrl/Cmd+Y）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' }),
-  Object.freeze({ type: 'INSPECT', label: '查看', title: '查看内部电路（点击自定义元件打开，Esc 退出）', icon: INSPECT_ICON })
+  Object.freeze({ type: 'UNDO', label: '后退', title: '后退（最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
+  Object.freeze({ type: 'REDO', label: '前进', title: '前进', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' }),
+  Object.freeze({ type: 'INSPECT', label: '查看', title: '查看内部电路（点击自定义元件打开，Esc 退出）', icon: INSPECT_ICON }),
+  Object.freeze({ type: 'SEARCH', label: '搜索', title: '按实例 ID 搜索元件', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>' }),
+  Object.freeze({ type: 'SETTINGS', label: '设置', title: '设置', icon: SETTINGS_ICON })
 ]);
 
 const TOGGLE4_ICON = iconMarkupWithBadge(TOGGLE_ICON, '4');
@@ -321,6 +332,20 @@ export function nextMode(current, clicked) {
 // 在浏览器中构建栏位 DOM；测试不会调用。
 function buildCells(container, slots, options) {
   const handlers = options || {};
+  const toolActions = new Map([
+    ['NEW', handlers.onNewSession], ['COPY', handlers.onCopyTool],
+    ['DELETE', handlers.onDeleteTool], ['CUT', handlers.onCutTool],
+    ['SIM_PAUSE', handlers.onToggleSimulation], ['SIM_RESET', handlers.onResetSimulation],
+    ['FLOATING_SIGNALS', handlers.onToggleFloatingSignals], ['NET_COLORS', handlers.onToggleNetColors],
+    ['GIF_RECORD', handlers.onGifRecord], ['EXPORT', handlers.onExport],
+    ['IMPORT', handlers.onImport], ['UNDO', handlers.onUndo], ['REDO', handlers.onRedo],
+    ['INSPECT', handlers.onInspectTool], ['SEARCH', handlers.onSearch], ['SETTINGS', handlers.onSettings]
+  ]);
+  function activateTool(type) {
+    const cell = cells.find(item => item.dataset.type === type);
+    if (cell && cell.getAttribute('aria-disabled') !== 'true') toolActions.get(type)?.();
+  }
+
   container.textContent = '';
   const cells = [];
 
@@ -360,60 +385,12 @@ function buildCells(container, slots, options) {
     cell.addEventListener('pointerdown', function (event) {
       event.preventDefault();
       if (cell.getAttribute('aria-disabled') === 'true') return;
-      if (slot.type === 'GIF_RECORD') {
-        if (handlers.onGifRecord) handlers.onGifRecord();
-      } else if (slot.type === 'UNDO') {
-        if (handlers.onUndo) handlers.onUndo();
-      } else if (slot.type === 'REDO') {
-        if (handlers.onRedo) handlers.onRedo();
+      if (toolActions.has(slot.type)) {
+        activateTool(slot.type);
       } else if (slot.type === 'WIRE' || slot.type === 'WIRE4') {
-        if (handlers.onWireToggle) {
-          handlers.onWireToggle(slot.type);
-        }
+        handlers.onWireToggle?.(slot.type);
       } else if (slot.type === 'FRAME') {
-        if (handlers.onFrameToggle) {
-          handlers.onFrameToggle();
-        }
-      } else if (slot.type === 'DELETE') {
-        if (handlers.onDeleteTool) {
-          handlers.onDeleteTool();
-        }
-      } else if (slot.type === 'CUT') {
-        if (handlers.onCutTool) {
-          handlers.onCutTool();
-        }
-      } else if (slot.type === 'SIM_PAUSE') {
-        if (handlers.onToggleSimulation) {
-          handlers.onToggleSimulation();
-        }
-      } else if (slot.type === 'SIM_RESET') {
-        if (handlers.onResetSimulation) {
-          handlers.onResetSimulation();
-        }
-      } else if (slot.type === 'FLOATING_SIGNALS') {
-        if (handlers.onToggleFloatingSignals) handlers.onToggleFloatingSignals();
-      } else if (slot.type === 'NET_COLORS') {
-        if (handlers.onToggleNetColors) handlers.onToggleNetColors();
-      } else if (slot.type === 'EXPORT') {
-        if (handlers.onExport) {
-          handlers.onExport();
-        }
-      } else if (slot.type === 'IMPORT') {
-        if (handlers.onImport) {
-          handlers.onImport();
-        }
-      } else if (slot.type === 'NEW') {
-        if (handlers.onNewSession) {
-          handlers.onNewSession();
-        }
-      } else if (slot.type === 'COPY') {
-        if (handlers.onCopyTool) {
-          handlers.onCopyTool();
-        }
-      } else if (slot.type === 'INSPECT') {
-        if (handlers.onInspectTool) {
-          handlers.onInspectTool();
-        }
+        handlers.onFrameToggle?.();
       } else if (handlers.onComponentDragStart) {
         handlers.onComponentDragStart(slot.type, event, slot.definitionId);
       }
@@ -514,7 +491,7 @@ function buildCells(container, slots, options) {
     }
   }
 
-  return { setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible };
+  return { activateTool, setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible };
 }
 
 export function createComponentBar(container, options) {

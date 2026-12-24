@@ -307,7 +307,8 @@ export function createPreview(context) {
     const draft = context.app.draft;
     if (draft !== active.draft || draft?.readOnly !== active.readOnly) {
       resetInteraction();
-      updateMode(draft, draft && !draft.readOnly ? 'layout' : null);
+      const mode = draft === active.draft ? active.mode : 'general';
+      updateMode(draft, draft ? mode : null);
     }
     const rect = context.encapPreview.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width));

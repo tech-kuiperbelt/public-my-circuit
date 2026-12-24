@@ -1,3 +1,4 @@
+import { themeColor } from './theme.js';
 // Shared label layout for Canvas rendering and pointer hit testing.
 import { componentBounds, componentPins, WIRE_GRID } from '../core/geometry.js';
 import { DEFAULT_COMPONENT_LABEL_OFFSET, DEFAULT_ENDPOINT_LABEL_OFFSET } from '../core/labels.js';
@@ -83,8 +84,8 @@ export function drawObjectLabels(ctx,state,view,definitions,preview) {
     ctx.save();
     ctx.font = `${OBJECT_LABEL_FONT_SIZE * view.scale}px sans-serif`;
     ctx.textAlign = e.centered ? 'center' : 'left'; ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 1; ctx.strokeStyle = '#101820'; ctx.strokeText(e.label.text,e.x,e.y);
-    ctx.fillStyle = '#dce7ee'; ctx.fillText(e.label.text,e.x,e.y);
+    ctx.lineWidth = 1; ctx.strokeStyle = themeColor('#101820', '#fff', '#17191D'); ctx.strokeText(e.label.text,e.x,e.y);
+    ctx.fillStyle = themeColor('#dce7ee', '#253041', '#EEE8D5'); ctx.fillText(e.label.text,e.x,e.y);
     ctx.restore();
   }
 }

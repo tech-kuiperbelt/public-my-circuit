@@ -4,28 +4,28 @@ import { createFloatingWindows, bindAutoplayNotice } from './floating-window.js'
 
 const STYLE = `
 .tone-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
-.tone-window{position:absolute;pointer-events:auto;width:272px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:13px/1.4 system-ui,sans-serif}
-.tone-window header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:#293746;cursor:move;touch-action:none;user-select:none}
+.tone-window{position:absolute;pointer-events:auto;width:272px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:var(--ui-panel, #19232d);color:var(--ui-text, #e1eaf1);border:1px solid var(--ui-edge, #586674);border-radius:8px;box-shadow:0 8px 30px var(--ui-shadow, #0008);font:13px/1.4 system-ui,sans-serif}
+.tone-window header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--ui-control, #293746);cursor:move;touch-action:none;user-select:none}
 .tone-window header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
 .tone-window header button{background:transparent;border:0;color:inherit;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;border-radius:4px}
-.tone-window header button:hover{background:rgba(255,255,255,0.12)}
-.tone-window .tone-section{padding:8px 12px;border-top:1px solid #2b3a4a}
+.tone-window header button:hover{background:var(--ui-hover, rgba(255,255,255,0.12))}
+.tone-window .tone-section{padding:8px 12px;border-top:1px solid var(--ui-border, #2b3a4a)}
 .tone-window .tone-section:first-of-type{border-top:0}
-.tone-window .tone-section-title{font-size:11px;font-weight:600;color:#8fa6bc;letter-spacing:0.04em;margin:0 0 6px}
+.tone-window .tone-section-title{font-size:11px;font-weight:600;color:var(--ui-secondary, #8fa6bc);letter-spacing:0.04em;margin:0 0 6px}
 .tone-window .tone-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
 .tone-window .tone-row label{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;cursor:pointer}
-.tone-window .tone-row-label{white-space:nowrap;color:#cfdbe6}
-.tone-window select,.tone-window button.tone-preview{font:inherit;color:inherit;border-radius:5px;border:1px solid #586674;background:#293746}
-.tone-window select{flex:1;min-width:0;padding:4px 6px;background:#101820}
-.tone-window input[type=range]{flex:1;min-width:0;accent-color:#7fd1ff}
-.tone-window input[type=checkbox]{width:15px;height:15px;accent-color:#7fd1ff;cursor:pointer}
-.tone-window output{min-width:56px;text-align:right;color:#d2e6ff;font:600 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.tone-window .tone-row-label{white-space:nowrap;color:var(--ui-text, #cfdbe6)}
+.tone-window select,.tone-window button.tone-preview{font:inherit;color:inherit;border-radius:5px;border:1px solid var(--ui-edge, #586674);background:var(--ui-control, #293746)}
+.tone-window select{flex:1;min-width:0;padding:4px 6px;background:var(--ui-panel, #101820)}
+.tone-window input[type=range]{flex:1;min-width:0;accent-color:var(--ui-focus, #7fd1ff)}
+.tone-window input[type=checkbox]{width:15px;height:15px;accent-color:var(--ui-focus, #7fd1ff);cursor:pointer}
+.tone-window output{min-width:56px;text-align:right;color:var(--ui-link, #d2e6ff);font:600 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .tone-window button.tone-preview{width:100%;margin-top:6px;padding:6px 10px;background:#226854;border-color:#459f81;color:#fff;cursor:pointer;font-weight:600}
 .tone-window button.tone-preview:hover:enabled{filter:brightness(1.18)}
 .tone-window :disabled{opacity:.55;cursor:default}
-.tone-window .tone-ext-badge{font-size:11px;color:#ffd166;background:#2e2a1b;border:1px solid #6b5b2a;border-radius:4px;padding:1px 5px;white-space:nowrap}
+.tone-window .tone-ext-badge{font-size:11px;color:var(--ui-accent-text, #ffd166);background:var(--ui-highlight, #2e2a1b);border:1px solid #6b5b2a;border-radius:4px;padding:1px 5px;white-space:nowrap}
 .tone-window .tone-ext-badge[hidden]{display:none}
-.tone-window .tone-autoplay-notice{margin:0 12px 10px;padding:6px 8px;border-radius:5px;background:#3a2d14;border:1px solid #8a6d2b;color:#ffe29a;font-size:12px}
+.tone-window .tone-autoplay-notice{margin:0 12px 10px;padding:6px 8px;border-radius:5px;background:var(--ui-highlight, #3a2d14);border:1px solid #8a6d2b;color:var(--ui-accent-text, #ffe29a);font-size:12px}
 .tone-window .tone-autoplay-notice[hidden]{display:none}
 `;
 

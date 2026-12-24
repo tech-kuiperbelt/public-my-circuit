@@ -1,3 +1,4 @@
+import {canvasBackground, currentTheme, isLightTheme, polarBlocks, blockPalette, themeColor} from './theme.js';
 import {drawDeviceSymbol,isDevice} from './device-layout.js';
 import { isDisplayType } from '../core/display.js';
 import { drawDisplayBody } from './display-renderer.js';
@@ -70,7 +71,22 @@ const PIN_LABEL_HEIGHT = 12;
 const PIN_LABEL_PAD = 2;
 const PIN_RADIUS = 4;
 const PIN_STROKE_WIDTH = 2;
-const PIN_HIGH_COLOR = '#ffd166';
+// 画布与元件预览均在绘制时读取主题，避免模块加载时固定颜色。
+const canvasPalette = {
+  get background() { return canvasBackground(); },
+  get high() { return themeColor('#ffd166', '#F59E0B', '#FFCB55'); },
+  get wire() { return themeColor('#63b08a', '#49637A', '#2AA198'); },
+  get wireSelection() { return themeColor('#00e5ff', '#007C99', '#58DEFF'); },
+  get accent() { return themeColor('#ffd166', '#4F83FF', '#58DEFF'); },
+  get preview() { return themeColor('#7fd1ff', '#316AE0', '#55B8FF'); },
+  get error() { return themeColor('#ff6b6b', '#BC2525', '#FF6868'); },
+};
+
+// 保留图纸中的标色值和顺序，仅调整浅色画布上的显示。
+const lightNetColors = {
+  '#ff9033': '#C45500', '#4791ff': '#155ECE', '#8c9eff': '#494AC2', '#b967ff': '#8D34C4',
+  '#ed55ff': '#B30DBE', '#ff70c5': '#BD246E', '#c6ff00': '#627A00', '#f5f7ff': '#626A78'
+};
 const PIN_VALUE_INWARD = {
   top: { x: 0, y: 1 },
   right: { x: -1, y: 0 },
@@ -140,10 +156,6 @@ export function zoomAt(view, screenPoint, factor) {
 }
 
 const WIRE_WIDTH = 2;
-const WIRE_SELECTION_COLOR = '#00e5ff';
-const WIRE_COLOR = '#63b08a';
-const ACCENT = '#ffd166';
-const PREVIEW = '#7fd1ff';
 
 function gridLines(ctx, view, width, height) {
   // 大型内部电路适应窗口时可低于主图纸最小倍率，跳过无法分辨的密集网格。
@@ -156,7 +168,7 @@ function gridLines(ctx, view, width, height) {
   const maxY = Math.max(topLeft.y, bottomRight.y);
 
   if (view.scale >= 2) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    ctx.strokeStyle = themeColor('rgba(255,255,255,0.045)', '#EDEEEB', '#1D2127');
     ctx.lineWidth = 1;
     ctx.beginPath();
     const subStartX = Math.floor(minX / WIRE_GRID) * WIRE_GRID;
@@ -174,7 +186,7 @@ function gridLines(ctx, view, width, height) {
     ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.11)';
+  ctx.strokeStyle = themeColor('rgba(255,255,255,0.11)', '#DCDFDF', '#282E35');
   ctx.lineWidth = 1;
   ctx.beginPath();
   const startX = Math.floor(minX / CELL) * CELL;
@@ -338,9 +350,9 @@ function openCircle(ctx, world, view, high, radius) {
   const point = worldToScreen(world, view);
   ctx.beginPath();
   ctx.arc(point.x, point.y, radius || 4, 0, Math.PI * 2);
-  ctx.fillStyle = high ? PIN_HIGH_COLOR : '#1b1b1b';
+  ctx.fillStyle = high ? canvasPalette.high : canvasPalette.background;
   ctx.fill();
-  ctx.strokeStyle = high ? PIN_HIGH_COLOR : '#9a9a9a';
+  ctx.strokeStyle = high ? canvasPalette.high : themeColor('#9a9a9a', '#637285', polarBlocks.input.ink);
   ctx.lineWidth = 1.5;
   ctx.stroke();
 }
@@ -519,7 +531,7 @@ function drawWireCrossings(ctx, state, view, crossings, wireColor, oscillatingWi
   }
   if (clears.length === 0) return;
   ctx.save();
-  ctx.fillStyle = '#1b1b1b';
+  ctx.fillStyle = canvasPalette.background;
   for (const rect of clears) {
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
   }
@@ -657,9 +669,9 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
   ctx.lineTo(bx, by + r);
   ctx.quadraticCurveTo(bx, by, bx + r, by);
   ctx.closePath();
-  ctx.fillStyle = '#181c22';
+  ctx.fillStyle = themeColor('#181c22', '#FFFFFF', polarBlocks.memory.fill);
   ctx.fill();
-  ctx.strokeStyle = '#9aa4b2';
+  ctx.strokeStyle = themeColor('#9aa4b2', '#55667B', polarBlocks.memory.ink);
   ctx.lineWidth = Math.max(1, Math.min(2, scale * 0.6));
   ctx.stroke();
 
@@ -669,13 +681,13 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
   ctx.rotate((rotation * Math.PI) / 2);
   const halfW = bw / 2;
   const halfH = bh / 2;
-  ctx.fillStyle = '#2d3a4b';
+  ctx.fillStyle = themeColor('#2d3a4b', '#D8E5F3');
   const barW = Math.max(1.5, Math.min(3.5, bw * 0.055));
   ctx.fillRect(-halfW + 1, -halfH + r, barW, Math.max(1, bh - r * 2));
   const notchR = Math.max(1.5, Math.min(5, Math.min(bw, bh) * 0.08));
   ctx.beginPath();
   ctx.arc(0, -halfH, notchR, 0, Math.PI);
-  ctx.strokeStyle = '#6f7e91';
+  ctx.strokeStyle = themeColor('#6f7e91', '#526377');
   ctx.lineWidth = Math.max(1, Math.min(1.6, scale * 0.5));
   ctx.stroke();
   ctx.restore();
@@ -691,7 +703,7 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
     const ay = -sin;
     const dx = cos;
     const dy = sin;
-    ctx.fillStyle = '#7e8ea3';
+    ctx.fillStyle = themeColor('#7e8ea3', '#506783');
     ctx.font = 'bold ' + Math.max(7, Math.round(minDim * 0.14)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -702,7 +714,7 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
   const hasReadout = Boolean(evaluation && evaluation.pinValue && rect.width >= 26 && scale >= 0.65);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#e6edf5';
+  ctx.fillStyle = themeColor('#e6edf5', '#253041');
   ctx.font = 'bold ' + Math.max(8, Math.round(minDim * 0.22)) + 'px sans-serif';
   if (hasReadout) {
     ctx.fillText('ROM', centerX, centerY - bh * 0.13, bw * 0.72);
@@ -714,7 +726,7 @@ function drawRomSymbol(ctx, rect, component, evaluation, scale) {
       ? romByteAt(component.data, addr)
       : 0;
     const readout = formatByteHex(addr) + '→' + formatByteHex(byte);
-    ctx.fillStyle = '#ffd166';
+    ctx.fillStyle = canvasPalette.high;
     ctx.font = 'bold ' + Math.max(7, Math.round(minDim * 0.18)) + 'px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.fillText(readout, centerX, centerY + bh * 0.16, bw * 0.84);
   } else {
@@ -739,9 +751,9 @@ function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
 
   ctx.save();
   roundedRectPath(ctx, bx, by, bw, bh, r);
-  ctx.fillStyle = active ? '#1c2630' : '#181c22';
+  ctx.fillStyle = active ? themeColor('#1c2630', '#FFF8DD') : themeColor('#181c22', '#FFFFFF', polarBlocks.output.fill);
   ctx.fill();
-  ctx.strokeStyle = active ? '#ffd166' : '#9aa4b2';
+  ctx.strokeStyle = active ? canvasPalette.high : themeColor('#9aa4b2', '#55667B', polarBlocks.output.ink);
   ctx.lineWidth = Math.max(1, Math.min(2, scale * 0.6));
   ctx.stroke();
 
@@ -754,9 +766,9 @@ function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
   ctx.lineJoin = 'round';
   const strokeW = Math.max(1.3, 1.8 / Math.max(0.5, k * 0.5));
   ctx.lineWidth = strokeW;
-  const mainStroke = active ? '#ffe082' : (muted ? '#7d8a96' : '#dce6f0');
+  const mainStroke = active ? themeColor('#ffe082', '#945400') : (muted ? themeColor('#7d8a96', '#657689') : themeColor('#dce6f0', '#253041'));
   ctx.strokeStyle = mainStroke;
-  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.14)' : 'rgba(255, 255, 255, 0.05)';
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.14)' : themeColor('rgba(255, 255, 255, 0.05)', '#E4E9F0');
 
   // 音箱箱体
   roundedRectPath(ctx, 5, 2.5, 14, 19, 2.2);
@@ -766,15 +778,15 @@ function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
   // 上方高音单元
   ctx.beginPath();
   ctx.arc(12, 7.5, 2.1, 0, Math.PI * 2);
-  ctx.fillStyle = active ? 'rgba(127, 209, 255, 0.25)' : 'rgba(15, 20, 26, 0.6)';
+  ctx.fillStyle = active ? themeColor('rgba(127, 209, 255, 0.25)', 'rgba(25,118,185,0.25)') : themeColor('rgba(15, 20, 26, 0.6)', '#C7D4E1');
   ctx.fill();
-  ctx.strokeStyle = active ? '#7fd1ff' : mainStroke;
+  ctx.strokeStyle = active ? canvasPalette.preview : mainStroke;
   ctx.stroke();
 
   // 下方低音单元
   ctx.beginPath();
   ctx.arc(12, 15.2, 4, 0, Math.PI * 2);
-  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.22)' : 'rgba(15, 20, 26, 0.6)';
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.22)' : themeColor('rgba(15, 20, 26, 0.6)', '#C7D4E1');
   ctx.fill();
   ctx.strokeStyle = mainStroke;
   ctx.stroke();
@@ -782,11 +794,11 @@ function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
   // 低音单元中心防尘帽
   ctx.beginPath();
   ctx.arc(12, 15.2, 1.35, 0, Math.PI * 2);
-  ctx.fillStyle = active ? '#ffd166' : mainStroke;
+  ctx.fillStyle = active ? canvasPalette.high : mainStroke;
   ctx.fill();
 
   if (muted) {
-    ctx.strokeStyle = '#ff6b6b';
+    ctx.strokeStyle = canvasPalette.error;
     ctx.lineWidth = strokeW * 1.15;
     ctx.beginPath();
     ctx.moveTo(15.5, 15.5);
@@ -795,12 +807,12 @@ function drawToneGeneratorSymbol(ctx, rect, component, evaluation, scale) {
     ctx.lineTo(15.5, 21.2);
     ctx.stroke();
   } else if (active) {
-    ctx.strokeStyle = '#ffd166';
+    ctx.strokeStyle = canvasPalette.high;
     ctx.lineWidth = strokeW * 0.9;
     ctx.beginPath();
     ctx.arc(19.6, 12, 2.6, -0.78, 0.78);
     ctx.stroke();
-    ctx.strokeStyle = '#7fd1ff';
+    ctx.strokeStyle = canvasPalette.preview;
     ctx.beginPath();
     ctx.arc(4.4, 12, 2.6, Math.PI - 0.78, Math.PI + 0.78);
     ctx.stroke();
@@ -825,9 +837,9 @@ function drawBuzzerSymbol(ctx, rect, component, evaluation, scale, animTime, pau
 
   ctx.save();
   roundedRectPath(ctx, bx, by, bw, bh, r);
-  ctx.fillStyle = active ? '#1c2630' : '#181c22';
+  ctx.fillStyle = active ? themeColor('#1c2630', '#FFF8DD') : themeColor('#181c22', '#FFFFFF', polarBlocks.output.fill);
   ctx.fill();
-  ctx.strokeStyle = active ? '#ffd166' : '#9aa4b2';
+  ctx.strokeStyle = active ? canvasPalette.high : themeColor('#9aa4b2', '#55667B', polarBlocks.output.ink);
   ctx.lineWidth = Math.max(0.8, Math.min(1.8, scale * 0.5));
   ctx.stroke();
 
@@ -840,8 +852,8 @@ function drawBuzzerSymbol(ctx, rect, component, evaluation, scale, animTime, pau
   ctx.lineJoin = 'round';
   const strokeW = Math.max(1.5, 2 / Math.max(0.4, k * 0.65));
   ctx.lineWidth = strokeW;
-  ctx.strokeStyle = active ? '#ffe082' : (muted ? '#7d8a96' : '#dce6f0');
-  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.18)' : 'rgba(255, 255, 255, 0.06)';
+  ctx.strokeStyle = active ? themeColor('#ffe082', '#945400') : (muted ? themeColor('#7d8a96', '#657689') : themeColor('#dce6f0', '#253041'));
+  ctx.fillStyle = active ? 'rgba(255, 209, 102, 0.18)' : themeColor('rgba(255, 255, 255, 0.06)', '#E4E9F0');
 
   ctx.beginPath();
   ctx.moveTo(2.8, 9.3);
@@ -855,7 +867,7 @@ function drawBuzzerSymbol(ctx, rect, component, evaluation, scale, animTime, pau
   ctx.stroke();
 
   if (muted) {
-    ctx.strokeStyle = '#ff6b6b';
+    ctx.strokeStyle = canvasPalette.error;
     ctx.beginPath();
     ctx.moveTo(15.6, 9.2);
     ctx.lineTo(20.8, 14.8);
@@ -869,24 +881,24 @@ function drawBuzzerSymbol(ctx, rect, component, evaluation, scale, animTime, pau
         const phase = ((animTime + i * (period / 2)) % period) / period;
         const waveR = 3.2 + phase * 6.2;
         const alpha = Math.max(0, Math.min(1, (1 - phase) * 0.95));
-        ctx.strokeStyle = 'rgba(255, 209, 102, ' + alpha.toFixed(3) + ')';
+        ctx.strokeStyle = themeColor('rgba(255, 209, 102, ', 'rgba(184, 107, 0, ') + alpha.toFixed(3) + ')';
         ctx.lineWidth = Math.max(1.2, strokeW * (1 - phase * 0.25));
         ctx.beginPath();
         ctx.arc(13, 12, waveR, -0.72, 0.72);
         ctx.stroke();
       }
     } else {
-      ctx.strokeStyle = '#ffd166';
+      ctx.strokeStyle = canvasPalette.high;
       ctx.beginPath();
       ctx.arc(13, 12, 3.8, -0.72, 0.72);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 209, 102, 0.7)';
+      ctx.strokeStyle = themeColor('rgba(255, 209, 102, 0.7)', 'rgba(184,107,0,0.7)');
       ctx.beginPath();
       ctx.arc(13, 12, 6.8, -0.72, 0.72);
       ctx.stroke();
     }
   } else {
-    ctx.strokeStyle = 'rgba(180, 198, 214, 0.45)';
+    ctx.strokeStyle = themeColor('rgba(180, 198, 214, 0.45)', 'rgba(53,74,89,0.55)');
     ctx.beginPath();
     ctx.arc(13, 12, 3.8, -0.68, 0.68);
     ctx.stroke();
@@ -915,11 +927,11 @@ function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, sca
       wireReversed ? h * 0.2 - edgePixels : -h * 0.2,
       h * 0.46, edgePixels);
   } else {
-    ctx.fillStyle = '#171717';
+    ctx.fillStyle = themeColor('#171717', '#FFFFFF');
     ctx.beginPath();
     ctx.rect(h * 0.54, -h * 0.2, h * 0.46, h * 0.4);
     ctx.fill();
-    ctx.strokeStyle = '#9fb4c2';
+    ctx.strokeStyle = themeColor('#9fb4c2', '#536477');
     ctx.beginPath();
     ctx.moveTo(h * 0.54, -h * 0.2);
     ctx.lineTo(h, -h * 0.2);
@@ -927,8 +939,8 @@ function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, sca
     ctx.lineTo(h, h * 0.2);
     ctx.stroke();
   }
-  ctx.strokeStyle = '#d6d6d6';
-  ctx.fillStyle = 'rgba(255,255,255,0.055)';
+  ctx.strokeStyle = themeColor('#d6d6d6', '#253041', polarBlocks.adapter.ink);
+  ctx.fillStyle = themeColor('rgba(255,255,255,0.055)', '#E4E9F0');
   ctx.beginPath();
   ctx.moveTo(pinStubEnd, -h * 0.82);
   ctx.lineTo(h * 0.54, -h * 0.48);
@@ -948,13 +960,14 @@ function drawPlug4Symbol(ctx, x, y, size, rotation, wireColor, wireReversed, sca
 }
 
 function drawGateSymbol(ctx, type, x, y, size, rotation) {
+  const ink = type === 'DELAY' ? polarBlocks.timing.ink : polarBlocks.logic.ink;
   const h = size / 2;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(((rotation || 0) * Math.PI) / 2);
   ctx.lineWidth = Math.max(1.5, size * 0.045);
-  ctx.strokeStyle = '#d6d6d6';
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.strokeStyle = themeColor('#d6d6d6', '#253041', ink);
+  ctx.fillStyle = themeColor('rgba(255,255,255,0.05)', '#E4E9F0');
   ctx.lineJoin = 'round';
 
   if (type === 'DELAY') {
@@ -969,7 +982,7 @@ function drawGateSymbol(ctx, type, x, y, size, rotation) {
     ctx.moveTo(h * 0.36, 0);
     ctx.lineTo(h * 0.5, 0);
     ctx.stroke();
-    ctx.fillStyle = '#d6d6d6';
+    ctx.fillStyle = themeColor('#d6d6d6', '#253041', ink);
     ctx.font = Math.max(8, size * 0.36) + 'px Georgia, "Times New Roman", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -997,7 +1010,7 @@ function drawGateSymbol(ctx, type, x, y, size, rotation) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#e8e8e8';
+    ctx.fillStyle = themeColor('#e8e8e8', '#253041', ink);
     ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.24)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1011,7 +1024,7 @@ function drawGateSymbol(ctx, type, x, y, size, rotation) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#e8e8e8';
+    ctx.fillStyle = themeColor('#e8e8e8', '#253041', ink);
     ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.24)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1060,7 +1073,7 @@ function drawFrame(ctx, frame, view, selected) {
 
   if (selected) {
     ctx.save();
-    ctx.strokeStyle = ACCENT;
+    ctx.strokeStyle = canvasPalette.accent;
     ctx.lineWidth = 2;
     ctx.setLineDash([]);
     ctx.strokeRect(rect.x - 3, rect.y - 3, rect.width + 6, rect.height + 6);
@@ -1098,7 +1111,7 @@ function drawFramePreview(ctx, view, frame, color) {
     return;
   }
   ctx.save();
-  ctx.strokeStyle = color || PREVIEW;
+  ctx.strokeStyle = color || canvasPalette.preview;
   ctx.lineWidth = 2;
   ctx.setLineDash([8, 6]);
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
@@ -1185,8 +1198,8 @@ function drawComponentIcon(ctx, iconId, rect, rotation, badge) {
   ctx.rotate(((rotation || 0) * Math.PI) / 2);
   ctx.scale(scale, scale);
   ctx.translate(-12, -12);
-  ctx.strokeStyle = '#dce8ef';
-  ctx.fillStyle = '#dce8ef';
+  ctx.strokeStyle = themeColor('#dce8ef', '#253041');
+  ctx.fillStyle = themeColor('#dce8ef', '#253041');
   ctx.lineWidth = Math.max(0.1, 2 / scale);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -1213,7 +1226,7 @@ function drawComponentName(ctx, label, rect) {
   const centerY = rect.y + rect.height / 2;
   const fontSize = Math.max(9, Math.round(Math.min(rect.width, rect.height) * 0.22));
   ctx.save();
-  ctx.fillStyle = '#dce8ef';
+  ctx.fillStyle = themeColor('#dce8ef', '#253041', '#C6C3FF');
   ctx.font = 'bold ' + fontSize + 'px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1234,9 +1247,10 @@ function drawLedDisplay(ctx, rect, component, evaluation, scale) {
   const localW = CELL;
   const localH = CELL * 2;
   const highDetail = scale >= 1.4;
-  const litFill = highDetail ? '#ffe8e8' : '#ff4545';
-  const litStroke = '#ff2222';
-  const unlitFill = '#2a1b1b';
+  const light = isLightTheme();
+  const litFill = light ? '#F44336' : (highDetail ? '#ffe8e8' : '#ff4545');
+  const litStroke = light ? '#D82D24' : '#ff2222';
+  const unlitFill = light ? '#E3DFDB' : '#2a1b1b';
 
   ctx.save();
   ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -1267,8 +1281,8 @@ function drawLedDisplay(ctx, rect, component, evaluation, scale) {
     ctx.fill();
   }
 
-  ctx.shadowColor = '#ff1a1a';
-  ctx.shadowBlur = Math.max(2, Math.min(18, scale * 2.4));
+  ctx.shadowColor = light ? 'rgba(255,65,32,0.32)' : '#ff1a1a';
+  ctx.shadowBlur = Math.max(2, Math.min(18, scale * (light ? 1.3 : 2.4)));
   ctx.fillStyle = litFill;
   ctx.strokeStyle = litStroke;
   ctx.lineWidth = 0.55;
@@ -1289,43 +1303,76 @@ function drawLedDisplay(ctx, rect, component, evaluation, scale) {
   ctx.restore();
 }
 
+function blockRadius(theme, size) {
+  if (theme === 'candy') return Math.min(17, size * 0.26);
+  return Math.min(8, size * 0.18);
+}
+
+function drawBlockShell(ctx, rect, theme, block, tint, custom = false, focused = false) {
+  const size = Math.min(rect.width, rect.height);
+  const light = isLightTheme(theme);
+  ctx.fillStyle = block ? block.fill : tint;
+  ctx.strokeStyle = focused ? '#007c99' : block ? block.edge : light ? '#A2B0C2' : (custom ? '#6c8a9c' : '#444');
+  ctx.lineWidth = block ? 1.6 : light ? 1.25 : 1;
+  // 保留缩小时的快速矩形路径。
+  if ((light || block) && size >= 12 && typeof ctx.roundRect === 'function') {
+    ctx.beginPath();
+    const radius = blockRadius(theme, size);
+    // Draw the raised face inside the existing footprint, before symbols and pins.
+    const depth = theme === 'candy' && size >= 20 ? Math.min(5, size * 0.075) : 0;
+    if (depth) {
+      ctx.roundRect(rect.x, rect.y, rect.width, rect.height, radius);
+      ctx.fillStyle = block.edge;
+      ctx.fill();
+      ctx.fillStyle = block.fill;
+      ctx.beginPath();
+    }
+    ctx.roundRect(rect.x, rect.y, rect.width, rect.height - depth, radius);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+  }
+}
+
+function drawCandyDeviceShell(ctx, rect, focused) {
+  drawBlockShell(ctx, rect, 'candy', blockPalette('candy').input, null, false, focused);
+}
+
 function drawComponent(ctx, component, view, evaluation, definitionOptions = {}) {
   const rect = componentScreenBounds(component, view, { definitions: definitionOptions.definitions });
-  if (isDevice(component)) return drawDeviceSymbol(ctx,rect,component,evaluation);
-  const origin = { x: rect.x, y: rect.y };
+  if (isDevice(component)) return drawDeviceSymbol(ctx, rect, component, evaluation, drawCandyDeviceShell);
   const size = Math.min(rect.width, rect.height);
   const centerX = rect.x + rect.width / 2;
   const centerY = rect.y + rect.height / 2;
 
-  let tint = 'rgba(255,255,255,0.035)';
-  if (component.type === 'CONST1') {
-    tint = '#24382b';
-  } else if (component.type === 'TOGGLE') {
-    tint = '#2a3140';
-  } else if (component.type === 'BUTTON') {
-    tint = component.on ? '#2f4636' : '#26332a';
-  } else if (component.type === 'CLOCK') {
-    tint = '#2b3345';
-  } else if (component.type === 'LAMP' || component.type === 'LAMP4') {
-    tint = '#322e24';
-  } else if (isDisplayType(component.type)) {
-    tint = '#19232d';
-  } else if (isLedDisplayType(component.type)) {
-    tint = '#141416';
-  } else if (component.type === 'ROM') {
-    tint = '#181c22';
-  } else if (component.type === 'TONE_GENERATOR') {
-    tint = '#181c22';
-  } else if (component.type === 'BUZZER') {
-    tint = '#181c22';
-  } else if (component.type === 'CUSTOM') {
-    tint = '#252c33';
+  const theme = currentTheme();
+  const light = isLightTheme(theme);
+  const palette = blockPalette(theme);
+  let block = palette?.logic;
+  let tint = light ? '#F4F8FF' : 'rgba(255,255,255,0.035)';
+  switch (component.type) {
+    case 'CONST1': block = palette?.input; tint = light ? '#EBFAF2' : '#24382b'; break;
+    case 'TOGGLE': block = palette?.input; tint = light ? '#EBFAF2' : '#2a3140'; break;
+    case 'TOGGLE4': block = palette?.input; if (light) tint = '#EBFAF2'; break;
+    case 'BUTTON': block = palette?.input; tint = light ? '#EBFAF2' : (component.on ? '#2f4636' : '#26332a'); break;
+    case 'CLOCK': block = palette?.timing; tint = light ? '#FFF9DF' : '#2b3345'; break;
+    case 'DELAY': block = palette?.timing; if (light) tint = '#FFF9DF'; break;
+    case 'LAMP':
+    case 'LAMP4': block = palette?.output; tint = light ? '#FFF5E7' : '#322e24'; break;
+    case 'ROM': block = palette?.memory; tint = light ? '#F6F1FF' : '#181c22'; break;
+    case 'TONE_GENERATOR':
+    case 'BUZZER': block = palette?.output; tint = light ? '#FFF5E7' : '#181c22'; break;
+    case 'CUSTOM': block = palette?.custom; tint = light ? '#F1F2FF' : '#252c33'; break;
+    case 'PLUG4': block = palette?.adapter; break;
+    default:
+      if (isDisplayType(component.type) || isLedDisplayType(component.type)) {
+        block = palette?.output;
+        tint = light ? '#FFF5E7' : (isDisplayType(component.type) ? '#19232d' : '#141416');
+      }
   }
-  ctx.fillStyle = tint;
-  ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-  ctx.strokeStyle = component.type === 'CUSTOM' ? '#6c8a9c' : '#444';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+  drawBlockShell(ctx, rect, theme, block, tint, component.type === 'CUSTOM');
 
   if (component.type === 'CUSTOM') {
     const definition = componentDefinition(component, definitionOptions.definitions);
@@ -1344,12 +1391,12 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     const marker = worldToScreen(localToWorld(component, { x: 2, y: 2 }), view);
     ctx.beginPath();
     ctx.arc(marker.x, marker.y, 0.8 * view.scale, 0, Math.PI * 2);
-    ctx.fillStyle = '#dce8ef';
+    ctx.fillStyle = themeColor('#dce8ef', '#253041');
     ctx.fill();
   }
 
   if (component.type === 'CONST1') {
-    ctx.fillStyle = '#d9f2df';
+    ctx.fillStyle = themeColor('#d9f2df', '#155729');
     ctx.font = 'bold ' + Math.max(9, Math.round(size * 0.55)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1362,14 +1409,14 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
       ctx.save();
       ctx.translate(center.x, center.y);
       ctx.rotate((component.rotation || 0) * Math.PI / 2);
-      ctx.fillStyle = on ? '#ffd54f' : '#3b3b3b';
-      ctx.strokeStyle = '#9a9a9a';
+      ctx.fillStyle = on ? themeColor('#ffd54f', '#FFB425', '#FFCB55') : themeColor('#3b3b3b', '#64748B', '#25463C');
+      ctx.strokeStyle = themeColor('#9a9a9a', '#637285', polarBlocks.input.ink);
       ctx.lineWidth = Math.max(0.5, scale * 0.15);
       ctx.fillRect(-item.halfWidth * scale, -item.halfHeight * scale,
         item.halfWidth * 2 * scale, item.halfHeight * 2 * scale);
       ctx.strokeRect(-item.halfWidth * scale, -item.halfHeight * scale,
         item.halfWidth * 2 * scale, item.halfHeight * 2 * scale);
-      ctx.fillStyle = on ? '#1b1b1b' : '#dddddd';
+      ctx.fillStyle = on ? '#1b1b1b' : themeColor('#dddddd', '#FFFFFF');
       ctx.font = 'bold ' + (2.7 * scale) + 'px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1380,12 +1427,12 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     const radius = size * TOGGLE_SWITCH_RADIUS_RATIO;
     ctx.beginPath();
     ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-    ctx.fillStyle = component.on ? '#ffd54f' : '#3b3b3b';
+    ctx.fillStyle = component.on ? themeColor('#ffd54f', '#FFB425', '#FFCB55') : themeColor('#3b3b3b', '#64748B', '#25463C');
     ctx.fill();
-    ctx.strokeStyle = '#9a9a9a';
+    ctx.strokeStyle = themeColor('#9a9a9a', '#637285', polarBlocks.input.ink);
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.stroke();
-    ctx.fillStyle = component.on ? '#1b1b1b' : '#dddddd';
+    ctx.fillStyle = component.on ? '#1b1b1b' : themeColor('#dddddd', '#FFFFFF');
     ctx.font = 'bold ' + Math.max(8, Math.round(size * 0.32)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1400,7 +1447,7 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
     ctx.fillStyle = '#232323';
     ctx.fill();
-    ctx.strokeStyle = on ? '#8fe3a5' : '#8a8a8a';
+    ctx.strokeStyle = on ? '#8fe3a5' : themeColor('#8a8a8a', '#68737D');
     ctx.lineWidth = Math.max(1, size * 0.045);
     ctx.stroke();
     ctx.beginPath();
@@ -1410,7 +1457,7 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.strokeStyle = on ? '#2f7a45' : '#666666';
     ctx.lineWidth = Math.max(1, size * 0.03);
     ctx.stroke();
-    ctx.fillStyle = on ? '#10361c' : '#dddddd';
+    ctx.fillStyle = on ? '#10361c' : themeColor('#dddddd', '#FFFFFF');
     ctx.font = 'bold ' + Math.max(8, Math.round(size * 0.32)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1422,7 +1469,7 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     const right = centerX + size * 0.28;
     const mid = centerY + size * 0.035;
     ctx.save();
-    ctx.strokeStyle = on ? '#ffd54f' : '#9aa9b8';
+    ctx.strokeStyle = on ? themeColor('#ffd54f', '#995400', '#FFCB55') : themeColor('#9aa9b8', '#526278', polarBlocks.timing.ink);
     ctx.lineWidth = Math.max(1, size * 0.06);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -1436,12 +1483,12 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     ctx.lineTo(left + (right - left) * 0.82, mid - amplitude);
     ctx.lineTo(right, mid - amplitude);
     ctx.stroke();
-    ctx.fillStyle = on ? '#ffd54f' : '#dddddd';
+    ctx.fillStyle = on ? themeColor('#ffd54f', '#995400', '#FFCB55') : themeColor('#dddddd', '#384255', polarBlocks.timing.ink);
     ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.2)) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('CLK', centerX, centerY + size * 0.32);
-    ctx.fillStyle = '#d2e6ff';
+    ctx.fillStyle = themeColor('#d2e6ff', '#294979');
     ctx.font = 'bold ' + Math.max(7, Math.round(size * 0.27)) + 'px monospace';
     ctx.textAlign = 'right';
     const count = definitionOptions.clockPulseCount?.(component.id) ?? 0;
@@ -1454,9 +1501,9 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
       ctx.save();
       ctx.beginPath();
       ctx.arc(center.x, center.y, item.radius * view.scale, 0, Math.PI * 2);
-      ctx.fillStyle = on ? '#ffe066' : '#2b2b2b';
+      ctx.fillStyle = on ? themeColor('#ffe066', '#FFC237') : themeColor('#2b2b2b', '#CAD2D9', '#49372C');
       ctx.fill();
-      ctx.strokeStyle = on ? '#fff3b0' : '#777';
+      ctx.strokeStyle = on ? themeColor('#fff3b0', '#F59E0B') : (block?.ink ?? '#777');
       ctx.lineWidth = Math.max(0.5, view.scale * 0.15);
       ctx.stroke();
       ctx.restore();
@@ -1465,17 +1512,17 @@ function drawComponent(ctx, component, view, evaluation, definitionOptions = {})
     const on = Boolean(evaluation && evaluation.lampOn && evaluation.lampOn[component.id]);
     ctx.save();
     if (on) {
-      ctx.shadowColor = '#ffe066';
-      ctx.shadowBlur = size * 0.7;
+      ctx.shadowColor = light ? '#FFC237' : '#ffe066';
+      ctx.shadowBlur = size * (light ? 0.33 : theme === 'polar' ? 0.22 : 0.7);
     }
     ctx.beginPath();
     ctx.arc(centerX, centerY, size * 0.27, 0, Math.PI * 2);
-    ctx.fillStyle = on ? '#ffe066' : '#2b2b2b';
+    ctx.fillStyle = on ? themeColor('#ffe066', '#FFC237') : themeColor('#2b2b2b', '#CAD2D9', '#49372C');
     ctx.fill();
     ctx.restore();
     ctx.beginPath();
     ctx.arc(centerX, centerY, size * 0.27, 0, Math.PI * 2);
-    ctx.strokeStyle = on ? '#fff3b0' : '#777';
+    ctx.strokeStyle = on ? themeColor('#fff3b0', '#F59E0B') : (block?.ink ?? '#777');
     ctx.lineWidth = Math.max(1, size * 0.035);
     ctx.stroke();
   } else if (isDisplayType(component.type)) {
@@ -1528,20 +1575,23 @@ export function drawComponentPreview(ctx, rect, component, evaluation, definitio
 // 管脚形状：IN 空心圆，OUT 实心方块；形状本身表达方向，不依赖颜色。
 function drawPinShape(ctx, world, view, defOrDir, high, solidPassive = false) {
   const point = worldToScreen(world, view);
-  const color = high ? PIN_HIGH_COLOR : '#e2e2e2';
+  // Only the painted radius changes. Keep zoom thresholds and hit tests independent.
+  const light = isLightTheme();
+  const radius = light ? (view.scale < 3 ? 3 : 3.5) : PIN_RADIUS;
+  const color = high ? canvasPalette.high : themeColor('#e2e2e2', '#64748B', '#93A1A1');
   const dir = typeof defOrDir === 'string' ? defOrDir : defOrDir && defOrDir.dir;
   const passive = typeof defOrDir === 'object' && defOrDir ? Boolean(defOrDir.passive) : false;
   ctx.save();
   if (dir === 'in' || dir === 'passive' || passive) {
     ctx.beginPath();
-    ctx.arc(point.x, point.y, PIN_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = high || (passive && solidPassive) ? color : '#1b1b1b';
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = high || (passive && solidPassive) ? color : canvasPalette.background;
     ctx.fill();
     ctx.strokeStyle = color;
-    ctx.lineWidth = PIN_STROKE_WIDTH;
+    ctx.lineWidth = light ? 1.5 : PIN_STROKE_WIDTH;
     ctx.stroke();
   } else {
-    const half = PIN_RADIUS;
+    const half = radius;
     ctx.fillStyle = color;
     ctx.fillRect(point.x - half, point.y - half, half * 2, half * 2);
   }
@@ -1620,7 +1670,7 @@ function pinDisplaySide(component, def, world, bounds) {
 function drawPinLabel(ctx, entry) {
   const layout = entry.layout;
   ctx.save();
-  ctx.fillStyle = '#b9cbd5';
+  ctx.fillStyle = themeColor('#b9cbd5', '#4D6070');
   ctx.font = PIN_LABEL_FONT;
   ctx.translate(layout.x, layout.y);
   ctx.rotate(layout.angle);
@@ -1737,9 +1787,9 @@ function drawPreviewPinValue(ctx, point, side, bit) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 2;
-  ctx.strokeStyle = '#252c33';
+  ctx.strokeStyle = themeColor('#252c33', '#FFFFFF');
   ctx.strokeText(value, x, y);
-  ctx.fillStyle = bit === 1 ? PIN_HIGH_COLOR : '#e2e2e2';
+  ctx.fillStyle = bit === 1 ? canvasPalette.high : themeColor('#e2e2e2', '#64748B', '#93A1A1');
   ctx.fillText(value, x, y);
   ctx.restore();
 }
@@ -1752,7 +1802,7 @@ function drawPinHover(ctx, view, pin) {
   ctx.save();
   ctx.beginPath();
   ctx.arc(point.x, point.y, 9, 0, Math.PI * 2);
-  ctx.strokeStyle = PREVIEW;
+  ctx.strokeStyle = canvasPalette.preview;
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.restore();
@@ -1941,7 +1991,7 @@ export function layoutPortAnnotations(annotations, view, ctx) {
       dx: normal.x,
       dy: normal.y,
       text,
-      color: annotation.direction === 'in' ? '#7fd1ff' : '#ffd166',
+      color: annotation.direction === 'in' ? canvasPalette.preview : canvasPalette.high,
       ringRadius: PORT_RING_RADIUS,
       leadDist,
       badgeWidth,
@@ -2004,13 +2054,13 @@ export function hitPortAnnotationLabel(annotations, view, screen, ctx) {
 }
 
 function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected, high) {
-  const activeColor = selected ? ACCENT : layout.color;
+  const activeColor = selected ? canvasPalette.accent : layout.color;
   ctx.save();
   if (emphasized) {
     ctx.shadowColor = activeColor;
     ctx.shadowBlur = 10;
   } else if (high) {
-    ctx.shadowColor = PIN_HIGH_COLOR;
+    ctx.shadowColor = canvasPalette.high;
     ctx.shadowBlur = 6;
   }
   ctx.beginPath();
@@ -2020,7 +2070,7 @@ function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected, hi
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(layout.point.x, layout.point.y, 2, 0, Math.PI * 2);
-  ctx.fillStyle = selected ? ACCENT : high ? PIN_HIGH_COLOR : layout.color;
+  ctx.fillStyle = selected ? canvasPalette.accent : high ? canvasPalette.high : layout.color;
   ctx.fill();
 
   const pts = layout.leaderPoints;
@@ -2035,7 +2085,7 @@ function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected, hi
     if (emphasized) {
       ctx.save();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(18,24,28,0.85)';
+      ctx.strokeStyle = themeColor('rgba(18,24,28,0.85)', 'rgba(255,255,255,0.95)');
       ctx.lineWidth = 4.5;
       ctx.stroke();
       ctx.restore();
@@ -2048,45 +2098,45 @@ function drawPortAnnotationAnchorAndLeader(ctx, layout, emphasized, selected, hi
 }
 
 function drawPortAnnotationBadge(ctx, layout, emphasized, selected, high) {
-  const highBorderColor = layout.annotation.direction === 'in' ? '#38b6ff' : PIN_HIGH_COLOR;
+  const highBorderColor = layout.annotation.direction === 'in' ? themeColor('#38b6ff', '#064681') : canvasPalette.high;
   ctx.save();
   if (high) {
     // 内芯缩进 2px，与外框之间留出约 1px 透明隔缝，使蓝边/黄边都清晰可见。
     const inset = 2;
-    ctx.shadowColor = selected ? ACCENT : PIN_HIGH_COLOR;
+    ctx.shadowColor = selected ? canvasPalette.accent : canvasPalette.high;
     ctx.shadowBlur = emphasized ? 10 : 8;
     roundedRectPath(ctx, layout.badgeX + inset, layout.badgeY + inset,
       Math.max(2, layout.badgeWidth - inset * 2),
       Math.max(2, layout.badgeHeight - inset * 2), 2.5);
-    ctx.fillStyle = PIN_HIGH_COLOR;
+    ctx.fillStyle = canvasPalette.high;
     ctx.fill();
     ctx.shadowBlur = 0;
     ctx.fill();
-    ctx.fillStyle = '#1b1608';
+    ctx.fillStyle = themeColor('#1b1608', '#FFFFFF');
     ctx.textAlign = 'center';
     ctx.fillText(layout.text, layout.badgeCenterX, layout.badgeCenterY + 0.5);
     roundedRectPath(ctx, layout.badgeX, layout.badgeY,
       layout.badgeWidth, layout.badgeHeight, 4);
-    ctx.strokeStyle = selected ? '#fff4cc' : highBorderColor;
+    ctx.strokeStyle = selected ? themeColor('#fff4cc', '#603B00') : highBorderColor;
     ctx.lineWidth = emphasized ? 2 : 1.5;
     ctx.stroke();
     ctx.restore();
     return;
   }
   if (emphasized) {
-    ctx.shadowColor = selected ? ACCENT : layout.color;
+    ctx.shadowColor = selected ? canvasPalette.accent : layout.color;
     ctx.shadowBlur = 10;
   }
   roundedRectPath(ctx, layout.badgeX, layout.badgeY,
     layout.badgeWidth, layout.badgeHeight, 4);
   ctx.fillStyle = selected
-    ? 'rgba(80,66,30,0.96)'
-    : emphasized ? 'rgba(26,36,44,0.98)' : 'rgba(18,24,28,0.92)';
+    ? themeColor('rgba(80,66,30,0.96)', '#FFF4CC')
+    : emphasized ? themeColor('rgba(26,36,44,0.98)', '#FFFFFF') : themeColor('rgba(18,24,28,0.92)', '#F8FAFC');
   ctx.fill();
-  ctx.strokeStyle = selected ? ACCENT : layout.color;
+  ctx.strokeStyle = selected ? canvasPalette.accent : layout.color;
   ctx.lineWidth = emphasized ? 2 : 1;
   ctx.stroke();
-  ctx.fillStyle = selected ? '#fff1c1' : layout.color;
+  ctx.fillStyle = selected ? themeColor('#fff1c1', '#704400') : layout.color;
   ctx.textAlign = 'center';
   ctx.fillText(layout.text, layout.badgeCenterX, layout.badgeCenterY + 0.5);
   ctx.restore();
@@ -2161,7 +2211,7 @@ function drawSaveErrorHighlight(ctx, state, view, errorHighlight, wireBridges, v
   const bandWidth = Math.max(2, Math.min(4.5, scale * 1.1));
   const bandOffset = WIRE_GRID / 2 + bandWidth / (2 * scale);
   const haloColor = 'rgba(255, 77, 94, 0.35)';
-  const coreColor = '#ff4d5e';
+  const coreColor = themeColor('#ff4d5e', '#BF182D');
 
   const ordinary = [];
   const bands = [];
@@ -2212,7 +2262,7 @@ function drawSaveErrorHighlight(ctx, state, view, errorHighlight, wireBridges, v
         ctx.fill();
         ctx.beginPath();
         ctx.arc(screen.x, screen.y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#0f1318';
+        ctx.fillStyle = themeColor('#0f1318', '#FFFFFF');
         ctx.fill();
         ctx.strokeStyle = coreColor;
         ctx.lineWidth = 2;
@@ -2237,7 +2287,7 @@ function drawSaveErrorPins(ctx, view, errorHighlight, viewport) {
     ctx.fill();
     ctx.beginPath();
     ctx.arc(screen.x, screen.y, 6.5, 0, Math.PI * 2);
-    ctx.strokeStyle = '#ff4d5e';
+    ctx.strokeStyle = themeColor('#ff4d5e', '#BF182D');
     ctx.lineWidth = 2;
     ctx.stroke();
   }
@@ -2282,10 +2332,10 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
       drawBandSelectionStroke(ctx, view, geometry, color, lineWidth, offset);
     }
   }
-  drawLayer(WIRE_SELECTION_COLOR, 6);
-  drawBandLayer(WIRE_SELECTION_COLOR, bandCyanWidth, bandCyanOffset);
-  drawLayer('#1b1b1b', 2);
-  drawBandLayer('#1b1b1b', bandGapWidth, bandGapOffset);
+  drawLayer(canvasPalette.wireSelection, 6);
+  drawBandLayer(canvasPalette.wireSelection, bandCyanWidth, bandCyanOffset);
+  drawLayer(canvasPalette.background, 2);
+  drawBandLayer(canvasPalette.background, bandGapWidth, bandGapOffset);
 }
 
 function drawOscillatingComponents(ctx, state, view, highlight, pulse, definitions) {
@@ -2320,11 +2370,18 @@ function drawComponentSelection(ctx, state, view, selection, definitionOptions =
     }
     const rect = componentScreenBounds(component, view, { definitions: definitionOptions.definitions });
     ctx.save();
-    ctx.strokeStyle = ACCENT;
+    ctx.strokeStyle = canvasPalette.accent;
     ctx.lineWidth = 3;
-    ctx.shadowColor = ACCENT;
+    ctx.shadowColor = canvasPalette.accent;
     ctx.shadowBlur = 8;
-    ctx.strokeRect(rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2);
+    if (currentTheme() !== 'dark') {
+      roundedRectPath(ctx, rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2,
+        blockPalette(currentTheme()) ? blockRadius(currentTheme(), Math.min(rect.width, rect.height)) + 1
+          : Math.min(9, Math.min(rect.width, rect.height) * 0.19 + 1));
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2);
+    }
     ctx.restore();
   }
 }
@@ -2336,9 +2393,9 @@ function drawGhost(ctx, view, ghost, definitionOptions = {}) {
   const rect = componentScreenBounds(ghost, view, { definitions: definitionOptions.definitions });
   ctx.save();
   ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = PREVIEW;
+  ctx.strokeStyle = canvasPalette.preview;
   ctx.lineWidth = 1.5;
-  ctx.fillStyle = 'rgba(127,209,255,0.08)';
+  ctx.fillStyle = themeColor('rgba(127,209,255,0.08)', 'rgba(25,118,185,0.08)');
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   ctx.restore();
@@ -2351,12 +2408,12 @@ function drawHover(ctx, view, anchor) {
   const point = worldToScreen(anchor, view);
   ctx.beginPath();
   ctx.arc(point.x, point.y, 6, 0, Math.PI * 2);
-  ctx.strokeStyle = PREVIEW;
+  ctx.strokeStyle = canvasPalette.preview;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(point.x, point.y, 1.8, 0, Math.PI * 2);
-  ctx.fillStyle = PREVIEW;
+  ctx.fillStyle = canvasPalette.preview;
   ctx.fill();
 }
 
@@ -2371,9 +2428,9 @@ function drawEndpointHover(ctx, view, endpoint) {
   ctx.save();
   ctx.beginPath();
   ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(127,209,255,0.18)';
+  ctx.fillStyle = themeColor('rgba(127,209,255,0.18)', 'rgba(25,118,185,0.18)');
   ctx.fill();
-  ctx.strokeStyle = PREVIEW;
+  ctx.strokeStyle = canvasPalette.preview;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.restore();
@@ -2386,12 +2443,12 @@ function drawWireStart(ctx, view, point) {
   const screen = worldToScreen(point, view);
   ctx.beginPath();
   ctx.arc(screen.x, screen.y, 8, 0, Math.PI * 2);
-  ctx.strokeStyle = PREVIEW;
+  ctx.strokeStyle = canvasPalette.preview;
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(screen.x, screen.y, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = PREVIEW;
+  ctx.fillStyle = canvasPalette.preview;
   ctx.fill();
 }
 
@@ -2399,11 +2456,11 @@ function drawRubber(ctx, view, rubber) {
   if (!rubber || !rubber.points || rubber.points.length < 2) {
     return;
   }
-  let color = '#8a8a8a';
+  let color = themeColor('#8a8a8a', '#68737D');
   if (rubber.status === 'valid') {
-    color = WIRE_COLOR;
+    color = canvasPalette.wire;
   } else if (rubber.status === 'invalid') {
-    color = '#ff6b6b';
+    color = canvasPalette.error;
   }
   strokePolyline(ctx, rubber.points, view, color, 2, [8, 6]);
 }
@@ -2418,16 +2475,16 @@ function drawWireDrag(ctx, view, drag) {
     if (cells) {
       ctx.save();
       ctx.globalAlpha = 0.55;
-      drawBandWire(ctx, view, cells, WIRE_COLOR, drag);
+      drawBandWire(ctx, view, cells, canvasPalette.wire, drag);
       ctx.restore();
       return;
     }
   }
-  let color = PREVIEW;
+  let color = canvasPalette.preview;
   if (drag.status === 'invalid') {
-    color = '#ff6b6b';
+    color = canvasPalette.error;
   } else if (drag.status === 'free') {
-    color = '#8a8a8a';
+    color = themeColor('#8a8a8a', '#68737D');
   }
   strokePolyline(ctx, drag.points, view, color, 2, [8, 6]);
   for (const branch of drag.branches || []) {
@@ -2440,12 +2497,12 @@ function drawPreview(ctx, view, preview) {
     return;
   }
   if (preview.points.length === 1) {
-    solidDot(ctx, preview.points[0], view, PREVIEW, 3);
+    solidDot(ctx, preview.points[0], view, canvasPalette.preview, 3);
     return;
   }
-  strokePolyline(ctx, preview.points, view, PREVIEW, 2, [8, 6]);
-  solidDot(ctx, preview.points[0], view, PREVIEW, 3);
-  solidDot(ctx, preview.points[preview.points.length - 1], view, PREVIEW, 3);
+  strokePolyline(ctx, preview.points, view, canvasPalette.preview, 2, [8, 6]);
+  solidDot(ctx, preview.points[0], view, canvasPalette.preview, 3);
+  solidDot(ctx, preview.points[preview.points.length - 1], view, canvasPalette.preview, 3);
 }
 
 // 框选矩形（屏幕坐标）：半透明填充 + 虚线边。
@@ -2464,9 +2521,9 @@ function drawMarquee(ctx, marquee) {
     ? 'rgba(255, 107, 107, 0.08)'
     : copying
       ? 'rgba(255, 209, 102, 0.10)'
-      : 'rgba(127, 209, 255, 0.08)';
+      : themeColor('rgba(127, 209, 255, 0.08)', 'rgba(25,118,185,0.08)');
   ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = deleting ? '#ff6b6b' : copying ? ACCENT : PREVIEW;
+  ctx.strokeStyle = deleting ? canvasPalette.error : copying ? canvasPalette.accent : canvasPalette.preview;
   ctx.lineWidth = 1;
   ctx.setLineDash([5, 4]);
   ctx.strokeRect(x, y, width, height);
@@ -2482,7 +2539,7 @@ function drawGroupDrag(ctx, view, groupDrag, definitionOptions = {}) {
     drawGhost(ctx, view, ghost, { definitions: definitionOptions.definitions });
   }
   for (const wire of groupDrag.wires || []) {
-    strokePolyline(ctx, wire.points, view, PREVIEW, 2, [5, 4]);
+    strokePolyline(ctx, wire.points, view, canvasPalette.preview, 2, [5, 4]);
   }
   for (const frame of groupDrag.frames || []) {
     drawFramePreview(ctx, view, frame);
@@ -2494,10 +2551,10 @@ function drawCopyGhost(ctx, view, ghost, definitionOptions = {}) {
   if (!ghost) {
     return;
   }
-  const color = ghost.status === 'invalid' ? '#ff6b6b' : PREVIEW;
+  const color = ghost.status === 'invalid' ? canvasPalette.error : canvasPalette.preview;
   const fill = ghost.status === 'invalid'
     ? 'rgba(255, 107, 107, 0.08)'
-    : 'rgba(127, 209, 255, 0.08)';
+    : themeColor('rgba(127, 209, 255, 0.08)', 'rgba(25,118,185,0.08)');
   for (const component of ghost.components || []) {
     const rect = componentScreenBounds(component, view, { definitions: definitionOptions.definitions });
     ctx.save();
@@ -2640,9 +2697,9 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
   const rect = geometry.rect;
   const scale = view.scale;
   ctx.save();
-  ctx.fillStyle = '#252c33';
+  ctx.fillStyle = themeColor('#252c33', '#E7EFF5');
   ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-  ctx.strokeStyle = '#6c8a9c';
+  ctx.strokeStyle = themeColor('#6c8a9c', '#466379');
   ctx.lineWidth = 1;
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
 
@@ -2651,7 +2708,7 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
   const stepX = CELL * scale;
   const stepY = CELL * scale;
   if (stepX >= 4 || stepY >= 4) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = themeColor('rgba(255,255,255,0.08)', 'rgba(44,57,78,0.16)');
     ctx.beginPath();
     if (stepX >= 4) {
       for (let col = 1; col < cols; col += 1) {
@@ -2687,8 +2744,8 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
       ctx.beginPath();
       ctx.arc(slot.point.x, slot.point.y, 2.5, 0, Math.PI * 2);
       ctx.fillStyle = active
-        ? 'rgba(185,211,226,0.85)'
-        : 'rgba(185,211,226,0.45)';
+        ? themeColor('rgba(185,211,226,0.85)', '#49627A')
+        : themeColor('rgba(185,211,226,0.45)', '#71879B');
       ctx.fill();
     }
     const target = dropState && dropState.target;
@@ -2697,7 +2754,7 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
         return item.side === target.side && item.slot === target.slot;
       });
       if (slot) {
-        const color = target.valid ? ACCENT : '#ff6b6b';
+        const color = target.valid ? canvasPalette.accent : canvasPalette.error;
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.5;
@@ -2717,9 +2774,9 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
     if (selectedPin) {
       const point = worldToScreen(pinWorld(component, selectedPin.id, definitions), view);
       ctx.save();
-      ctx.strokeStyle = ACCENT;
+      ctx.strokeStyle = canvasPalette.accent;
       ctx.lineWidth = 3;
-      ctx.shadowColor = ACCENT;
+      ctx.shadowColor = canvasPalette.accent;
       ctx.shadowBlur = 10;
       ctx.beginPath();
       ctx.arc(point.x, point.y, 7, 0, Math.PI * 2);
@@ -2738,7 +2795,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
   const pulse = oscillationPulse(overlay.oscillationTimeMs, overlay.reducedMotion);
   ctx.save();
-  ctx.fillStyle = '#1b1b1b';
+  ctx.fillStyle = canvasPalette.background;
   ctx.fillRect(0, 0, width, height);
 
   const viewport = viewportWorldBounds(view, width, height);
@@ -2754,8 +2811,9 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   }
 
   function wireColor(wireId) {
-    if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return PIN_HIGH_COLOR;
-    return overlay.showNetColors && netColorOfWire(state, wireId) || WIRE_COLOR;
+    if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return canvasPalette.high;
+    const annotation = overlay.showNetColors && netColorOfWire(state, wireId);
+    return annotation ? themeColor(annotation, lightNetColors[annotation] || annotation) : canvasPalette.wire;
   }
   const defs = (ui || {}).definitions;
   const insertedPlugIds = new Set();
@@ -2842,6 +2900,25 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   }
   drawSaveErrorPins(ctx, view, overlay.saveErrorHighlight, viewport);
   drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId, floatingValues);
+  if (overlay.visibleInstanceIds?.size) {
+    ctx.save();
+    const size = Math.max(10, 3 * view.scale);
+    ctx.font = `${size}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (const id of overlay.visibleInstanceIds) {
+      const component = state.components[id];
+      if (!component) continue;
+      const bounds = componentBounds(component, defs);
+      const { x, y } = worldToScreen({ x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h }, view);
+      const width = ctx.measureText(id).width;
+      ctx.fillStyle = themeColor('#17212b', '#D8EEFC');
+      ctx.fillRect(x - width / 2 - 3, y + 3, width + 6, size + 4);
+      ctx.fillStyle = themeColor('#bceaff', '#10436A');
+      ctx.fillText(id, x, y + 5);
+    }
+    ctx.restore();
+  }
   drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 
   drawGhost(ctx, view, overlay.dragGhost, { definitions: (ui || {}).definitions });

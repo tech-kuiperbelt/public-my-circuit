@@ -1195,13 +1195,11 @@ export function createSessionController(options = {}) {
   function updateDefinitionMetadata(definitionId, metadata) {
     const current = library.definitions[definitionId];
     if (!current) return { ok: false, reason: 'NOT_FOUND' };
-    return mutateLibraryOperation('update-metadata', {
-      id: definitionId,
-      name: metadata && metadata.name,
-      icon: metadata && metadata.icon !== undefined ? metadata.icon : null,
-      iconBadge: metadata && metadata.iconBadge !== undefined ? metadata.iconBadge : null,
-      ...(metadata && Object.hasOwn(metadata, 'operationPanel') ? { operationPanel: metadata.operationPanel } : {})
-    });
+    const payload = { id: definitionId };
+    for (const key of ['name', 'icon', 'iconBadge', 'operationPanel', 'description']) {
+      if (metadata && Object.hasOwn(metadata, key)) payload[key] = metadata[key];
+    }
+    return mutateLibraryOperation('update-metadata', payload);
   }
 
   function deleteDefinition(id) {

@@ -85,7 +85,7 @@ export function createOperationPanelEditor({ app, onChange }) {
     for (const [componentId, cell] of itemElements) {
       const active = selected.has(componentId);
       cell.dataset.selected = active ? 'true' : 'false';
-      cell.style.boxShadow = active ? 'inset 0 0 0 2px #ffd166' : 'none';
+      cell.style.boxShadow = active ? 'inset 0 0 0 2px var(--ui-accent-text, #ffd166)' : 'none';
       cell.style.backgroundColor = active ? 'rgba(255,209,102,0.12)' : 'transparent';
     }
   }
@@ -202,7 +202,7 @@ export function createOperationPanelEditor({ app, onChange }) {
           position: 'absolute', top: '2px', right: '2px', zIndex: '2',
           width: '22px', height: '22px', padding: '0', lineHeight: '20px',
           border: '1px solid #647587', borderRadius: '4px',
-          background: 'rgba(25,35,45,0.9)', color: '#e1eaf1',
+          background: 'var(--ui-panel, rgba(25,35,45,0.9))', color: 'var(--ui-text, #e1eaf1)',
           cursor: 'pointer', font: '14px sans-serif'
         });
         rotate.addEventListener('pointerdown', event => event.stopPropagation());
@@ -214,7 +214,7 @@ export function createOperationPanelEditor({ app, onChange }) {
         });
         cell.append(rotate);
       }
-      cell.addEventListener('focus', () => { cell.style.outline = '2px solid #ffd166'; });
+      cell.addEventListener('focus', () => { cell.style.outline = '2px solid var(--ui-accent-text, #ffd166)'; });
       cell.addEventListener('blur', () => { cell.style.outline = 'none'; });
       cell.addEventListener('click', event => {
         if (event.target.closest?.('.operation-panel-rotate')) return;

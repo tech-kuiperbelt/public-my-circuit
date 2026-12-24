@@ -627,6 +627,7 @@ export function resolveDraftSaveErrorTarget(draft, result) {
 export function captureDraftBaseline(draft) {
   return {
     name: draft.name,
+    description: draft.description || '',
     icon: draft.icon || null,
     iconBadge: draft.iconBadge || null,
     rows: draft.rows,
@@ -651,6 +652,7 @@ export function draftHasChanges(draft, currentName = draft && draft.name) {
   if (!canEditDraftMetadata(draft) || !draft.baseline) return false;
   const baseline = draft.baseline;
   return currentName !== baseline.name ||
+    (draft.description || '') !== (baseline.description || '') ||
     (draft.icon || null) !== (baseline.icon || null) ||
     (draft.iconBadge || null) !== (baseline.iconBadge || null) ||
     draft.rows !== baseline.rows || draft.cols !== baseline.cols ||
@@ -664,6 +666,7 @@ export function createDraftDefinitionCandidate(draft, id, name, initialEvaluatio
   return {
     id,
     name,
+    ...(draft.description ? { description: draft.description } : {}),
     icon: draft.icon || null,
     iconBadge: draft.icon ? (draft.iconBadge || null) : null,
     circuit: cloneValue(draft.state),

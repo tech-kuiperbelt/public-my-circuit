@@ -218,12 +218,26 @@ CLR 为 1 时立即清空全部 256 字节。恢复为 0 后，等下一次写�
   }
 };
 
-export function componentHelpItem(app, type) {
+export function componentHelpItem(app, type, definitionId) {
+  if (type === 'CUSTOM' && definitionId) {
+    const definition = app.getDefinitions().definitions[definitionId];
+    if (!definition?.description?.trim()) return null;
+    return { label: '使用说明…', onSelect: () => app.openComponentHelp(type, definition) };
+  }
   if (!Object.hasOwn(guides, type)) return null;
   return { label: '使用说明…', onSelect: () => app.openComponentHelp(type) };
 }
 
-export function showComponentHelp(dialog, type) {
+export function showComponentHelp(dialog, type, definition) {
+  if (type === 'CUSTOM' && definition?.description?.trim()) {
+    return dialog.confirm({
+      title: definition.name + ' · 使用说明',
+      message: definition.description,
+      markdown: true,
+      hideCancel: true,
+      confirmLabel: '关闭'
+    });
+  }
   if (!Object.hasOwn(guides, type)) return;
   return dialog.confirm({ ...guides[type], hideCancel: true, confirmLabel: '关闭' });
 }

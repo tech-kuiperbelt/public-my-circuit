@@ -12,19 +12,19 @@ export const OPERATION_PANEL_SCALE = CELL / WIRE_GRID;
 export const OPERATION_PANEL_SLOT = CELL * OPERATION_PANEL_SCALE;
 export const OPERATION_PANEL_LABEL_WIDTH = 120;
 export const OPERATION_PANEL_LABEL_FONT = `${OBJECT_LABEL_FONT_SIZE * OPERATION_PANEL_SCALE}px sans-serif`;
-export const OPERATION_PANEL_LABEL_COLOR = '#dce7ee';
+export const OPERATION_PANEL_LABEL_COLOR = 'var(--ui-text, #dce7ee)';
 
 const MAJOR_GRID = CELL * OPERATION_PANEL_SCALE;
 const MINOR_GRID = WIRE_GRID * OPERATION_PANEL_SCALE;
 
 // 与主画布 gridLines 使用同一颜色和世界间距；label 列不铺网格。
 export function applyOperationPanelGrid(element) {
-  element.style.backgroundColor = '#1b1b1b';
+  element.style.backgroundColor = 'var(--ui-canvas, #1b1b1b)';
   element.style.backgroundImage = [
-    'linear-gradient(to right, rgba(255,255,255,0.11) 1px, transparent 1px)',
-    'linear-gradient(to bottom, rgba(255,255,255,0.11) 1px, transparent 1px)',
-    'linear-gradient(to right, rgba(255,255,255,0.045) 1px, transparent 1px)',
-    'linear-gradient(to bottom, rgba(255,255,255,0.045) 1px, transparent 1px)'
+    'linear-gradient(to right, var(--ui-border, rgba(255,255,255,0.11)) 1px, transparent 1px)',
+    'linear-gradient(to bottom, var(--ui-border, rgba(255,255,255,0.11)) 1px, transparent 1px)',
+    'linear-gradient(to right, var(--ui-control, rgba(255,255,255,0.045)) 1px, transparent 1px)',
+    'linear-gradient(to bottom, var(--ui-control, rgba(255,255,255,0.045)) 1px, transparent 1px)'
   ].join(', ');
   element.style.backgroundSize = [
     `${MAJOR_GRID}px ${MAJOR_GRID}px`,

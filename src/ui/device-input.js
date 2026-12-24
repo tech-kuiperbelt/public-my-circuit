@@ -244,7 +244,7 @@ export function attachDevices(app,canvas,toast) {
       return;
     }
     const element=document.createElement('div');
-    element.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:6%;padding:10px;background:#192534;border:1px solid #65778b;border-radius:10px;z-index:2000';
+    element.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:6%;padding:10px;background:var(--ui-panel, #192534);border:1px solid #65778b;border-radius:10px;z-index:2000';
     const header=document.createElement('div');
     header.className='device-window-header';
     const title=document.createElement('span');

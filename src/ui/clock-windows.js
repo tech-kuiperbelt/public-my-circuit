@@ -2,15 +2,15 @@ import { CLOCK_MAX_RUN_CYCLES } from '../core/entities.js';
 
 const STYLE = `
 .clock-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
-.clock-window{position:absolute;pointer-events:auto;width:248px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:#19232d;color:#e1eaf1;border:1px solid #586674;border-radius:8px;box-shadow:0 8px 30px #0008;font:14px sans-serif}
+.clock-window{position:absolute;pointer-events:auto;width:248px;max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto;background:var(--ui-panel, #19232d);color:var(--ui-text, #e1eaf1);border:1px solid var(--ui-edge, #586674);border-radius:8px;box-shadow:0 8px 30px var(--ui-shadow, #0008);font:14px sans-serif}
 .clock-window header,.clock-window label,.clock-window div,.clock-window footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 14px}
-.clock-window header{padding:8px 12px;background:#293746;cursor:move;touch-action:none;user-select:none;margin-bottom:6px}
+.clock-window header{padding:8px 12px;background:var(--ui-control, #293746);cursor:move;touch-action:none;user-select:none;margin-bottom:6px}
 .clock-window strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.clock-window input,.clock-window button{font:inherit;color:inherit;border-radius:5px;border:1px solid #586674;background:#293746}
-.clock-window input{width:106px;padding:5px 6px;text-align:right;background:#101820}
+.clock-window input,.clock-window button{font:inherit;color:inherit;border-radius:5px;border:1px solid var(--ui-edge, #586674);background:var(--ui-control, #293746)}
+.clock-window input{width:106px;padding:5px 6px;text-align:right;background:var(--ui-panel, #101820)}
 .clock-window input::-webkit-inner-spin-button{margin-left:10px}
-.clock-window input:invalid{border-color:#f7be80}
-.clock-window output{color:#d2e6ff;font:bold 15px monospace}
+.clock-window input:invalid{border-color:var(--ui-accent-text, #f7be80)}
+.clock-window output{color:var(--ui-link, #d2e6ff);font:bold 15px monospace}
 .clock-window footer{padding:8px 14px 14px}
 .clock-window button{cursor:pointer;flex:1;padding:6px}
 .clock-window button:hover:enabled{filter:brightness(1.25)}
@@ -18,10 +18,10 @@ const STYLE = `
 .clock-window .clock-modes{gap:0}
 .clock-modes button:first-child{border-radius:5px 0 0 5px}
 .clock-modes button:last-child{border-radius:0 5px 5px 0}
-.clock-modes button[aria-pressed=true]{background:#295579;border-color:#76b6ec;color:white}
+.clock-modes button[aria-pressed=true]{background:#295579;border-color:var(--ui-focus, #76b6ec);color:white}
 .clock-window .clock-run{background:#226854;border-color:#459f81;color:white}
 .clock-window :disabled{opacity:.55;cursor:default}
-.clock-window small{display:block;color:#f7be80;padding:0 14px 6px}
+.clock-window small{display:block;color:var(--ui-accent-text, #f7be80);padding:0 14px 6px}
 .clock-window small:empty{display:none}
 `;
 

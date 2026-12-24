@@ -132,6 +132,7 @@ export function createController(context) {
     const draft = {
       history: createEditHistory(10),
       definitionId: editingId,
+      description: library.definitions[editingId]?.description || '',
       name,
       icon,
       iconBadge,
@@ -256,6 +257,7 @@ export function createController(context) {
     draft.rows = definition.size && definition.size.rows ? definition.size.rows : 1;
     draft.cols = definition.size && definition.size.cols ? definition.size.cols : 1;
     draft.name = definition.name || '';
+    draft.description = definition.description || '';
     draft.icon = definition.icon || null;
     draft.iconBadge = definition.icon ? (definition.iconBadge || null) : null;
     draft.operationPanel = definition.operationPanel ? cloneValue(definition.operationPanel) : undefined;
@@ -364,6 +366,7 @@ export function createController(context) {
     const nextDraft = {
       history: createEditHistory(10),
       definitionId: null,
+      description: draft.description || '',
       name,
       icon,
       iconBadge,
@@ -627,6 +630,7 @@ export function createController(context) {
       try {
         const result = await context.session.updateDefinitionMetadata(draft.definitionId, {
           name,
+          description: draft.description || '',
           operationPanel: draft.operationPanel || null,
           icon: draft.icon || null,
           iconBadge: draft.icon ? (draft.iconBadge || null) : null
