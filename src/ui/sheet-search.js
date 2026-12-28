@@ -1,7 +1,7 @@
 // 图纸搜索纯逻辑：按全部 / Label / ID 搜索当前图纸上的元件、管脚、导线、悬空端点和分组框。
 import { componentBounds, componentPins, pinWorld } from '../core/geometry.js';
 
-export const SEARCH_MODES = Object.freeze(['all', 'label', 'id']);
+export const SEARCH_MODES = Object.freeze(['all', 'label', 'pin', 'id']);
 export const SEARCH_FLASH_DURATION_MS = 900;
 export const SEARCH_FLASH_CYCLES = 3;
 
@@ -62,6 +62,7 @@ export function searchSheet(state, query, mode = 'all', definitions = {}, option
 
   const matchId = normalizedMode === 'all' || normalizedMode === 'id';
   const matchLabel = normalizedMode === 'all' || normalizedMode === 'label';
+  const matchPin = normalizedMode === 'all' || normalizedMode === 'pin';
   const results = [];
 
   for (const component of Object.values(state.components || {})) {
@@ -83,7 +84,7 @@ export function searchSheet(state, query, mode = 'all', definitions = {}, option
         rank: bestRank(labelRank, idRank)
       });
     }
-    if (matchLabel) {
+    if (matchPin) {
       const pins = componentPins(component, definitions) || [];
       for (const pin of pins) {
         if (!pin || typeof pin.id !== 'string') continue;
@@ -98,7 +99,7 @@ export function searchSheet(state, query, mode = 'all', definitions = {}, option
           pinId: pin.id,
           label: pinName,
           subtitle: subtitle ? `${component.id} · ${subtitle}` : component.id,
-          matchedBy: ['label'],
+          matchedBy: ['pin'],
           rank: pinRank
         });
       }
@@ -110,10 +111,10 @@ export function searchSheet(state, query, mode = 'all', definitions = {}, option
     if (!port || typeof port.id !== 'string') continue;
     const name = typeof port.name === 'string' ? port.name.trim() : '';
     const idRank = matchId ? matchRank(port.id, needle) : -1;
-    const labelRank = matchLabel && name ? matchRank(name, needle) : -1;
-    if (idRank === -1 && labelRank === -1) continue;
+    const pinRank = matchPin && name ? matchRank(name, needle) : -1;
+    if (idRank === -1 && pinRank === -1) continue;
     const matchedBy = [];
-    if (labelRank !== -1) matchedBy.push('label');
+    if (pinRank !== -1) matchedBy.push('pin');
     if (idRank !== -1) matchedBy.push('id');
     const dirLabel = port.direction === 'in' ? 'IN' : 'OUT';
     results.push({
@@ -123,7 +124,7 @@ export function searchSheet(state, query, mode = 'all', definitions = {}, option
       subtitle: `${dirLabel} · ${port.id}`,
       point: port.point ? { x: port.point.x, y: port.point.y } : null,
       matchedBy,
-      rank: bestRank(labelRank, idRank)
+      rank: bestRank(pinRank, idRank)
     });
   }
 

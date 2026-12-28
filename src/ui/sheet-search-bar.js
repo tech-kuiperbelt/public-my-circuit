@@ -13,8 +13,9 @@ const KIND_LABELS = Object.freeze({
 });
 
 const MODE_PLACEHOLDERS = Object.freeze({
-  all: '搜索 Label 或 ID…',
+  all: '搜索 Label、管脚或 ID…',
   label: '搜索 Label…',
+  pin: '搜索管脚…',
   id: '搜索 ID…'
 });
 
