@@ -235,7 +235,7 @@ function romExportFilename(titleText, id) {
   return `rom-${base}.txt`;
 }
 
-export function createRomWindows({ onChange }) {
+export function createRomWindows({ onChange, onWindowStateChange } = {}) {
   const layer = document.createElement('div');
   layer.className = 'rom-windows';
   const style = document.createElement('style');
@@ -342,6 +342,7 @@ export function createRomWindows({ onChange }) {
     if (selecting?.win === win) selecting = null;
     windows.delete(id);
     win.element.remove();
+    onWindowStateChange?.();
   }
 
   function closeAll() {
@@ -449,7 +450,11 @@ function syncRowBits(row, byte) {
   function open(id, point) {
     const existing = windows.get(id);
     if (existing) {
-      existing.element.style.zIndex = String(++order);
+      if (existing.z !== order) {
+        existing.z = ++order;
+        existing.element.style.zIndex = String(existing.z);
+        onWindowStateChange?.();
+      }
       return;
     }
 
@@ -594,7 +599,9 @@ function syncRowBits(row, byte) {
       synced: false,
       statusTimer: null,
       x: 16,
-      y: 16
+      y: 16,
+      z: 0,
+      pendingScrollTop: null
     };
     applyWinLocale(win);
 
@@ -602,14 +609,29 @@ function syncRowBits(row, byte) {
 
     element.addEventListener('pointerdown', event => {
       event.stopPropagation();
-      element.style.zIndex = String(++order);
+      if (win.z !== order) {
+        win.z = ++order;
+        element.style.zIndex = String(win.z);
+        onWindowStateChange?.();
+      }
     });
 
     find('header').addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.target.closest('button')) return;
       event.preventDefault();
-      dragging = { win, pointerId: event.pointerId, dx: event.clientX - win.x, dy: event.clientY - win.y };
+      dragging = {
+        win,
+        pointerId: event.pointerId,
+        dx: event.clientX - win.x,
+        dy: event.clientY - win.y,
+        startX: win.x,
+        startY: win.y
+      };
     });
+
+    rowsContainer.addEventListener('scroll', () => {
+      onWindowStateChange?.();
+    }, { passive: true });
 
     function copyRows() {
       const range = selectedRange(win);
@@ -853,6 +875,7 @@ function syncRowBits(row, byte) {
       if (win.follow && win.lastActiveAddr >= 0 && win.rows[win.lastActiveAddr]) {
         win.rows[win.lastActiveAddr].el.scrollIntoView({ block: 'nearest' });
       }
+      onWindowStateChange?.();
     });
 
     win.importToggleBtn.addEventListener('click', () => {
@@ -926,10 +949,16 @@ function syncRowBits(row, byte) {
 
     windows.set(id, win);
     layer.appendChild(element);
-    element.style.zIndex = String(++order);
+    win.z = ++order;
+    element.style.zIndex = String(win.z);
     const pt = point || { x: 24, y: 24 };
-    const x = pt.x + element.offsetWidth + 8 > window.innerWidth ? pt.x - element.offsetWidth - 12 : pt.x;
-    place(win, x, pt.y);
+    if (point?.exact === true) {
+      place(win, pt.x, pt.y);
+    } else {
+      const x = pt.x + element.offsetWidth + 8 > window.innerWidth ? pt.x - element.offsetWidth - 12 : pt.x;
+      place(win, x, pt.y);
+    }
+    onWindowStateChange?.();
   }
 
   function sync(state, evaluation, editable) {
@@ -994,6 +1023,13 @@ function syncRowBits(row, byte) {
         win.synced = true;
       }
 
+      if (win.pendingScrollTop !== null && win.synced) {
+        if (!win.follow) {
+          win.rowsContainer.scrollTop = win.pendingScrollTop;
+        }
+        win.pendingScrollTop = null;
+      }
+
       if (win.editable !== isEditable) {
         win.editable = isEditable;
         win.importToggleBtn.disabled = !isEditable;
@@ -1038,16 +1074,56 @@ function syncRowBits(row, byte) {
     }
   });
 
+  function finishDrag() {
+    if (!dragging) return;
+    const { win, startX, startY } = dragging;
+    dragging = null;
+    if (win.x !== startX || win.y !== startY) onWindowStateChange?.();
+  }
+
   function endDrag(event) {
-    if (dragging?.pointerId === event.pointerId) dragging = null;
+    if (dragging?.pointerId === event.pointerId) finishDrag();
     if (selecting?.pointerId === event.pointerId) selecting = null;
   }
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
-  window.addEventListener('blur', () => { dragging = null; selecting = null; });
+  window.addEventListener('blur', () => { finishDrag(); selecting = null; });
   window.addEventListener('resize', () => {
     for (const win of windows.values()) place(win, win.x, win.y);
   });
 
-  return { open, close, closeAll, sync, refreshLocale };
+  function exportState() {
+    const result = [];
+    for (const [id, win] of windows) {
+      result.push({
+        type: 'rom',
+        id,
+        x: win.x,
+        y: win.y,
+        z: win.z ?? 0,
+        follow: Boolean(win.follow),
+        scrollTop: Math.max(0, Math.round(win.rowsContainer.scrollTop || 0))
+      });
+    }
+    return result;
+  }
+
+  function restoreState(entries, state) {
+    if (!Array.isArray(entries)) return;
+    const sorted = [...entries].sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      if (state?.components?.[entry?.id]?.type !== 'ROM') continue;
+      open(entry.id, { x: entry.x, y: entry.y, exact: true });
+      const win = windows.get(entry.id);
+      if (!win) continue;
+      win.follow = entry.follow !== false;
+      win.followBtn.setAttribute('aria-pressed', String(win.follow));
+      if (Number.isFinite(entry.scrollTop) && entry.scrollTop >= 0) {
+        win.rowsContainer.scrollTop = entry.scrollTop;
+        win.pendingScrollTop = entry.scrollTop;
+      }
+    }
+  }
+
+  return { open, close, closeAll, sync, refreshLocale, exportState, restoreState };
 }

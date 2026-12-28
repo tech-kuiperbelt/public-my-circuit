@@ -747,7 +747,9 @@ export function evaluateDynamic(state, previous, limits, options) {
       const net = netId === undefined ? null : netsById.get(netId);
       if (entry.binding && entry.binding.kind === 'pin') {
         const key = entry.binding.componentId + ':' + entry.binding.pinId;
-        pinValue[key] = value;
+        if (Object.prototype.hasOwnProperty.call(pinValue, key)) {
+          pinValue[key] = value;
+        }
         const pin = net && net.pins.find(function (candidate) {
           return candidate.componentId === entry.binding.componentId &&
             candidate.pinId === entry.binding.pinId;

@@ -358,3 +358,176 @@ export function findCrossings(state) {
   }
   return out;
 }
+
+function clonePoint(point) {
+  return { x: point.x, y: point.y };
+}
+
+function isIntegerPoint(point) {
+  return Boolean(point) && Number.isInteger(point.x) && Number.isInteger(point.y);
+}
+
+// 批量规划悬空端点沿指定正交轴拉伸后的折线（纯几何，不修改入参）。
+// - 同轴拉伸：替换末点并 simplify；计算新增贴边检查段 edgePoints。
+// - 垂直拐弯：按 tip[otherAxis] 分组，单线直接拐弯；多线共线时按 step 自动 90° 阶梯展开并齐平末端。
+export function planStretchFreeEndPolylines(items, axis, delta, step = 4) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: false };
+  }
+  if (axis !== 'x' && axis !== 'y') {
+    return { ok: false };
+  }
+  if (!Number.isInteger(delta) || delta === 0) {
+    return { ok: false };
+  }
+  if (!Number.isInteger(step) || step <= 0) {
+    return { ok: false };
+  }
+
+  const otherAxis = axis === 'x' ? 'y' : 'x';
+  const results = new Array(items.length);
+  const perpendicularGroups = new Map();
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item || (item.side !== 'A' && item.side !== 'B') ||
+        !Array.isArray(item.points) || item.points.length < 2) {
+      return { ok: false };
+    }
+    for (const pt of item.points) {
+      if (!isIntegerPoint(pt)) {
+        return { ok: false };
+      }
+    }
+    const atStart = item.side === 'A';
+    const tip = atStart ? item.points[0] : item.points[item.points.length - 1];
+    const prev = atStart ? item.points[1] : item.points[item.points.length - 2];
+    if (!isOrthogonalSegment(prev, tip) || samePoint(prev, tip)) {
+      return { ok: false };
+    }
+    const dir = segmentDirection(prev, tip);
+
+    if (dir[axis] !== 0) {
+      // 同轴拉伸
+      const target = clonePoint(tip);
+      target[axis] += delta;
+      const nextRaw = item.points.map(clonePoint);
+      nextRaw[atStart ? 0 : nextRaw.length - 1] = target;
+      const nextPoints = simplify(nextRaw);
+      if (nextPoints.length < 2) {
+        return { ok: false };
+      }
+      let edgePoints;
+      if (Math.sign(delta) === dir[axis]) {
+        edgePoints = [clonePoint(tip), clonePoint(target)];
+      } else {
+        const segLen = Math.abs(tip[axis] - prev[axis]);
+        edgePoints = Math.abs(delta) <= segLen
+          ? []
+          : [clonePoint(prev), clonePoint(target)];
+      }
+      results[index] = {
+        wireId: item.wireId,
+        side: item.side,
+        points: nextPoints,
+        edgePoints
+      };
+    } else {
+      // 垂直拐弯：按 tip[otherAxis] 分组
+      const groupKey = tip[otherAxis];
+      let group = perpendicularGroups.get(groupKey);
+      if (!group) {
+        group = [];
+        perpendicularGroups.set(groupKey, group);
+      }
+      group.push({ index, item, atStart, tip, dir });
+    }
+  }
+
+  for (const group of perpendicularGroups.values()) {
+    if (group.length === 1) {
+      const { index, item, atStart, tip } = group[0];
+      const target = clonePoint(tip);
+      target[axis] += delta;
+      const base = item.points.map(clonePoint);
+      const nextRaw = atStart ? [target, ...base] : [...base, target];
+      const nextPoints = simplify(nextRaw);
+      if (nextPoints.length < 2) {
+        return { ok: false };
+      }
+      results[index] = {
+        wireId: item.wireId,
+        side: item.side,
+        points: nextPoints,
+        edgePoints: [clonePoint(tip), clonePoint(target)]
+      };
+      continue;
+    }
+
+    // 共线冲突（>= 2 条线）：自动 90° 总线阶梯展开并齐平末端
+    let frontCoord = group[0].tip[axis];
+    for (let i = 1; i < group.length; i += 1) {
+      const coord = group[i].tip[axis];
+      if (delta > 0 ? coord > frontCoord : coord < frontCoord) {
+        frontCoord = coord;
+      }
+    }
+    const targetAxisCoord = frontCoord + delta;
+
+    const sorted = group.slice().sort(function (a, b) {
+      const diff = delta > 0
+        ? b.tip[axis] - a.tip[axis]
+        : a.tip[axis] - b.tip[axis];
+      if (diff !== 0) return diff;
+      const idA = String(a.item.wireId);
+      const idB = String(b.item.wireId);
+      if (idA < idB) return -1;
+      if (idA > idB) return 1;
+      return 0;
+    });
+
+    const primaryDir = sorted[0].dir[otherAxis];
+    let primaryCount = 0;
+    let oppositeCount = 0;
+
+    for (const entry of sorted) {
+      const { index, item, atStart, tip, dir } = entry;
+      const d = dir[otherAxis];
+      let stepIndex;
+      if (d === primaryDir) {
+        stepIndex = primaryCount;
+        primaryCount += 1;
+      } else {
+        oppositeCount += 1;
+        stepIndex = oppositeCount;
+      }
+      const corner = clonePoint(tip);
+      corner[otherAxis] += d * stepIndex * step;
+      const target = clonePoint(corner);
+      target[axis] = targetAxisCoord;
+
+      const rest = atStart
+        ? item.points.slice(1).map(clonePoint)
+        : item.points.slice(0, -1).map(clonePoint);
+      const nextRaw = atStart
+        ? [target, corner, ...rest]
+        : [...rest, corner, target];
+      const nextPoints = simplify(nextRaw);
+      if (nextPoints.length < 2) {
+        return { ok: false };
+      }
+      const edgePoints = samePoint(tip, corner)
+        ? [clonePoint(tip), clonePoint(target)]
+        : [clonePoint(tip), clonePoint(corner), clonePoint(target)];
+
+      results[index] = {
+        wireId: item.wireId,
+        side: item.side,
+        points: nextPoints,
+        edgePoints
+      };
+    }
+  }
+
+  return { ok: true, items: results };
+}

@@ -36,6 +36,15 @@ export function createPreview(context) {
     revealTimer = null;
   }
 
+  function setMode(tabMode) {
+    const draft = context.app.draft;
+    if (!draft) return;
+    resetInteraction();
+    context.cancelBoardPortDrag?.();
+    updateMode(draft, tabMode || null);
+    context.app.setPortDrag(null);
+  }
+
   function toggleMode(tabMode) {
     const draft = context.app.draft;
     if (!draft) return;
@@ -355,5 +364,5 @@ export function createPreview(context) {
     );
   }
 
-  return { draftPreviewDefinition, getMode, handlePreviewDoubleClick, handlePreviewPointerCancel, handlePreviewPointerDown, handlePreviewPointerLeave, handlePreviewPointerMove, handlePreviewPointerUp, handlePreviewWheel, hitPreviewPortSlot, previewPortTarget, renderDraftPreview, resetInteraction, toggleMode };
+  return { draftPreviewDefinition, getMode, handlePreviewDoubleClick, handlePreviewPointerCancel, handlePreviewPointerDown, handlePreviewPointerLeave, handlePreviewPointerMove, handlePreviewPointerUp, handlePreviewWheel, hitPreviewPortSlot, previewPortTarget, renderDraftPreview, resetInteraction, setMode, toggleMode };
 }

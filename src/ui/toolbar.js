@@ -181,7 +181,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'UNDO', label: '后退', title: '后退（最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
   Object.freeze({ type: 'REDO', label: '前进', title: '前进', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' }),
   Object.freeze({ type: 'INSPECT', label: '查看', title: '查看内部电路（点击自定义元件打开，Esc 退出）', icon: INSPECT_ICON }),
-  Object.freeze({ type: 'SEARCH', label: '搜索', title: '按实例 ID 搜索元件', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>' }),
+  Object.freeze({ type: 'SEARCH', label: '搜索', title: '按 Label 或 ID 搜索图纸对象', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>' }),
   Object.freeze({ type: 'SETTINGS', label: '设置', title: '设置', icon: SETTINGS_ICON })
 ]);
 

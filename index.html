@@ -897,6 +897,14 @@ layout: null
     .toast.show {
       opacity: 1;
       transform: translateY(0);
+      pointer-events: auto;
+      cursor: copy;
+      user-select: none;
+    }
+    .toast.copied {
+      border-color: var(--ui-focus, #4f9bc4);
+      background: var(--ui-selected, #1f4356);
+      color: var(--ui-text, #dce8ef);
     }
 
     #pin-tooltip {
@@ -977,6 +985,14 @@ layout: null
       text-align: left;
       cursor: pointer;
     }
+    .menu-item[data-rotate]::after {
+      float: right;
+      margin-left: 10px;
+      font-size: 20px;
+      line-height: 16px;
+    }
+    .menu-item[data-rotate="left"]::after { content: "↺" / ""; }
+    .menu-item[data-rotate="right"]::after { content: "↻" / ""; }
     .menu-color-swatch { display: inline-block; width: 14px; height: 14px; margin-right: 9px; vertical-align: middle; border-radius: 3px; border: 1px solid var(--ui-border, #ffffff55); }
 
     .menu-item:disabled { color: var(--ui-muted, #999); cursor: not-allowed; }
@@ -1722,6 +1738,203 @@ layout: null
     .app-dialog-actions button.primary {
       border-color: var(--ui-focus, #4f9bc4);
       background: var(--ui-selected, #1f4356);
+    }
+    .app-dialog-actions button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    #tools .bar-item[data-type="SEARCH"] {
+      display: none;
+    }
+    #sheet-search {
+      position: fixed;
+      top: 0;
+      right: 0;
+      height: 52px;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .sheet-search-combo {
+      display: flex;
+      align-items: center;
+      height: 32px;
+      width: clamp(230px, 24vw, 320px);
+      box-sizing: border-box;
+      border: 1px solid var(--ui-border, #3c5564);
+      border-radius: 6px;
+      background: var(--ui-panel, #141a1e);
+      overflow: hidden;
+    }
+    .sheet-search-combo:focus-within {
+      border-color: var(--ui-focus, #4f9bc4);
+      box-shadow: 0 0 0 1px var(--ui-focus, #4f9bc4);
+    }
+    #sheet-search-mode {
+      flex: 0 0 auto;
+      height: 100%;
+      padding: 0 6px 0 8px;
+      border: 0;
+      border-right: 1px solid var(--ui-border, #3c5564);
+      background: var(--ui-control, #202a30);
+      color: var(--ui-text, #dce8ef);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      outline: none;
+    }
+    #sheet-search-mode option {
+      background: var(--ui-panel, #161c20);
+      color: var(--ui-text, #dce8ef);
+    }
+    .sheet-search-input-wrap {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      padding: 0 6px 0 8px;
+      box-sizing: border-box;
+    }
+    .sheet-search-icon {
+      flex: 0 0 auto;
+      width: 14px;
+      height: 14px;
+      color: var(--ui-secondary, #9fb3bf);
+      pointer-events: none;
+    }
+    #sheet-search-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--ui-text, #dce8ef);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    #sheet-search-clear {
+      flex: 0 0 auto;
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--ui-secondary, #9fb3bf);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #sheet-search-clear[hidden] {
+      display: none;
+    }
+    #sheet-search-clear:hover {
+      background: var(--ui-hover, #30404a);
+      color: var(--ui-text, #dce8ef);
+    }
+    #sheet-search-submit {
+      flex: 0 0 auto;
+      height: 32px;
+      padding: 0 12px;
+      box-sizing: border-box;
+      border: 1px solid var(--ui-focus, #4f9bc4);
+      border-radius: 6px;
+      background: var(--ui-selected, #1f4356);
+      color: var(--ui-text, #dce8ef);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    #sheet-search-submit:hover {
+      filter: brightness(1.08);
+    }
+    #sheet-search-dropdown {
+      position: absolute;
+      top: calc(100% + 2px);
+      right: 10px;
+      width: min(380px, calc(100vw - 80px));
+      padding: 8px;
+      box-sizing: border-box;
+      border: 1px solid var(--ui-border, #3c5564);
+      border-radius: 8px;
+      background: var(--ui-panel, rgba(22, 28, 32, 0.99));
+      color: var(--ui-text, #dce8ef);
+      box-shadow: 0 12px 32px var(--ui-shadow, rgba(0, 0, 0, 0.55));
+    }
+    #sheet-search-dropdown[hidden] {
+      display: none;
+    }
+    .sheet-search-status {
+      margin: 0;
+      padding: 2px 4px;
+      color: var(--ui-secondary, #9fb3bf);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .sheet-search-results {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 6px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .sheet-search-results[hidden] {
+      display: none;
+    }
+    .search-result-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--ui-text, #dce8ef);
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .search-result-item.is-active,
+    .search-result-item:hover {
+      border-color: var(--ui-focus, #4f9bc4);
+      background: var(--ui-selected, #1f4356);
+    }
+    .search-result-kind {
+      flex: 0 0 auto;
+      padding: 1px 6px;
+      border: 1px solid var(--ui-border, #4a5a64);
+      border-radius: 4px;
+      background: var(--ui-control, #26323a);
+      color: var(--ui-secondary, #9fb3bf);
+      font-size: 11px;
+    }
+    .search-result-primary {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    .search-result-meta {
+      flex: 0 0 auto;
+      color: var(--ui-secondary, #9fb3bf);
+      font-size: 12px;
+      white-space: nowrap;
     }
     #shortcut-dialog {
       width: min(800px, calc(100vw - 24px));
@@ -2596,6 +2809,25 @@ layout: null
     <div id="component-box-page" class="box-page" role="tabpanel"></div>
   </div>
   <div id="tools" aria-label="工具栏" data-i18n-aria-label="工具栏"></div>
+  <div id="sheet-search" role="search" aria-label="搜索图纸" data-i18n-aria-label="搜索图纸">
+    <div class="sheet-search-combo">
+      <select id="sheet-search-mode" aria-label="搜索模式" data-i18n-aria-label="搜索模式">
+        <option value="all" data-i18n="全部">全部</option>
+        <option value="label">Label</option>
+        <option value="id">ID</option>
+      </select>
+      <div class="sheet-search-input-wrap">
+        <svg class="sheet-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="sheet-search-input" type="text" autocomplete="off" aria-label="搜索图纸" data-i18n-aria-label="搜索图纸">
+        <button id="sheet-search-clear" type="button" aria-label="清空搜索" data-i18n-aria-label="清空搜索" hidden>×</button>
+      </div>
+    </div>
+    <button id="sheet-search-submit" type="button" data-i18n="搜索">搜索</button>
+    <div id="sheet-search-dropdown" hidden>
+      <p id="sheet-search-status" class="sheet-search-status" role="status"></p>
+      <div id="sheet-search-results" class="sheet-search-results" role="listbox" aria-label="搜索结果" data-i18n-aria-label="搜索结果" hidden></div>
+    </div>
+  </div>
   <input id="bundle-file-input" type="file" accept=".json,.mycircuit,application/json" hidden>
   <div id="placement-hint" class="placement-hint" role="status" aria-live="polite" hidden data-i18n="按住 Ctrl/Cmd 可连续放置同类型元件">按住 Ctrl/Cmd 可连续放置同类型元件</div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

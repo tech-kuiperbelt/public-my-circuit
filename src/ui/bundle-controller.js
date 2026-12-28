@@ -14,6 +14,16 @@ import { LIBRARY_SCHEMA_VERSION, SESSION_SCHEMA_VERSION } from './session-store.
 import { t } from './i18n.js';
 
 const EXPORT_SUFFIX = '.json';
+const EXPORT_SELECTION_KEY = 'my-circuit.exportDefinitionIds.v1';
+
+function loadExportSelection() {
+  try {
+    const ids = JSON.parse(globalThis.localStorage.getItem(EXPORT_SELECTION_KEY));
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? ids : null;
+  } catch {
+    return null;
+  }
+}
 
 function readFileText(file) {
   if (file && typeof file.text === 'function') {
@@ -148,6 +158,17 @@ export function createBundleController(options) {
   const toast = options.toast;
   const fileInput = options.fileInput;
   let busy = false;
+  let unsavedSelection = null;
+
+  function rememberExportSelection(ids) {
+    try {
+      globalThis.localStorage.setItem(EXPORT_SELECTION_KEY, JSON.stringify(ids));
+      unsavedSelection = null;
+    } catch {
+      // 禁用存储或超出配额时，本页仍记住最近一次导出。
+      unsavedSelection = ids;
+    }
+  }
 
   function sessionReady() {
     return Boolean(session && session.getStatus && session.getStatus().ready);
@@ -214,6 +235,7 @@ export function createBundleController(options) {
     const defaultFilename = timestampName();
     const exportDefinitions = createBundleDefinitionSelection({
       mode: 'export',
+      initialIds: unsavedSelection ?? loadExportSelection(),
       definitions,
       resolveSelection: (drawing, definitionIds) =>
         previewExportDefinitionScope(drawing ? state : null, library, definitionIds)
@@ -232,7 +254,7 @@ export function createBundleController(options) {
           id: 'definitions',
           label: t('自定义元件'),
           description: definitionCount > 0 ? t('共 {count} 个定义', { count: definitionCount }) : t('当前没有自定义元件'),
-          checked: definitionCount > 0,
+          checked: exportDefinitions.getSelectedIds().length > 0,
           disabled: definitionCount === 0
         }
       ],
@@ -246,11 +268,13 @@ export function createBundleController(options) {
     }
     const { selected, value } = selection;
     const includeDrawing = selected.indexOf('drawing') !== -1;
+    // 只记显式选择，自动依赖由当前主图纸和元件引用重新计算。
+    const definitionIds = exportDefinitions.getSelectedIds();
     const built = buildExportBundle({
       library,
       state: mainWorkspace(app).state,
       includeDrawing,
-      definitionIds: exportDefinitions.getSelectedIds(),
+      definitionIds,
       now: function () { return new Date().toISOString(); },
       schema: { session: SESSION_SCHEMA_VERSION, library: LIBRARY_SCHEMA_VERSION }
     });
@@ -266,6 +290,7 @@ export function createBundleController(options) {
     const filename = value.trim() || defaultFilename;
     try {
       downloadJson(built.bundle, /\.json$/i.test(filename) ? filename : filename + EXPORT_SUFFIX);
+      if (definitionCount > 0) rememberExportSelection(definitionIds);
       toast.show(t('已导出文件'));
     } catch (error) {
       await dialog.confirm({

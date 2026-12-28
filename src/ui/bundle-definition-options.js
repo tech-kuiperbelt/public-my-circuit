@@ -1,9 +1,12 @@
 import { t } from './i18n.js';
 
-export function createBundleDefinitionSelection({ definitions: source, mode, resolveSelection }) {
+export function createBundleDefinitionSelection({ definitions: source, mode, initialIds, resolveSelection }) {
   const definitions = Object.entries(source || {}).sort(([id, definition], [otherId, other]) =>
     (definition.name || id).localeCompare(other.name || otherId));
-  const selectedIds = new Set(definitions.map(([id]) => id));
+  // 未记录时默认全选；显式空数组表示上次未手选任何元件。
+  const selectedIds = new Set(initialIds == null
+    ? definitions.map(([id]) => id)
+    : initialIds.filter(id => Object.hasOwn(source, id)));
   let expanded = false;
 
   function setupOptions(inputs, syncConfirmState) {

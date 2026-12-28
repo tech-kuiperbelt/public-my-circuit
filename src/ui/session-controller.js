@@ -539,7 +539,7 @@ export function createSessionController(options = {}) {
     }
 
     try {
-      applyBlank();
+      applyBlank('clear');
     } catch (error) {
       busy = false;
       enterBlocked('应用空白工作区失败', { raw: errorInfo(error).message }, includeLibrary ? 'all' : 'session');
@@ -563,7 +563,7 @@ export function createSessionController(options = {}) {
     return { ok: true, cleared: true, blank: true };
   }
 
-  function applyBlank() {
+  function applyBlank(reason = 'blank') {
     const blank = createBlankWorkspace();
     viewDirty = false;
     const view = normalizeView(blank.view);
@@ -579,7 +579,7 @@ export function createSessionController(options = {}) {
       state: snapshot.state,
       evaluation: snapshot.evaluation,
       view
-    });
+    }, { reason });
     lastRevision = 0;
     lastSavedRevision = null;
     lastSavedEvaluation = null;
@@ -589,7 +589,7 @@ export function createSessionController(options = {}) {
 
   async function applyRecord(record) {
     if (record === undefined || record === null) {
-      applyBlank();
+      applyBlank('blank');
       return { ok: true, blank: true };
     }
     if (!isObject(record) || !Object.prototype.hasOwnProperty.call(record, 'schemaVersion')) {
@@ -618,7 +618,7 @@ export function createSessionController(options = {}) {
         enterBlocked('清空本地 Session 失败', { key: '原数据已保留：{reason}', params: { reason: reasonText(cleared) } });
         return { ok: false, blocked: true, reason: 'CLEAR_FAILED' };
       }
-      applyBlank();
+      applyBlank('clear');
       broadcast('session-updated');
       return { ok: true, cleared: true, blank: true };
     }
@@ -650,7 +650,7 @@ export function createSessionController(options = {}) {
       state: prepared.state,
       evaluation: prepared.evaluation,
       view
-    });
+    }, { reason: 'restore' });
     viewDirty = false;
     lastRevision = record.revision;
     lastSavedRevision = record.revision;
@@ -1144,7 +1144,7 @@ export function createSessionController(options = {}) {
         state: snapshot.state,
         evaluation: snapshot.evaluation,
         view
-      });
+      }, { reason: 'new' });
       lastSavedRevision = saved.revision;
       lastSavedEvaluation = getWorkspace()?.evaluation || null;
       viewDirty = false;
@@ -1354,7 +1354,7 @@ export function createSessionController(options = {}) {
           state: result.session.state,
           evaluation: result.session.evaluation,
           view: result.session.view
-        }, { preserveClockRuntime: true });
+        }, { preserveClockRuntime: true, reason: 'import' });
         lastSavedRevision = result.session.revision;
         lastSavedEvaluation = getWorkspace()?.evaluation || null;
         viewDirty = false;

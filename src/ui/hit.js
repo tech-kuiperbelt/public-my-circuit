@@ -235,6 +235,39 @@ export function wiresInRect(state, view, rect) {
   return ids;
 }
 
+// 框选：落在矩形内的悬空导线端点（屏幕坐标，边界包含）。
+export function freeEndsInRect(state, view, rect) {
+  const scale = view && Number.isFinite(view.scale) ? view.scale : 1;
+  const pan = view && view.pan ? view.pan : { x: 0, y: 0 };
+  const left = Math.min(rect.x1, rect.x2);
+  const right = Math.max(rect.x1, rect.x2);
+  const top = Math.min(rect.y1, rect.y2);
+  const bottom = Math.max(rect.y1, rect.y2);
+  const ends = [];
+  for (const wireId of Object.keys(state.wires || {})) {
+    const wire = state.wires[wireId];
+    const points = wire && wire.points;
+    if (!points || points.length < 2) {
+      continue;
+    }
+    const candidates = [
+      { side: 'A', end: wire.endA, point: points[0] },
+      { side: 'B', end: wire.endB, point: points[points.length - 1] }
+    ];
+    for (const item of candidates) {
+      if (item.end?.kind !== 'free') {
+        continue;
+      }
+      const sx = item.point.x * scale + pan.x;
+      const sy = item.point.y * scale + pan.y;
+      if (sx >= left && sx <= right && sy >= top && sy <= bottom) {
+        ends.push({ wireId, side: item.side });
+      }
+    }
+  }
+  return ends;
+}
+
 
 // 分组框命中：默认只认边框和右下角标签；右键菜单可用 includeInterior 认内部空白。
 export function hitFrame(state, view, screen, includeInterior) {

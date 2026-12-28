@@ -71,12 +71,21 @@ import { cursorSpec, eraserCursor, inspectCursor, itemCursor } from './ui/cursor
 import { attachInput } from './ui/input.js';
 import { createFrameForm } from './ui/frame-form.js';
 import { createDialog } from './ui/dialog.js';
+import { createSheetSearchBar } from './ui/sheet-search-bar.js';
+import {
+  SEARCH_FLASH_CYCLES,
+  SEARCH_FLASH_DURATION_MS,
+  searchResultBounds,
+  searchResultSelection
+} from './ui/sheet-search.js';
 import { createSessionStore } from './ui/session-store.js';
 import { createSessionController } from './ui/session-controller.js';
 import { createSessionUi } from './ui/session-ui.js';
 import { createBundleController } from './ui/bundle-controller.js';
 import { hasComponentIcon, normalizeIconBadge } from './ui/component-icons.js';
 import { createIconPicker } from './ui/icon-picker.js';
+import { createWindowStateController } from './ui/window-state-controller.js';
+import { createWorkbenchState } from './ui/workbench-state.js';
 
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
@@ -178,6 +187,7 @@ const toast = createToast(toastElement);
 const menu = createMenu(menuElement);
 const frameForm = createFrameForm(frameFormElement);
 const dialog = createDialog(document.getElementById('app-dialog'));
+let searchBar = null;
 
 function hidePinTooltip() {
   if (!pinTooltipElement) {
@@ -284,6 +294,9 @@ function syncClockRateMeter(nowMs = performance.now()) {
   clockRateMeter.prune(ids);
   return frequencyDisplayChanged;
 }
+
+let windowState = null;
+const scheduleWindowStateSave = () => windowState?.scheduleSave();
 
 // 仅在当前视图会话显示，主图纸和各级工作台可有同名实例。
 const visibleIdsByWorkspace = new WeakMap();
@@ -443,6 +456,7 @@ const app = {
     if (changed) {
       draft.history.record(before);
       this.overlay.saveErrorHighlight = null;
+      scheduleWindowStateSave();
     }
     syncHistoryTools();
     return result === undefined ? true : result;
@@ -510,6 +524,8 @@ const app = {
     hidePinTooltip();
     if (session && !this.draft) {
       session.notifyView();
+    } else if (this.draft) {
+      scheduleWindowStateSave();
     }
   },
   centerOnBounds(bounds) {
@@ -789,9 +805,19 @@ const app = {
       return;
     }
     // 导入是结构合并，不应把现有主图纸的 CLOCK 相位和暂停状态一起重置。
+    const isWorkspaceClear = options?.reason === 'new' || options?.reason === 'clear';
+    const isLiveRestore = options?.reason === 'restore' && windowState !== null;
+    if (isWorkspaceClear || isLiveRestore) {
+      windowState?.suspend();
+    }
     if (!options?.preserveClockRuntime) {
       clockWindows?.closeAll();
       devices.reset({ preserveHistory: options?.preserveHistory });
+      if (isWorkspaceClear || isLiveRestore) {
+        operationPanelWindows?.closeAll?.();
+        instanceCircuitWindows?.closeAll?.();
+        app.closeAllDevices?.();
+      }
       resetDisplayObservations(workspace.evaluation);
       resetClockRuntime(clockRuntime);
       clockRateMeter.clear();
@@ -832,6 +858,11 @@ const app = {
     updatePlacementHint();
     updateRuntimeStatus();
     this.render();
+    if (isWorkspaceClear) {
+      windowState?.clear();
+    } else if (isLiveRestore) {
+      void windowState.restore().catch(error => console.error('窗口恢复失败', error));
+    }
   },
   // 事务式提交：先在运行策略层校验候选 state，成功后才替换 state/evaluation。
   // 失败时已提交电路与运行状态保持不变。
@@ -898,6 +929,7 @@ const app = {
       }
       this.draft.state = committed.state;
       this.draft.evaluation = committed.evaluation;
+      scheduleWindowStateSave();
       if (removedPortIds.length > 0) {
         if (this.selection.kind === 'port' && removedPortIds.includes(this.selection.id)) {
           this.selection = { kind: null, id: null };
@@ -978,7 +1010,8 @@ const workbenchPresentation = createWorkbenchPresentation({
   app, canvas, encapBackdrop, encapWorkbench, encapWorkbenchHeader,
   encapWorkbenchFooter, encapPanel, encapCanvasWindow, encapExpand,
   syncDraftPanel,
-  closeIconPicker: () => iconPicker?.close()
+  closeIconPicker: () => iconPicker?.close(),
+  onWorkbenchStateChange: scheduleWindowStateSave
 });
 
 const panel = createPanel({
@@ -1051,14 +1084,21 @@ clockWindows = createClockWindows({
     clockRateMeter.reset(id);
     app.render();
     return true;
-  }
+  },
+  onWindowStateChange: scheduleWindowStateSave
 });
 
 function syncClockWindows() {
   clockWindows?.sync(app.draft ? null : app.state, app.getClockStatus, app.canEdit());
 }
 
-const devices = createDeviceController({ app, canvas, clockRuntime, ensureSimulationLoop });
+const devices = createDeviceController({
+  app,
+  canvas,
+  clockRuntime,
+  ensureSimulationLoop,
+  onWindowStateChange: scheduleWindowStateSave
+});
 
 operationPanelWindows = createOperationPanelWindows({
   app,
@@ -1072,7 +1112,8 @@ operationPanelWindows = createOperationPanelWindows({
     return {left: rect.left + topLeft.x, top: rect.top + topLeft.y, right: rect.left + bottomRight.x};
   },
   canEdit: devices.canEdit,
-  onInput: (path, componentId, action) => app.commit(setInstanceControl(app.getState(), path, componentId, action, {definitions: app.getDefinitions()}), action.type === 'set-button' && !action.pressed ? {history: false} : undefined)
+  onInput: (path, componentId, action) => app.commit(setInstanceControl(app.getState(), path, componentId, action, {definitions: app.getDefinitions()}), action.type === 'set-button' && !action.pressed ? {history: false} : undefined),
+  onWindowStateChange: scheduleWindowStateSave
 });
 app.panelDevices = () => operationPanelWindows.devicePaths();
 app.resolveDevice = path => {
@@ -1118,7 +1159,8 @@ instanceCircuitWindows = createInstanceCircuitWindows({
   layer: operationPanelWindows.layer,
   bringToFront: operationPanelWindows.bringToFront,
   menu: createMenu(document.getElementById('instance-circuit-menu')),
-  ensureSimulationLoop
+  ensureSimulationLoop,
+  onWindowStateChange: scheduleWindowStateSave
 });
 app.openInstanceCircuit = path => instanceCircuitWindows.open(path);
 
@@ -1141,6 +1183,7 @@ const preview = createPreview({
     encapPreview.title = description;
     updateCursor();
     app.render();
+    scheduleWindowStateSave();
   }
 });
 
@@ -1195,7 +1238,8 @@ const controller = createController({
   get toolBar() { return toolBar; },
   updateCursor,
   updatePlacementHint,
-  updateRuntimeStatus
+  updateRuntimeStatus,
+  onWorkbenchStateChange: scheduleWindowStateSave
 });
 
 iconPicker = createIconPicker({
@@ -1314,7 +1358,8 @@ function renderFrame(timestamp = performance.now()) {
       portAnnotations: draftPortAnnotations(app.draft),
       selectedPortId: app.selection.kind === 'port' ? app.selection.id : null,
       hoverPortId: app.overlay.hoverPortId,
-      saveErrorHighlight: app.overlay.saveErrorHighlight
+      saveErrorHighlight: app.overlay.saveErrorHighlight,
+      searchFlash: app.overlay.searchFlash
     },
     app.evaluation
   );
@@ -2264,7 +2309,8 @@ componentBox = createComponentBox({
       allowDelete: item.kind === 'custom'
     });
   },
-  onDefinitionDoubleClick: openEncapsulationEditor
+  onDefinitionDoubleClick: openEncapsulationEditor,
+  onViewStateChange: scheduleWindowStateSave
 });
 componentBox.setActive(null);
 
@@ -2319,32 +2365,13 @@ toolBar = createToolBar(toolsElement, {
     syncSimulationToolState();
     app.render();
   },
-  async onSearch() {
+  onSearch() {
     if (dialog.isOpen()) return;
-    const draft = app.draft;
-    const value = await dialog.prompt({
-      title: t('搜索元件'),
-      message: t('输入当前图纸上的实例 ID（如 c12），按回车定位。'),
-      label: t('实例 ID'),
-      confirmLabel: t('定位')
-    });
-    if (value === null || draft !== app.draft) return;
-    const id = value.trim();
-    if (!id) return toast.show(t('请输入实例 ID'));
-    const components = app.getState().components;
-    if (!Object.hasOwn(components, id)) return toast.show(t('当前图纸未找到实例 {id}', { id }));
-    const bounds = componentBounds(components[id], app.getDefinitions());
-    input.cancelWire();
-    app.setMode('select');
-    app.setSelection({ kind: 'component', id });
-    app.centerOnBounds({
-      minX: bounds.x, maxX: bounds.x + bounds.w,
-      minY: bounds.y, maxY: bounds.y + bounds.h
-    });
-    app.render();
+    searchBar?.focus();
   },
   onSettings: function () {
     if (dialog.isOpen()) return;
+    searchBar?.close();
     const initialLocale = currentLocale();
     openShortcutDialog({
       slots: shortcutSlots,
@@ -2485,6 +2512,7 @@ syncSideTabsTop();
 function refreshLocaleUI(nextLocale) {
   setLocale(nextLocale, document);
   toolBar?.refreshLocale?.();
+  searchBar?.refreshLocale?.();
   componentBar?.refreshLocale?.();
   componentBox?.refresh?.();
   syncSimulationToolState();
@@ -2557,8 +2585,8 @@ session = createSessionController({
     return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
   getWorkspace: () => mainWorkspace(app),
-  applyWorkspace: function (workspace) {
-    app.applyWorkspace(workspace);
+  applyWorkspace: function (workspace, meta) {
+    app.applyWorkspace(workspace, meta);
   },
   createBlankWorkspace: function () {
     const state = createState();
@@ -2586,8 +2614,9 @@ session = createSessionController({
 });
 app.session = session;
 
+let sessionInitResult = null;
 try {
-  await session.initialize();
+  sessionInitResult = await session.initialize();
 } catch (error) {
   console.error('Session initialization failed', error);
   sessionUi.showBlocker(t('Session 初始化失败'), String(error && error.message || error), [{
@@ -2616,28 +2645,12 @@ if (bundleFileInput) {
 }
 
 function handleWorkbenchOutsidePointer(event) {
-  // These actions apply to the current workbench, including readonly details.
-  if (event.target.closest?.('.operation-window, .rom-window, [data-device-window], .menu, #tools [data-type="EXPORT"], #tools [data-type="SETTINGS"], #shortcut-dialog, #app-dialog')) return;
-  if (event.target.closest?.('#tools [data-type="NET_COLORS"], #tools [data-type="FLOATING_SIGNALS"], #tools [data-type="GIF_RECORD"], #tools [data-type="INSPECT"]')) return;
   const draft = app.draft;
-  if (!draft || !encapWorkbench) {
-    return;
-  }
-  if (encapWorkbench.contains(event.target)) return;
-  // 只读详情或未做任何修改的草稿可直接点击图纸区域关闭；有修改时避免误触丢失。
+  if (!draft || !encapWorkbench) return;
+  // 只读详情和草稿都只响应主图纸，工具栏、元件箱和浮窗不触发关闭。
+  if (!encapMainBlocker?.contains(event.target) && !encapBackdrop?.contains(event.target)) return;
   if (!draft.readOnly && draftHasChanges(draft, encapName ? encapName.value.trim() : draft.name)) {
     return;
-  }
-  if (!draft.readOnly) {
-    // 左侧元件栏、顶部工具栏、菜单等编辑控件不属于“工作台外部”，点击时不关闭草稿。
-    const target = event.target;
-    // 画布本身是工作台内可交互的图纸区域；左侧主图纸区域由 main-blocker 接收点击。
-    const inDrawing = target === document.body || target === document.documentElement ||
-      (encapMainBlocker && encapMainBlocker.contains(target)) ||
-      (encapBackdrop && encapBackdrop.contains(target));
-    if (!inDrawing) {
-      return;
-    }
   }
   const left = encapWorkbench.offsetLeft;
   const top = encapWorkbench.offsetTop;
@@ -2650,10 +2663,80 @@ function handleWorkbenchOutsidePointer(event) {
   }
 }
 
+let searchFlashRaf = 0;
+
+function stopSearchFlash() {
+  if (searchFlashRaf) {
+    window.cancelAnimationFrame(searchFlashRaf);
+    searchFlashRaf = 0;
+  }
+  app.overlay.searchFlash = null;
+}
+
+function startSearchFlash(match) {
+  stopSearchFlash();
+  const draft = app.draft;
+  const startTime = performance.now();
+  app.overlay.searchFlash = {
+    match,
+    startTime,
+    durationMs: SEARCH_FLASH_DURATION_MS,
+    cycles: SEARCH_FLASH_CYCLES
+  };
+  function step(now) {
+    const flash = app.overlay.searchFlash;
+    if (!flash || app.draft !== draft || now - flash.startTime >= flash.durationMs) {
+      searchFlashRaf = 0;
+      app.overlay.searchFlash = null;
+      app.render();
+      return;
+    }
+    app.render();
+    searchFlashRaf = window.requestAnimationFrame(step);
+  }
+  app.render();
+  searchFlashRaf = window.requestAnimationFrame(step);
+}
+
+searchBar = createSheetSearchBar(document.getElementById('sheet-search'), {
+  getState: () => app.getState(),
+  getDefinitions: () => app.getDefinitions(),
+  getPortAnnotations: () => draftPortAnnotations(app.draft),
+  onLocate(match) {
+    const bounds = searchResultBounds(app.getState(), match, app.getDefinitions(), {
+      portAnnotations: draftPortAnnotations(app.draft)
+    });
+    if (!bounds) return toast.show(t('当前图纸未找到匹配对象'));
+    input.cancelWire();
+    app.setMode('select');
+    app.setSelection(searchResultSelection(match));
+    app.centerOnBounds(bounds);
+    startSearchFlash(match);
+  }
+});
+
 input = attachInput({
-  canvas, app, toast, menu, frameForm, dialog,
+  canvas, app, toast, menu, frameForm, dialog, searchBar,
   getShortcuts: () => shortcuts,
-  activateTool: activateShortcut
+  activateTool: activateShortcut,
+  onWindowStateChange: scheduleWindowStateSave
+});
+windowState = createWindowStateController({
+  storage: browserLocalStorage(), app, componentBox, devices, clockWindows,
+  operationPanelWindows, instanceCircuitWindows, syncClockWindows,
+  syncOperationPanelWindows, reducedMotion,
+  ...createWorkbenchState({
+    app, workbenchPresentation, preview, encapName, encapIconBadge, encapRows,
+    encapCols, editorEvalOptions, openEncapsulationEditor, syncDraftPanel, updateRuntimeStatus
+  })
+});
+if (!session.getStatus().blocked) {
+  if (sessionInitResult?.cleared) windowState.clear();
+  else await windowState.restore();
+}
+window.addEventListener('pagehide', () => windowState.flush());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) windowState.flush();
 });
 if (encapTab) {
   encapTab.addEventListener('click', function (event) {

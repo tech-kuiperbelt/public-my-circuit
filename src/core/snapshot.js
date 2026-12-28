@@ -246,6 +246,9 @@ function validateStateShape(state, options) {
     if (!isId(id) || !isObject(wire) || wire.id !== id) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id);
     }
+    if (Object.hasOwn(wire, 'label') && !isValidLabel(wire.label)) {
+      return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.label');
+    }
     if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
       return fail(SNAPSHOT_REASONS.INVALID_STATE, 'wires.' + id + '.netColor');
     }

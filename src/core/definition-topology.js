@@ -262,15 +262,17 @@ export function compileDefinitionTopology(definition, definitions) {
     netEntries.push({ id: net.id, driverKey, pinKeys: netPinKeys });
   }
 
+  const logicalPinKeySet = new Set(pinKeys);
   const externalPorts = inputPorts(definition);
   const externalBindings = new Map();
   for (const port of externalPorts) {
     const netId = bindingNetId(built, port.binding);
     const net = netId === undefined ? null : netsById.get(netId);
     if (net && net.driverPins.length > 0) return null;
-    const pinKey = port.binding && port.binding.kind === 'pin'
+    const rawPinKey = port.binding && port.binding.kind === 'pin'
       ? port.binding.componentId + ':' + port.binding.pinId
       : null;
+    const pinKey = rawPinKey && logicalPinKeySet.has(rawPinKey) ? rawPinKey : null;
     if (pinKey) {
       const pin = net && net.pins.find(candidate =>
         candidate.componentId === port.binding.componentId &&
@@ -297,9 +299,10 @@ export function compileDefinitionTopology(definition, definitions) {
   const outputPortSpecs = [];
   for (const port of outputPorts(definition)) {
     const binding = port.binding;
-    const pinKey = binding && binding.kind === 'pin'
+    const rawPinKey = binding && binding.kind === 'pin'
       ? binding.componentId + ':' + binding.pinId
       : null;
+    const pinKey = rawPinKey && logicalPinKeySet.has(rawPinKey) ? rawPinKey : null;
     const netId = bindingNetId(built, binding);
     outputPortSpecs.push({ portId: port.id, pinKey, netId });
   }

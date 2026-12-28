@@ -260,6 +260,7 @@ export function createWorkbenchPresentation(context) {
     }
     revealWorkbenchCanvas();
     app.render();
+    context.onWorkbenchStateChange?.();
   }
 
   return { captureDraftView, initializeDraftView, restoreDraftView, isExpanded, syncExpansion, toggleExpanded, captureWorkbenchSnapshot,

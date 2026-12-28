@@ -30,7 +30,7 @@ function setText(node, value) {
   if (node.textContent !== String(value)) node.textContent = value;
 }
 
-export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
+export function createClockWindows({ onMode, onCycles, onRun, onReset, onWindowStateChange }) {
   const layer = document.createElement('div');
   layer.className = 'clock-windows';
   const style = document.createElement('style');
@@ -49,9 +49,11 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
   }
   function close(id) {
     const win = windows.get(id);
+    if (!win) return;
     if (dragging?.win === win) dragging = null;
     windows.delete(id);
     win.element.remove();
+    onWindowStateChange?.();
   }
   function closeAll() {
     for (const id of windows.keys()) close(id);
@@ -90,7 +92,9 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
   function open(id, point) {
     const existing = windows.get(id);
     if (existing) {
-      existing.element.style.zIndex = String(++order);
+      existing.z = ++order;
+      existing.element.style.zIndex = String(existing.z);
+      onWindowStateChange?.();
       return;
     }
     const element = document.createElement('section');
@@ -129,12 +133,18 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     find('header button').addEventListener('click', () => close(id));
     element.addEventListener('pointerdown', event => {
       event.stopPropagation();
-      element.style.zIndex = String(++order);
+      win.z = ++order;
+      element.style.zIndex = String(win.z);
+      onWindowStateChange?.();
     });
     find('header').addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.target.closest('button')) return;
       event.preventDefault();
-      dragging = { win, pointerId: event.pointerId, dx: event.clientX - win.x, dy: event.clientY - win.y };
+      dragging = {
+        win, pointerId: event.pointerId,
+        dx: event.clientX - win.x, dy: event.clientY - win.y,
+        startX: win.x, startY: win.y
+      };
     });
     element.addEventListener('keydown', event => {
       event.stopPropagation();
@@ -157,9 +167,15 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     win.reset.addEventListener('click', () => onReset(id));
     windows.set(id, win);
     layer.appendChild(element);
-    element.style.zIndex = String(++order);
-    const x = point.x + element.offsetWidth + 8 > window.innerWidth ? point.x - element.offsetWidth - 12 : point.x;
-    place(win, x, point.y);
+    win.z = ++order;
+    element.style.zIndex = String(win.z);
+    if (point?.exact === true && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      place(win, point.x, point.y);
+    } else {
+      const x = point.x + element.offsetWidth + 8 > window.innerWidth ? point.x - element.offsetWidth - 12 : point.x;
+      place(win, x, point.y);
+    }
+    onWindowStateChange?.();
   }
 
   function sync(state, getStatus, editable) {
@@ -201,13 +217,43 @@ export function createClockWindows({ onMode, onCycles, onRun, onReset }) {
     }
   });
   function endDrag(event) {
-    if (dragging?.pointerId === event.pointerId) dragging = null;
+    if (dragging?.pointerId === event.pointerId) {
+      const finished = dragging;
+      dragging = null;
+      if (finished.win.x !== finished.startX || finished.win.y !== finished.startY) {
+        onWindowStateChange?.();
+      }
+    }
   }
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
-  window.addEventListener('blur', () => { dragging = null; });
+  window.addEventListener('blur', () => {
+    if (!dragging) return;
+    const finished = dragging;
+    dragging = null;
+    if (finished.win.x !== finished.startX || finished.win.y !== finished.startY) {
+      onWindowStateChange?.();
+    }
+  });
   window.addEventListener('resize', () => {
     for (const win of windows.values()) place(win, win.x, win.y);
   });
-  return { open, closeAll, sync, refreshLocale };
+  function exportState() {
+    const result = [];
+    for (const [id, win] of windows) {
+      result.push({ type: 'clock', id, x: win.x, y: win.y, z: win.z ?? 0 });
+    }
+    return result;
+  }
+  function restoreState(entries, state) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    const sorted = entries.slice().sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      if (!entry || (entry.type && entry.type !== 'clock') || !entry.id) continue;
+      if (state?.components?.[entry.id]?.type !== 'CLOCK') continue;
+      if (!Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue;
+      open(entry.id, { x: entry.x, y: entry.y, exact: true });
+    }
+  }
+  return { open, closeAll, sync, refreshLocale, exportState, restoreState };
 }

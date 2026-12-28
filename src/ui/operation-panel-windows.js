@@ -53,7 +53,7 @@ export function controlWindowTitle(state, path, definitions) {
   return names.join(' / ');
 }
 
-export function createOperationPanelWindows({ app, canEdit = () => true, onInput, getAnchor }) {
+export function createOperationPanelWindows({ app, canEdit = () => true, onInput, getAnchor, onWindowStateChange }) {
   const layer = document.createElement('div');
   layer.className = 'operation-windows';
   const style = document.createElement('style');
@@ -80,19 +80,35 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       onInput(active.path, active.componentId, { type: 'set-button', pressed: false });
     }
   }
+  function notifyIfMain(win) {
+    if (!win.workspace) onWindowStateChange?.();
+  }
   function releaseAll() {
     releaseButton();
-    dragging = null;
+    if (dragging) {
+      const finished = dragging;
+      dragging = null;
+      if (finished.win.x !== finished.startX || finished.win.y !== finished.startY) {
+        notifyIfMain(finished.win);
+      }
+    }
   }
   function bringToFront(element) {
-    element.style.zIndex = String(++order);
+    const z = ++order;
+    element.style.zIndex = String(z);
+    return z;
   }
   function close(win) {
+    if (!windows.has(win)) return;
     if (activeButton?.win === win) releaseButton();
     if (dragging?.win === win) dragging = null;
     win.element.remove();
     windows.delete(win);
     app.closePanelDevice?.(win.path);
+    notifyIfMain(win);
+  }
+  function closeAll() {
+    for (const win of [...windows]) close(win);
   }
   function clamp(win) {
     const width = win.element.offsetWidth || 200;
@@ -316,11 +332,15 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       if (needsClamp) clamp(win);
     }
   }
-  function open(path) {
+  function open(path, placement) {
     if (!canOpen(path)) return false;
     const key = JSON.stringify(path);
     const existing = [...windows].find(win => win.workspace === app.draft && win.key === key);
-    if (existing) { bringToFront(existing.element); return true; }
+    if (existing) {
+      existing.z = bringToFront(existing.element);
+      notifyIfMain(existing);
+      return true;
+    }
     const element = document.createElement('section');
     element.className = 'operation-window operation-panel-window';
     element.setAttribute('role', 'dialog');
@@ -340,30 +360,42 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     status.className = 'operation-window-status';
     status.setAttribute('role', 'status');
     const offset = windows.size % 8 * 24;
-    const win = { element, header, title, closeButton, grid, status, path: path.slice(), key, workspace: app.draft, x: 80 + offset, y: 100 + offset };
+    const win = { element, header, title, closeButton, grid, status, path: path.slice(), key, workspace: app.draft, x: 80 + offset, y: 100 + offset, z: 0 };
     closeButton.addEventListener('click', () => close(win));
-    element.addEventListener('pointerdown', event => { event.stopPropagation(); bringToFront(element); });
+    element.addEventListener('pointerdown', event => {
+      event.stopPropagation();
+      win.z = bringToFront(element);
+      notifyIfMain(win);
+    });
     element.addEventListener('keydown', event => event.stopPropagation());
     header.addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.target === closeButton) return;
       event.preventDefault();
-      dragging = { win, dx: event.clientX - win.x, dy: event.clientY - win.y, pointerId: event.pointerId };
+      dragging = { win, dx: event.clientX - win.x, dy: event.clientY - win.y, startX: win.x, startY: win.y, pointerId: event.pointerId };
       header.setPointerCapture?.(event.pointerId);
     });
     header.append(title, closeButton);
     element.append(header, grid, status);
     layer.appendChild(element);
     windows.add(win);
-    bringToFront(element);
+    win.z = bringToFront(element);
     render();
-    const anchor = getAnchor?.(path);
-    if (anchor && [anchor.left, anchor.right, anchor.top].every(Number.isFinite)) {
-      const width = element.offsetWidth || 200;
-      win.x = anchor.right + 12;
-      if (win.x + width > window.innerWidth - 8) win.x = anchor.left - width - 12;
-      win.y = anchor.top;
+    if (!windows.has(win)) return false;
+    if (placement?.exact === true && Number.isFinite(placement.x) && Number.isFinite(placement.y)) {
+      win.x = placement.x;
+      win.y = placement.y;
       clamp(win);
+    } else {
+      const anchor = getAnchor?.(path);
+      if (anchor && [anchor.left, anchor.right, anchor.top].every(Number.isFinite)) {
+        const width = element.offsetWidth || 200;
+        win.x = anchor.right + 12;
+        if (win.x + width > window.innerWidth - 8) win.x = anchor.left - width - 12;
+        win.y = anchor.top;
+        clamp(win);
+      }
     }
+    notifyIfMain(win);
     return true;
   }
   function pointerMove(event) {
@@ -374,7 +406,37 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   }
   function pointerEnd(event) {
     if (activeButton && activeButton.pointerId === event.pointerId) releaseButton();
-    if (dragging?.pointerId === event.pointerId) dragging = null;
+    if (dragging?.pointerId === event.pointerId) {
+      const finished = dragging;
+      dragging = null;
+      if (finished.win.x !== finished.startX || finished.win.y !== finished.startY) {
+        notifyIfMain(finished.win);
+      }
+    }
+  }
+  function exportState() {
+    const result = [];
+    for (const win of windows) {
+      if (win.workspace) continue;
+      result.push({
+        type: 'operation-panel',
+        path: win.path.slice(),
+        x: win.x,
+        y: win.y,
+        z: win.z ?? 0
+      });
+    }
+    return result;
+  }
+  function restoreState(entries) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    const sorted = entries.slice().sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      if (!entry || (entry.type && entry.type !== 'operation-panel')) continue;
+      if (!Array.isArray(entry.path) || !entry.path.length) continue;
+      if (!Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue;
+      open(entry.path, { x: entry.x, y: entry.y, exact: true });
+    }
   }
   function onBlur() { releaseAll(); }
   function onResize() { for (const win of windows) clamp(win); }
@@ -395,7 +457,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
     devicePaths: () => [...windows].filter(win => win.workspace === app.draft).flatMap(win =>
       win.controls.filter(({item}) => ['GAMEPAD8','KEYBOARD8'].includes(item.component.type))
         .map(({item}) => [...win.path, item.componentId])),
-    layer, bringToFront, canOpen, open, render, refreshLocale, releaseAll,
+    layer, bringToFront, canOpen, open, closeAll, render, refreshLocale, releaseAll, exportState, restoreState,
     destroy() {
       releaseAll();
       for (const win of [...windows]) close(win);

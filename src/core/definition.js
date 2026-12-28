@@ -1,3 +1,4 @@
+import { proveFeedback } from './feedback-proof.js';
 import { validMapping } from './devices.js';
 import { applyControlState, validateControlState } from './control-state.js';
 import { isValidLabel } from './labels.js';
@@ -8,7 +9,7 @@ import { isValidNetColor } from './net-colors.js';
 // whose stable relation is queried recursively. It never inlines child gates
 // into the parent propagation graph. SAT_ALL is an existence proof over every
 // definition input; resource exhaustion is reported as UNDECIDED.
-import { componentPins, isPassivePin, isWireGridPoint } from './geometry.js';
+import { componentPins, isWireGridPoint } from './geometry.js';
 import {
   isBandLatticePoint,
   isValidWireWidthValue,
@@ -167,6 +168,9 @@ function validateCircuitShape(circuit, library) {
     if (!isId(id) || !isObject(wire) || wire.id !== id) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id };
     }
+    if (Object.hasOwn(wire, 'label') && !isValidLabel(wire.label)) {
+      return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.label' };
+    }
     if (Object.hasOwn(wire, 'netColor') && !isValidNetColor(wire.netColor)) {
       return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'wires.' + id + '.netColor' };
     }
@@ -279,7 +283,7 @@ export function validateDefinitionStructure(candidate, library) {
       const boundComponent = candidate.circuit.components[port.binding.componentId];
       const boundPins = boundComponent ? componentPins(boundComponent, library) || [] : [];
       const boundPin = boundPins.find(item => item.id === port.binding.pinId);
-      if (boundPin && (isPassivePin(boundPin) || pinWidth(boundPin) === 4)) {
+      if (boundPin && pinWidth(boundPin) === 4) {
         return { ok: false, reason: 'INVALID_PORTS', detail: 'width:' + port.id };
       }
     } else {
@@ -623,7 +627,23 @@ function planGraph(graph, resolver) {
       fallback: true
     };
   }
-  return { feedbackNodes, topoOrder, feedbackSccs };
+  const plan = { feedbackNodes, topoOrder, feedbackSccs };
+  if (feedbackNodes.some(i => graph.nodes[i].outputPins.length > 20)) {
+    // Evaluate SCCs upstream first. Inside a cycle only reads of cut pins
+    // need guesses. Downstream SCCs get the entire verified output row.
+    const pins = new Map(feedbackNodes.map(i => [i, new Set()]));
+    const order = [];
+    const rank = new Map(topoOrder.map((i,k) => [i,k]));
+    for (const group of tarjanResult.sccs.slice().reverse()) {
+      for (const i of group) for (const p of graph.nodes[i].inputs) {
+        if (p.kind === 'node' && pins.has(p.node) &&
+            tarjanResult.sccOf[i] === tarjanResult.sccOf[p.node]) pins.get(p.node).add(p.pin);
+      }
+      order.push(...group.slice().sort((a,b) => (rank.get(a) ?? n) - (rank.get(b) ?? n)));
+    }
+    plan.projection = { order, pins };
+  }
+  return plan;
 }
 
 function readInputs(graph, node, assignment, x) {
@@ -667,6 +687,38 @@ function sameVector(a, b) {
   return true;
 }
 
+// Only borrow the proposed output bits. Recompute every equation from L1
+// drivers, including each instance's own internal assignment at its inputs.
+function verifyFixedPoint(graph, evaluation, x, resolver, depth) {
+  if (!isObject(evaluation?.pinValue) || depth > resolver.limits.maxDepth) return null;
+  const assignment = [];
+  for (const node of graph.nodes) {
+    if (resolver.budget.remaining <= 0) return null;
+    resolver.budget.remaining -= 1;
+    const outputs = node.outputPins.map(pin => evaluation.pinValue[node.id + ':' + pin]);
+    if (outputs.some(value => !isBit(value))) return null;
+    assignment.push(outputs);
+  }
+  for (const [index, node] of graph.nodes.entries()) {
+    const values = readInputs(graph, node, assignment, x);
+    let expected;
+    if (node.kind === 'meta') {
+      expected = computeMeta(node, values);
+    } else {
+      const child = evaluation.internal?.[node.id];
+      if (child?.definitionId !== node.definition.id) return null;
+      expected = verifyFixedPoint(graphFor(node.definition, resolver), child.evaluation,
+        values, resolver, depth + 1);
+    }
+    if (!sameVector(expected, assignment[index])) return null;
+  }
+  return graph.yDrivers.map(driver => {
+    if (driver.kind === 'const') return driver.value;
+    if (driver.kind === 'x') return x[driver.index];
+    return assignment[driver.node][driver.pin];
+  });
+}
+
 function bitsFromMask(mask, count) {
   const bits = new Array(count);
   for (let i = 0; i < count; i += 1) bits[i] = (mask >>> i) & 1;
@@ -690,6 +742,15 @@ function solveGraph(graph, x, resolver, stackIds, options) {
   const stopAfterFirst = Boolean(options && options.stopAfterFirst);
   const budget = resolver.budget;
   const assignment = new Array(graph.nodes.length);
+  const projection = plan.projection;
+  const order = projection ? projection.order : plan.topoOrder;
+  const guesses = new Map();
+  function matches(i, row) {
+    const guess = guesses.get(i);
+    if (!guess) return true;
+    for (const [pin, value] of guess) if (row[pin] !== value) return false;
+    return true;
+  }
   const chosenChildren = {};
   const results = new Map();
   let incomplete = false;
@@ -704,7 +765,7 @@ function solveGraph(graph, x, resolver, stackIds, options) {
   }
 
   function record() {
-    for (const nodeIndex of plan.feedbackNodes) {
+    if (!projection) for (const nodeIndex of plan.feedbackNodes) {
       const node = graph.nodes[nodeIndex];
       const values = readInputs(graph, node, assignment, x);
       if (values.some(value => value === undefined)) {
@@ -747,13 +808,17 @@ function solveGraph(graph, x, resolver, stackIds, options) {
 
   function evaluateRemaining(position) {
     if (incomplete || done) return;
-    if (position === plan.topoOrder.length) {
+    if (position === order.length) {
       record();
       return;
     }
-    const nodeIndex = plan.topoOrder[position];
+    const nodeIndex = order[position];
     const node = graph.nodes[nodeIndex];
-    const values = readInputs(graph, node, assignment, x);
+    const values = projection ? node.inputs.map(p => {
+      if (p.kind === 'const') return p.value;
+      if (p.kind === 'x') return bit(x[p.index]);
+      return guesses.get(p.node)?.get(p.pin) ?? assignment[p.node]?.[p.pin];
+    }) : readInputs(graph, node, assignment, x);
     if (values.some(value => value === undefined)) {
       stop('topology_incomplete');
       return;
@@ -765,7 +830,7 @@ function solveGraph(graph, x, resolver, stackIds, options) {
         return;
       }
       assignment[nodeIndex] = computeMeta(node, values);
-      evaluateRemaining(position + 1);
+      if (matches(nodeIndex, assignment[nodeIndex])) evaluateRemaining(position + 1);
       return;
     }
     const child = relationFor(node.definition, values, stackIds, resolver);
@@ -780,6 +845,7 @@ function solveGraph(graph, x, resolver, stackIds, options) {
         stop('verification_budget');
         return;
       }
+      if (!matches(nodeIndex, row.outputs)) continue;
       assignment[nodeIndex] = row.outputs.slice();
       chosenChildren[node.id] = row.witness;
       evaluateRemaining(position + 1);
@@ -795,7 +861,8 @@ function solveGraph(graph, x, resolver, stackIds, options) {
     }
     const nodeIndex = plan.feedbackNodes[position];
     const node = graph.nodes[nodeIndex];
-    const count = node.outputPins.length;
+    const pins = projection && Array.from(projection.pins.get(nodeIndex));
+    const count = pins ? pins.length : node.outputPins.length;
     if (count > 20) {
       stop('feedback_vars_limit');
       return;
@@ -807,7 +874,8 @@ function solveGraph(graph, x, resolver, stackIds, options) {
         stop('verification_budget');
         return;
       }
-      assignment[nodeIndex] = bitsFromMask(mask, count);
+      if (pins) guesses.set(nodeIndex, new Map(pins.map((pin,k) => [pin, (mask >>> k) & 1])));
+      else assignment[nodeIndex] = bitsFromMask(mask, count);
       assignFeedback(position + 1);
       if (incomplete || done) return;
     }
@@ -1006,6 +1074,11 @@ function analyzeWithMemo(definition, resolver, memo, stackIds) {
   if (plan.feedbackNodes.length === 0 && allDependenciesSat) {
     status = 'sat_all';
     reason = 'structural_induction';
+  } else if (numInputs === 0 && allDependenciesSat &&
+      verifyFixedPoint(graph, definition.initialEvaluation, [], resolver, 1) !== null) {
+    // The empty input tuple is the entire input space. L2 still validates
+    // the supplied snapshot separately, even when this witness succeeds.
+    status = 'sat_all';
   } else {
     const allInputs = Array.from({ length: numInputs }, function (_, index) { return index; });
     // If any dependency is not SAT_ALL, an acyclic child outside the feedback
@@ -1015,7 +1088,13 @@ function analyzeWithMemo(definition, resolver, memo, stackIds) {
       ? allInputs
       : relevantInputIndices(graph, plan.feedbackNodes);
     relevantInputs = xIndices;
-    if (xIndices.length > resolver.limits.maxInputs) {
+    // maxInputs bounds explicit enumeration. Symbolic witnesses cover all
+    // inputs simultaneously and remain subject to the shared work budget.
+    const tooManyInputs = xIndices.length > resolver.limits.maxInputs;
+    if (allDependenciesSat && (plan.projection || tooManyInputs) &&
+        proveFeedback(graph, resolver, graphFor, computeMeta, tarjan)) {
+      status = 'sat_all';
+    } else if (tooManyInputs) {
       status = 'undecided';
       reason = 'input_space_limit';
     } else {

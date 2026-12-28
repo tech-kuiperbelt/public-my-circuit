@@ -79,7 +79,7 @@ export function createMenu(element) {
       }
       button.addEventListener('click', function (event) {
         event.preventDefault();
-        close();
+        if (!item.keepOpen) close();
         if (item.onSelect) {
           item.onSelect();
         }

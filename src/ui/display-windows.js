@@ -45,9 +45,9 @@ function describe(frame) {
   ].join('\n');
 }
 
-export function createDisplayWindows({ onRender }) {
+export function createDisplayWindows({ onRender, onChange } = {}) {
   const { open, close, closeAll, windows, place } =
-    createFloatingWindows('display-windows', STYLE, create);
+    createFloatingWindows('display-windows', STYLE, create, { onChange });
 
   function applyWinLocale(win) {
     const large = win.element.classList.contains('large');
@@ -107,6 +107,7 @@ export function createDisplayWindows({ onRender }) {
       button.addEventListener('click', () => {
         setDisplayMode(win.evaluation, id, button.dataset.mode);
         onRender();
+        onChange?.();
       });
     }
     win.clearBtn.addEventListener('click', () => {
@@ -122,6 +123,7 @@ export function createDisplayWindows({ onRender }) {
       win.ctx.canvas.height = large ? 384 : 192;
       place(win);
       onRender();
+      onChange?.();
     });
     element.addEventListener('keydown', event => {
       if (event.key === 'Escape') close(id);
@@ -158,5 +160,44 @@ export function createDisplayWindows({ onRender }) {
     }
   }
 
-  return { open, sync, closeAll, refreshLocale };
+  function exportState() {
+    const result = [];
+    for (const [id, win] of windows) {
+      result.push({
+        type: 'display',
+        id,
+        x: win.x,
+        y: win.y,
+        z: win.z ?? 0,
+        large: win.element.classList.contains('large'),
+        ...(win.mode ? { mode: win.mode } : {})
+      });
+    }
+    return result;
+  }
+
+  function restoreState(entries, state, evaluation) {
+    if (!Array.isArray(entries)) return;
+    const sorted = [...entries].sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      const component = state?.components?.[entry?.id];
+      if (!isDisplayType(component?.type)) continue;
+      open(entry.id, { x: entry.x, y: entry.y, exact: true });
+      const win = windows.get(entry.id);
+      if (!win) continue;
+      if (entry.large) {
+        win.element.classList.add('large');
+        win.zoom.setAttribute('aria-pressed', 'true');
+        win.ctx.canvas.width = 768;
+        win.ctx.canvas.height = 384;
+        applyWinLocale(win);
+        place(win);
+      }
+      if (component.type === 'DOT_MATRIX_64x32' && ['hold', 'instant', 'debug'].includes(entry.mode)) {
+        setDisplayMode(evaluation, entry.id, entry.mode);
+      }
+    }
+  }
+
+  return { open, sync, closeAll, refreshLocale, exportState, restoreState };
 }

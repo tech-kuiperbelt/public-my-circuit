@@ -1,5 +1,6 @@
 // 职责：编辑命令管线（命令 → 校验 → 应用 → 重算 → 渲染）。
 // 每个命令先深拷贝 state，在副本上修改并校验；失败只返回原因，绝不触碰入参。
+import { DEFAULT_WIRE_LABEL_OFFSET } from './labels.js';
 import { validMapping } from './devices.js';
 import { addComponent, removeComponent, addWire, addFrame } from './state.js';
 import {
@@ -61,6 +62,7 @@ import {
 import { preferredNetColor, remapCopiedNetColors, isValidNetColor, netColorOfWire } from './net-colors.js';
 import {
   extendsWireEnd,
+  planStretchFreeEndPolylines,
   pointOnPolylineInterior,
   pointOnSegmentInterior,
   polylinePoints,
@@ -815,6 +817,7 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
     }
     newWire.endA = endA;
     newWire.endB = endB;
+    if (wire.label) newWire.label = clone(wire.label);
   }
 
   const bounds = componentBoundsList(draft, definitionOptions);
@@ -1283,6 +1286,7 @@ function autoAttachFreeEnds(state, componentIds, definitionOptions = {}) {
         continue;
       }
       const pinEnd = { kind: 'pin', componentId, pinId: def.id };
+      inheritWireLabel(wire, hit.side);
       if (hit.side === 'A') {
         wire.endA = pinEnd;
       } else {
@@ -1519,6 +1523,34 @@ function stretchWireCandidates(points, atStart, newPoint) {
   return out;
 }
 
+// 插头重布线时保留仍在直段上的换位点，其余优先跟随插头位移。
+// 只调整草稿，不能容纳全部换位点时拒绝整次移动，避免改变两端位序。
+function relocatePlugTwists(wire, points, pinIsA) {
+  if (!isBandWire(wire) || !wireTwists(wire).length) return true;
+  const cells = validTwistCells(points);
+  if (cells.length < wire.twists.length) return false;
+  const available = new Map(cells.map(cell => [pointKeyOf(cell), cell]));
+  const shifted = wire.twists.map(twist => available.delete(pointKeyOf(twist)) ? twist : null);
+  const from = endpointPoint(wire.points, pinIsA);
+  const to = endpointPoint(points, pinIsA);
+  for (const [index, twist] of wire.twists.entries()) {
+    if (shifted[index]) continue;
+    const x = twist.x + to.x - from.x;
+    const y = twist.y + to.y - from.y;
+    let best = Infinity;
+    for (const cell of available.values()) {
+      const distance = Math.abs(cell.x - x) + Math.abs(cell.y - y);
+      if (distance < best) {
+        best = distance;
+        shifted[index] = cell;
+      }
+    }
+    available.delete(pointKeyOf(shifted[index]));
+  }
+  wire.twists = shifted;
+  return true;
+}
+
 export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
   const draft = clone(state);
   const component = draft.components[id];
@@ -1627,6 +1659,9 @@ export function moveComponent(state, id, cx, cy, definitionOptions = {}) {
       }
       // route 从被移动的引脚出发；折线顺序必须保持 endA→endB，否则 free 端点会错位。
       chosen = item.pinIsA ? routed.points : routed.points.slice().reverse();
+      if (!relocatePlugTwists(draft.wires[item.wireId], chosen, item.pinIsA)) {
+        return reject(REASONS.LANE_CROSSING_NO_ROOM);
+      }
     }
 
     const nextPoints = chosen.map(p => ({ x: p.x, y: p.y }));
@@ -1894,7 +1929,8 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
       }
       const otherEnd = pinIsA ? wire.endB : wire.endA;
       const otherPoint = endPointOf(draft, otherEnd, wire, pinIsA ? 'B' : 'A', { definitions: definitionOptions.definitions });
-      if (!otherPoint || !isWireGridPoint(otherPoint)) {
+      const onGrid = isBandWire(wire) ? isBandLatticePoint : isWireGridPoint;
+      if (!otherPoint || !onGrid(otherPoint)) {
         return reject(REASONS.ILLEGAL_GEOMETRY);
       }
       const ignoreNetOf = collectNetWireIds(draft, [pinEnd, otherEnd], { definitions: definitionOptions.definitions });
@@ -1904,10 +1940,11 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
         wires: Object.assign({}, draft.wires)
       };
       delete routingState.wires[wireId];
-      const routed = route(routingState, start, otherPoint, Object.assign({}, {
+      const routed = routeForWidth(routingState, start, otherPoint, {
         allowTouching: [start, otherPoint],
-        ignoreNetOf
-      }, { definitions: definitionOptions.definitions }));
+        ignoreNetOf,
+        definitions: definitionOptions.definitions
+      }, wireWidth(wire));
       if (!routed.ok) {
         return reject(routed.reason);
       }
@@ -1925,6 +1962,9 @@ export function moveSelectionCommand(state, componentIds, wireIds, dx, dy, frame
         }
       }
       chosen = pinIsA ? routed.points : routed.points.slice().reverse();
+      if (!relocatePlugTwists(wire, chosen, pinIsA)) {
+        return reject(REASONS.LANE_CROSSING_NO_ROOM);
+      }
     }
     const nextPoints = chosen.map(p => ({ x: p.x, y: p.y }));
     wire.points = nextPoints;
@@ -3176,6 +3216,7 @@ function joinWireCorner(draft, wireId, side, otherId, otherSide) {
     twists = copyLaneTwists(sourceWire).concat(copyLaneTwists(targetWire));
   }
   const otherPoints = atStart === otherAtStart ? other.points.slice().reverse() : other.points;
+  inheritWireLabel(wire, side, other, otherSide);
   wire[atStart ? 'endA' : 'endB'] = remainingEnd;
   wire.points = atStart
     ? otherPoints.slice(0, -1).concat(wire.points)
@@ -3214,6 +3255,11 @@ function collapseJunctionsAfterSegmentDrag(state, wireId, moved, branches, defin
   for (const { id, points } of [{ id: wireId, points: moved.points }, ...branches]) {
     if (points.length < 2) return reject(REASONS.ILLEGAL_GEOMETRY);
     draft.wires[id] = draggedWire(draft.wires[id], points, id === wireId ? hostTwists : undefined);
+  }
+  // 两端同时折成直角时，第二根宿主的线标也优先于第一根的端点标注。
+  if (collapses.length === 2 && !draft.wires[wireId].label) {
+    const label = collapses.map(({ hostId }) => draft.wires[hostId].label).find(Boolean);
+    if (label) draft.wires[wireId].label = label;
   }
   for (const { side, hostId, hostSide } of collapses) {
     const host = draft.wires[hostId];
@@ -3334,6 +3380,17 @@ export function dragWireSegment(state, wireId, segmentIndex, offset, definitionO
 
 function wireEnd(wire, side) {
   return side === 'A' ? wire.endA : wire.endB;
+}
+
+// 修改草稿时先保留已有线标，再从消失的悬空端点继承文字。端点偏移不适用于线中点。
+function inheritWireLabel(wire, side, other, otherSide) {
+  if (wire.label) return;
+  if (other?.label) {
+    wire.label = other.label;
+    return;
+  }
+  const label = wireEnd(wire, side)?.label ?? (other && wireEnd(other, otherSide)?.label);
+  if (label) wire.label = { text: label.text, offset: { ...DEFAULT_WIRE_LABEL_OFFSET } };
 }
 
 // 拼接消耗本端，另一端接替新导线的指定端点。
@@ -3663,6 +3720,7 @@ function applyWireEndPlan(state, wireId, points, side, nextEnd, laneData) {
   const draft = clone(state);
   const wire = draft.wires[wireId];
   wire.points = clone(points);
+  if (nextEnd && nextEnd.kind !== 'free') inheritWireLabel(wire, side);
   if (nextEnd) wire[side === 'A' ? 'endA' : 'endB'] = clone(nextEnd);
   if (laneData && wireWidth(wire) === DATA_LINE_WIDTH) {
     if (laneData.laneSide === 'left' || laneData.laneSide === 'right') wire.laneSide = laneData.laneSide;
@@ -3708,6 +3766,130 @@ export function moveFreeEnd(state, wireId, side, point, definitionOptions = {}) 
   const preview = planMoveFreeEnd(state, wireId, side, point, definitionOptions);
   if (!preview.ok || preview.state) return preview;
   const draft = applyWireEndPlan(state, wireId, preview.points);
+  return { ok: true, state: draft, geometryOnly: true };
+}
+
+function stretchPreviewWire(wire, points) {
+  const band = isBandWire(wire);
+  return {
+    id: wire.id,
+    points: clone(points),
+    band,
+    laneSide: band ? laneSideOf(wire) : undefined,
+    twists: band ? copyLaneTwists(wire) : []
+  };
+}
+
+function planStretchFreeEnds(state, targets, axis, delta, definitionOptions = {}) {
+  if (!state || !state.wires || (axis !== 'x' && axis !== 'y')) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  if (!Number.isInteger(delta) || delta % WIRE_GRID !== 0) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+  if (!Array.isArray(targets) || targets.length === 0) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+
+  const seenByWire = new Map();
+  const normalized = [];
+  for (const target of targets) {
+    if (!target || typeof target.wireId !== 'string' || (target.side !== 'A' && target.side !== 'B')) {
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
+    const existingSide = seenByWire.get(target.wireId);
+    if (existingSide !== undefined) {
+      if (existingSide === target.side) continue;
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
+    const info = freeSideInfo(state, target.wireId, target.side);
+    if (!info) {
+      return reject(REASONS.ILLEGAL_GEOMETRY);
+    }
+    seenByWire.set(target.wireId, target.side);
+    normalized.push({ wireId: target.wireId, side: target.side, wire: info.wire });
+  }
+  if (normalized.length === 0) {
+    return reject(REASONS.ILLEGAL_GEOMETRY);
+  }
+
+  if (delta === 0) {
+    return {
+      ok: true,
+      noop: true,
+      wires: normalized.map(({ wire }) => stretchPreviewWire(wire, wire.points))
+    };
+  }
+
+  // 普通 1 位线步进 WIRE_GRID（4），4 位带线相邻格会占用冲突，步进 2 * WIRE_GRID（8）。
+  // 两类线坐标分别为 4k 与 4k+2，在 otherAxis 上永不共线，分批规划后按原顺序合并等价。
+  const ordinaryBatch = [];
+  const bandBatch = [];
+  for (let i = 0; i < normalized.length; i += 1) {
+    const entry = normalized[i];
+    const item = { wireId: entry.wireId, side: entry.side, points: entry.wire.points };
+    if (isBandWire(entry.wire)) {
+      bandBatch.push({ index: i, item });
+    } else {
+      ordinaryBatch.push({ index: i, item });
+    }
+  }
+
+  const planned = new Array(normalized.length);
+  for (const [batch, step] of [[ordinaryBatch, WIRE_GRID], [bandBatch, WIRE_GRID * 2]]) {
+    if (!batch.length) continue;
+    const res = planStretchFreeEndPolylines(batch.map(entry => entry.item), axis, delta, step);
+    if (!res.ok) return reject(REASONS.ILLEGAL_GEOMETRY);
+    for (let i = 0; i < batch.length; i += 1) {
+      planned[batch[i].index] = res.items[i];
+    }
+  }
+
+  const wires = planned.map(item => stretchPreviewWire(state.wires[item.wireId], item.points));
+  const candidate = { ...state, wires: { ...state.wires } };
+  for (const item of planned) {
+    candidate.wires[item.wireId] = {
+      ...state.wires[item.wireId],
+      points: item.points
+    };
+  }
+  const validation = wireValidation(candidate, definitionOptions);
+  for (const item of planned) {
+    const check = checkMovedWire(candidate, item.wireId, item.points, definitionOptions, {
+      ...validation,
+      requireDeclaredContacts: true,
+      originalPoints: state.wires[item.wireId].points,
+      edgePoints: item.edgePoints
+    });
+    if (!check.ok) {
+      return { ok: false, reason: check.reason, wires };
+    }
+  }
+
+  return { ok: true, planned, wires };
+}
+
+export function previewStretchFreeEnds(state, targets, axis, delta, definitionOptions = {}) {
+  const plan = planStretchFreeEnds(state, targets, axis, delta, definitionOptions);
+  if (!plan.ok) {
+    return plan.wires
+      ? { ok: false, reason: plan.reason, wires: plan.wires }
+      : reject(plan.reason);
+  }
+  return { ok: true, wires: plan.wires };
+}
+
+export function stretchFreeEnds(state, targets, axis, delta, definitionOptions = {}) {
+  const plan = planStretchFreeEnds(state, targets, axis, delta, definitionOptions);
+  if (!plan.ok) {
+    return reject(plan.reason);
+  }
+  const draft = clone(state);
+  if (!plan.noop) {
+    for (const item of plan.planned) {
+      draft.wires[item.wireId].points = clone(item.points);
+    }
+  }
   return { ok: true, state: draft, geometryOnly: true };
 }
 
@@ -4161,6 +4343,7 @@ function planMergeFreeEnds(state, wireId, side, targetWireId, targetSide, defini
 
   // 拓扑先于布线：合并两条线可能把两个驱动 net 接在一起。
   const draft = clone(state);
+  inheritWireLabel(draft.wires[wireId], side, draft.wires[targetWireId], targetSide);
   draft.wires[wireId].endA = clone(sourceOtherEnd);
   draft.wires[wireId].endB = clone(targetOtherEnd);
   const color = preferredNetColor(draft.wires[wireId].netColor, draft.wires[targetWireId].netColor);

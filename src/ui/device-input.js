@@ -2,7 +2,8 @@ import { DEFAULT_MAPPING, validMapping } from '../core/devices.js';
 import { active, terminalBytes, virtualKey, deviceHit, drawDevice, isDevice } from './device-layout.js';
 import { t } from './i18n.js';
 
-export function attachDevices(app,canvas,toast) {
+export function attachDevices(app,canvas,toast,options={}) {
+  const { onWindowStateChange } = options || {};
   let focus=null, mapping=null, enabled=false, order=2000;
   const popups=new Map();
   // 映射归属于打开的实例，不随键帽焦点或窗口失焦切换。
@@ -112,13 +113,14 @@ export function attachDevices(app,canvas,toast) {
   function closePopup(popup) {
     if(same(mappedPath,popup.path)) mappedPath=null;
     if(same(focus,popup.path)) leave();
-    popups.delete(JSON.stringify(popup.path));
+    const removed=popups.delete(JSON.stringify(popup.path));
     popup.element.remove();
     for(const [source,targets] of holds) {
       if(targets.some(t=>same(t.path,popup.path))) {
         set(source,targets.filter(t=>!same(t.path,popup.path)));
       }
     }
+    if(removed) onWindowStateChange?.();
   }
   function cancel(discard=false) {
     resetInput(discard);
@@ -234,14 +236,16 @@ export function attachDevices(app,canvas,toast) {
     d.onclose=()=>{d.remove();if(mapping===d)mapping=null;};
     document.body.append(d); update();d.showModal();
   };
-  app.openDevice=path=>{
+  app.openDevice=(path,placement)=>{
     const c=resolve(path)?.component;
     if(!isDevice(c)) return;
     enabled=true;
     const key=JSON.stringify(path);
     const existing=popups.get(key);
     if(existing) {
-      existing.element.style.zIndex=String(++order);
+      existing.z=++order;
+      existing.element.style.zIndex=String(existing.z);
+      onWindowStateChange?.();
       return;
     }
     const element=document.createElement('div');
@@ -288,49 +292,13 @@ export function attachDevices(app,canvas,toast) {
     panel.width=c.type==='GAMEPAD8'?600:1200;panel.height=c.type==='GAMEPAD8'?300:500;
     panel.style.cssText='display:block;touch-action:none;width:min(85vw,'+panel.width*.7+'px);height:auto';
     element.append(panel);document.body.append(element);
-    function place(x,y) {
-      element.style.transform='none';
-      element.style.bottom='auto';
-      element.style.left=Math.max(0,Math.min(x,window.innerWidth-element.offsetWidth))+'px';
-      element.style.top=Math.max(0,Math.min(y,window.innerHeight-element.offsetHeight))+'px';
-    }
-    function fit() {
-      const rect=element.getBoundingClientRect();
-      place(rect.left,rect.top);
-    }
-    element.style.zIndex=String(++order);
-    fit();
-    // 优先选择不遮挡已有窗口的位置，空间不足时错开标题栏。
-    const others=Array.from(popups.values(),p=>p.element.getBoundingClientRect());
-    const {width,height,left,top}=element.getBoundingClientRect();
-    const candidates=[[left,top],[8,8],[window.innerWidth-width-8,8],
-      [8,window.innerHeight-height-8],[window.innerWidth-width-8,window.innerHeight-height-8]];
-    const free=candidates.find(([x,y])=>x>=0 && y>=0 && others.every(r=>
-      x+width<=r.left || x>=r.right || y+height<=r.top || y>=r.bottom));
-    const offset=8+32*(others.length%6);
-    place(...(free || [offset,offset]));
-    let drag=null;
-    header.onpointerdown=e=>{
-      if(drag || e.button!==0 || e.target.closest('button')) return;
-      e.preventDefault();
-      const rect=element.getBoundingClientRect();
-      drag={id:e.pointerId,dx:e.clientX-rect.left,dy:e.clientY-rect.top};
-      // 合成事件可能没有可捕获的活动指针。
-      try { header.setPointerCapture(e.pointerId); } catch {}
-    };
-    header.onpointermove=e=>{
-      if(drag?.id===e.pointerId) place(e.clientX-drag.dx,e.clientY-drag.dy);
-    };
-    header.onlostpointercapture=header.onpointerup=header.onpointercancel=e=>{
-      if(drag?.id===e.pointerId) drag=null;
-    };
     const local={...c,sourceDevice:c,cx:0,cy:0,rotation:0};
     panel.onpointerdown=e=>{
       if(e.button!==0) return;
       const r=panel.getBoundingClientRect();
       press(path,deviceHit(local,{x:(e.clientX-r.left)*panel.width/r.width/5,y:(e.clientY-r.top)*panel.height/r.height/5}),e);
     };
-    const popup={path,element,fit,refreshLocale(){
+    const popup={path:path.slice(),element,x:0,y:0,z:0,fit,refreshLocale(){
       if(mapBtn) mapBtn.textContent=t('按键映射');
       syncMapping();
       close.title=t('关闭');
@@ -343,8 +311,58 @@ export function attachDevices(app,canvas,toast) {
       ctx.clearRect(0,0,panel.width,panel.height);
       drawDevice(ctx,{x:0,y:0,width:panel.width,height:panel.height},local,current.evaluation);
     }};
+    function place(x,y) {
+      element.style.transform='none';
+      element.style.bottom='auto';
+      const nx=Math.max(0,Math.min(x,window.innerWidth-element.offsetWidth));
+      const ny=Math.max(0,Math.min(y,window.innerHeight-element.offsetHeight));
+      element.style.left=nx+'px';
+      element.style.top=ny+'px';
+      popup.x=nx;
+      popup.y=ny;
+    }
+    function fit() {
+      const rect=element.getBoundingClientRect();
+      place(rect.left,rect.top);
+    }
+    popup.z=++order;
+    element.style.zIndex=String(popup.z);
+    if(placement?.exact===true && Number.isFinite(placement.x) && Number.isFinite(placement.y)) {
+      place(placement.x,placement.y);
+    } else {
+      fit();
+      // 优先选择不遮挡已有窗口的位置，空间不足时错开标题栏。
+      const others=Array.from(popups.values(),p=>p.element.getBoundingClientRect());
+      const {width,height,left,top}=element.getBoundingClientRect();
+      const candidates=[[left,top],[8,8],[window.innerWidth-width-8,8],
+        [8,window.innerHeight-height-8],[window.innerWidth-width-8,window.innerHeight-height-8]];
+      const free=candidates.find(([x,y])=>x>=0 && y>=0 && others.every(r=>
+        x+width<=r.left || x>=r.right || y+height<=r.top || y>=r.bottom));
+      const offset=8+32*(others.length%6);
+      place(...(free || [offset,offset]));
+    }
+    let drag=null;
+    header.onpointerdown=e=>{
+      if(drag || e.button!==0 || e.target.closest('button')) return;
+      e.preventDefault();
+      const rect=element.getBoundingClientRect();
+      drag={id:e.pointerId,dx:e.clientX-rect.left,dy:e.clientY-rect.top,startX:popup.x,startY:popup.y};
+      // 合成事件可能没有可捕获的活动指针。
+      try { header.setPointerCapture(e.pointerId); } catch {}
+    };
+    header.onpointermove=e=>{
+      if(drag?.id===e.pointerId) place(e.clientX-drag.dx,e.clientY-drag.dy);
+    };
+    header.onlostpointercapture=header.onpointerup=header.onpointercancel=e=>{
+      if(drag?.id===e.pointerId) {
+        const finished=drag;
+        drag=null;
+        if(popup.x!==finished.startX || popup.y!==finished.startY) onWindowStateChange?.();
+      }
+    };
     popups.set(key,popup);
     popup.paint();
+    onWindowStateChange?.();
   };
   function refreshLocale() {
     for(const popup of popups.values()) popup.refreshLocale();
@@ -366,9 +384,39 @@ export function attachDevices(app,canvas,toast) {
       else popup.paint();
     }
   };
+  function closeAllDevices() {
+    for(const popup of [...popups.values()]) closePopup(popup);
+  }
+  function exportDeviceWindows() {
+    return Array.from(popups.values(), popup => ({
+      type: 'device',
+      path: popup.path.slice(),
+      x: popup.x,
+      y: popup.y,
+      z: popup.z ?? 0
+    }));
+  }
+  function restoreDeviceWindows(entries) {
+    if(!Array.isArray(entries) || !entries.length) return;
+    const sorted=entries.slice().sort((a,b)=>(a?.z??0)-(b?.z??0));
+    for(const entry of sorted) {
+      if(!entry || (entry.type && entry.type!=='device')) continue;
+      if(!Array.isArray(entry.path) || !entry.path.length) continue;
+      if(!resolve(entry.path)) continue;
+      if(!Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue;
+      app.openDevice(entry.path,{x:entry.x,y:entry.y,exact:true});
+    }
+  }
+  app.closeAllDevices=closeAllDevices;
+  app.exportDeviceWindows=exportDeviceWindows;
+  app.restoreDeviceWindows=restoreDeviceWindows;
   window.addEventListener('pointerdown',e=>{
     const popup=Array.from(popups.values()).find(p=>p.element.contains(e.target));
-    if(popup) popup.element.style.zIndex=String(++order);
+    if(popup) {
+      popup.z=++order;
+      popup.element.style.zIndex=String(popup.z);
+      onWindowStateChange?.();
+    }
     enabled=e.target===canvas||!!popup;
     if(!enabled||e.button!==0) {leave();release();}
   },true);
@@ -376,5 +424,5 @@ export function attachDevices(app,canvas,toast) {
   window.addEventListener('resize',()=>{for(const popup of popups.values()) popup.fit();});
   window.addEventListener('blur',()=>resetInput());
   globalThis.document?.addEventListener?.('visibilitychange',()=>{if(document.hidden)resetInput();});
-  return {key,keyup,cancel,leave,press,refreshLocale};
+  return {key,keyup,cancel,leave,press,refreshLocale,closeAllDevices,exportDeviceWindows,restoreDeviceWindows};
 }

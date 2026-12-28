@@ -7,19 +7,27 @@ import { createRomWindows } from './rom-windows.js';
 import { createToneWindows } from './tone-windows.js';
 import { createBuzzerWindows } from './buzzer-windows.js';
 
-export function createDeviceController({ app, canvas, clockRuntime, ensureSimulationLoop }) {
+export function createDeviceController({ app, canvas, clockRuntime, ensureSimulationLoop, onWindowStateChange }) {
   const { audioEngine, toneSync } = app;
-  const display = createDisplayWindows({ onRender: () => app.render() });
-  const rom = createRomWindows({ onChange: (id, patch) => app.setRomContent(id, patch) });
+  const display = createDisplayWindows({
+    onRender: () => app.render(),
+    onChange: onWindowStateChange
+  });
+  const rom = createRomWindows({
+    onChange: (id, patch) => app.setRomContent(id, patch),
+    onWindowStateChange
+  });
   const tone = createToneWindows({
     onConfig: (id, patch) => app.setToneConfig(id, patch),
     onPreview: id => app.previewTone(id),
-    audioEngine
+    audioEngine,
+    onChange: onWindowStateChange
   });
   const buzzer = createBuzzerWindows({
     onConfig: (id, patch) => app.setBuzzerConfig(id, patch),
     onPreview: id => app.previewBuzzer(id),
-    audioEngine
+    audioEngine,
+    onChange: onWindowStateChange
   });
   let lastDraft = null;
 
@@ -86,8 +94,31 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     app.refreshDeviceLocale?.();
   }
 
+  function exportWindowState() {
+    return [
+      ...display.exportState(),
+      ...rom.exportState(),
+      ...tone.exportState(),
+      ...buzzer.exportState()
+    ];
+  }
+
+  function restoreWindowState(entries, state = app.state, evaluation = app.evaluation) {
+    if (!Array.isArray(entries)) return;
+    const byType = { display: [], rom: [], tone: [], buzzer: [] };
+    for (const entry of entries) {
+      if (entry && byType[entry.type]) byType[entry.type].push(entry);
+    }
+    display.restoreState(byType.display, state, evaluation);
+    rom.restoreState(byType.rom, state);
+    tone.restoreState(byType.tone, state);
+    buzzer.restoreState(byType.buzzer, state);
+    sync();
+  }
+
   return {
     canEdit, reset, sync, syncAudio, visibilityChanged, refreshLocale,
+    exportWindowState, restoreWindowState,
     openDisplay: id => open(id, display, isDisplayType),
     openRom: id => open(id, rom, type => type === 'ROM'),
     openTone: id => open(id, tone, type => type === 'TONE_GENERATOR'),

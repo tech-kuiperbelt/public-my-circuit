@@ -39,12 +39,44 @@ export function netColorOfWire(state, wireId) {
   return isValidNetColor(value) ? canonicalColor(value.color) : null;
 }
 
+// 一根物理线只能保存一种颜色。共享 4 位线的逻辑 net 在染色时
+// 归为同一组，避免清除后由其他 lane 把旧颜色写回。逻辑连接不变。
+function* colorGroups(state, definitions, target) {
+  const { nets, netIdsOfWire } = buildNets(state, { definitions });
+  if (!netIdsOfWire) {
+    for (const net of nets) {
+      if (target === undefined || net.wireIds.includes(target)) yield net.wireIds;
+    }
+    return;
+  }
+  const remaining = new Map(nets.map(net => [net.id, net]));
+  for (const net of remaining.values()) {
+    if (target !== undefined && !net.wireIds.includes(target)) continue;
+    const wires = new Set();
+    const pending = [net.id];
+    while (pending.length) {
+      const id = pending.pop();
+      const current = remaining.get(id);
+      if (!current) continue;
+      remaining.delete(id);
+      for (const wireId of current.wireIds) {
+        if (wires.has(wireId)) continue;
+        wires.add(wireId);
+        for (const lane of netIdsOfWire[wireId]) {
+          if (remaining.has(lane)) pending.push(lane);
+        }
+      }
+    }
+    yield [...wires];
+  }
+}
+
 export function normalizeNetColors(state, definitions) {
   if (!Object.values(state.wires).some(wire => wire.netColor !== undefined)) return state;
   let result = state;
-  for (const net of buildNets(state, { definitions }).nets) {
-    const winner = net.wireIds.reduce((value, id) => preferredNetColor(value, state.wires[id].netColor), null);
-    for (const id of net.wireIds) {
+  for (const wireIds of colorGroups(state, definitions)) {
+    const winner = wireIds.reduce((value, id) => preferredNetColor(value, state.wires[id].netColor), null);
+    for (const id of wireIds) {
       const old = state.wires[id].netColor;
       if ((!winner && old === undefined) ||
           (winner && old?.color === winner.color && old?.order === winner.order)) continue;
@@ -69,8 +101,9 @@ export function setNetColorCommand(state, wireId, color, definitions) {
     return { ok: false, reason: 'INVALID_NET_COLOR' };
   }
   color = color === null ? null : canonicalColor(color);
-  const net = buildNets(state, { definitions }).nets.find(value => value.wireIds.includes(wireId));
-  if (color === null && net.wireIds.every(id => netColorOfWire(state, id) === null)) {
+  const [wireIds] = colorGroups(state, definitions, wireId);
+  if (!wireIds) return { ok: false, reason: 'INVALID_NET_COLOR_TARGET' };
+  if (color === null && wireIds.every(id => netColorOfWire(state, id) === null)) {
     return { ok: true, state, geometryOnly: true };
   }
   const order = maxOrder(state) + 1;
@@ -78,7 +111,7 @@ export function setNetColorCommand(state, wireId, color, definitions) {
     return { ok: false, reason: 'NET_COLOR_ORDER_EXHAUSTED' };
   }
   const draft = { ...state, wires: { ...state.wires } };
-  for (const id of net.wireIds) {
+  for (const id of wireIds) {
     const wire = { ...state.wires[id] };
     if (color === null) delete wire.netColor;
     else wire.netColor = { color, order };

@@ -80,7 +80,9 @@ export function createComponentBox(options) {
       setActive: function () {},
       isOpen: function () { return false; },
       containsPoint: function () { return false; },
-      getInventory: function () { return null; }
+      getInventory: function () { return null; },
+      getViewState: function () { return { open: false, activePage: 0 }; },
+      restoreViewState: function () {}
     };
   }
 
@@ -98,6 +100,12 @@ export function createComponentBox(options) {
   let scheduledKey = null;
 
   const inventory = opts.getInventory;
+
+  function notifyViewStateChange() {
+    if (opts.onViewStateChange) {
+      opts.onViewStateChange();
+    }
+  }
 
   function pendingKey() {
     return opts.getPendingItem ? opts.getPendingItem() : null;
@@ -382,8 +390,10 @@ export function createComponentBox(options) {
       if (targetTabElement && opts.onMoveToTab) {
         const movedToTab = opts.onMoveToTab(item, targetPage);
         if (movedToTab) {
+          const changed = activePage !== targetPage;
           activePage = targetPage;
           render();
+          if (changed) notifyViewStateChange();
         }
         return;
       }
@@ -437,8 +447,10 @@ export function createComponentBox(options) {
       button.setAttribute('aria-selected', String(pageInfo.index === activePage));
       button.title = tabTitle(pageInfo);
       button.addEventListener('click', function () {
+        const changed = activePage !== pageInfo.index;
         activePage = pageInfo.index;
         render('tab');
+        if (changed) notifyViewStateChange();
       });
       let tabContainer = button;
       if (pageInfo.kind === 'custom') {
@@ -472,6 +484,7 @@ export function createComponentBox(options) {
             activePage = previousActivePage >= pageInfo.index
               ? Math.max(0, previousActivePage - 1) : previousActivePage;
             render();
+            if (activePage !== previousActivePage) notifyViewStateChange();
           });
           removeButton.addEventListener('dblclick', function (event) {
             event.preventDefault();
@@ -491,10 +504,12 @@ export function createComponentBox(options) {
     addButton.setAttribute('aria-label', t('新增自定义页签'));
     addButton.addEventListener('click', function (event) {
       event.preventDefault();
+      const previousActivePage = activePage;
       const nextPage = inventory().pages.length;
       const addedPage = opts.onAddTab ? opts.onAddTab() : undefined;
       activePage = Number.isInteger(addedPage) ? addedPage : nextPage;
       render();
+      if (activePage !== previousActivePage) notifyViewStateChange();
     });
     tabs.appendChild(addButton);
     updateTabScrollState();
@@ -645,7 +660,7 @@ export function createComponentBox(options) {
     updateNotifyIndicator();
   }
 
-  function setOpen(nextOpen) {
+  function setOpen(nextOpen, setOptions) {
     const next = Boolean(nextOpen);
     if (next === open) {
       return;
@@ -662,7 +677,7 @@ export function createComponentBox(options) {
     if (open) {
       const key = pendingKey();
       let focused = false;
-      if (key) {
+      if (key && !setOptions?.preservePage) {
         focused = focusPendingItem(inventory(), key);
       }
       render();
@@ -673,6 +688,7 @@ export function createComponentBox(options) {
     } else {
       updateNotifyIndicator();
     }
+    notifyViewStateChange();
   }
 
   search?.addEventListener('input', () => render('search'));
@@ -753,6 +769,21 @@ export function createComponentBox(options) {
       }
       return ['box', 'cell', 'tab'].includes(dropTarget(clientX, clientY).kind);
     },
-    getInventory: inventory
+    getInventory: inventory,
+    getViewState: function () {
+      return { open, activePage };
+    },
+    restoreViewState: function (viewState) {
+      const previousPage = activePage;
+      if (Number.isInteger(viewState?.activePage) && viewState.activePage >= 0) {
+        activePage = viewState.activePage;
+      }
+      const nextOpen = Boolean(viewState?.open);
+      const wasOpen = open;
+      setOpen(nextOpen, { preservePage: true });
+      if (wasOpen && open && activePage !== previousPage) {
+        render();
+      }
+    }
   };
 }

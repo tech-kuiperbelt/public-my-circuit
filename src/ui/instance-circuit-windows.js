@@ -43,19 +43,35 @@ function position(win, x, y) {
   el.style.top = Math.max(8, Math.min(window.innerHeight - el.offsetHeight - 8, y)) + 'px';
 }
 
-export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, ensureSimulationLoop }) {
+export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, ensureSimulationLoop, onWindowStateChange }) {
   const style = document.createElement('style');
   style.textContent = STYLE;
   document.head.appendChild(style);
   const windows = new Set();
   const signalLevel = () => app.getEffectiveSignalDisplayLevel?.() ?? app.signalDisplayLevel;
   let reducedMotion = false;
+  let fallbackOrder = 0;
+
+  function focusWindow(win) {
+    const z = bringToFront?.(win.element);
+    win.z = Number.isFinite(z) ? z : ++fallbackOrder;
+  }
+
+  function notifyIfMain(win) {
+    if (!win.workspace) onWindowStateChange?.();
+  }
 
   function close(win) {
+    if (!windows.has(win)) return;
     menu.close();
     win.observer.disconnect();
     win.element.remove();
     windows.delete(win);
+    notifyIfMain(win);
+  }
+
+  function closeAll() {
+    for (const win of [...windows]) close(win);
   }
 
   function paint(win, timestamp) {
@@ -80,7 +96,7 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       const fit = fitCircuitView(scene, ctx, width, height);
       win.minScale = Math.min(MIN_SCALE, fit.scale);
       if (win.autoFit || !win.view) win.view = fit;
-      else {
+      else if (win.width !== undefined && win.height !== undefined) {
         win.view.pan.x += (width - win.width) / 2;
         win.view.pan.y += (height - win.height) / 2;
       }
@@ -180,6 +196,7 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       win.autoFit = false;
       win.view = { scale, pan: { x: screen.x - point.x * scale, y: screen.y - point.y * scale } };
       refresh(win);
+      notifyIfMain(win);
     }, { passive: false });
     element.addEventListener('keydown', event => {
       event.stopPropagation();
@@ -187,7 +204,8 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
     });
     element.addEventListener('pointerdown', event => {
       event.stopPropagation();
-      bringToFront(element);
+      focusWindow(win);
+      notifyIfMain(win);
       if (event.target.closest('button')) return;
       element.focus({ preventScroll: true });
       if (event.target === canvas && event.button === 0 && app.getMode?.() === 'inspect' && win.scene.ok && win.view) {
@@ -204,7 +222,9 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       win.drag = {
         pointerId: event.pointerId, pan,
         x: event.clientX - (pan ? win.view.pan.x : element.offsetLeft),
-        y: event.clientY - (pan ? win.view.pan.y : element.offsetTop)
+        y: event.clientY - (pan ? win.view.pan.y : element.offsetTop),
+        startX: pan ? win.view.pan.x : element.offsetLeft,
+        startY: pan ? win.view.pan.y : element.offsetTop
       };
       if (event.isTrusted) element.setPointerCapture(event.pointerId);
     });
@@ -220,7 +240,15 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       element.addEventListener(type, event => {
-        if (win.drag?.pointerId === event.pointerId) win.drag = null;
+        if (win.drag?.pointerId === event.pointerId) {
+          const finished = win.drag;
+          win.drag = null;
+          const curX = finished.pan ? win.view?.pan?.x : element.offsetLeft;
+          const curY = finished.pan ? win.view?.pan?.y : element.offsetTop;
+          if (curX !== finished.startX || curY !== finished.startY) {
+            notifyIfMain(win);
+          }
+        }
       });
     }
   }
@@ -240,12 +268,13 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
     render(performance.now(), reducedMotion);
   }
 
-  function open(path) {
+  function open(path, placement) {
     if (!Array.isArray(path) || !path.length) return false;
     const key = JSON.stringify(path);
     for (const win of windows) {
       if (win.workspace === app.draft && win.key === key) {
-        bringToFront(win.element);
+        focusWindow(win);
+        notifyIfMain(win);
         return true;
       }
     }
@@ -262,6 +291,14 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       </header>
       <canvas></canvas>
       <span class="instance-circuit-error" role="status"></span>`;
+    if (Number.isFinite(placement?.width) && placement.width > 0) {
+      const maxWidth = Math.max(260, window.innerWidth - 16);
+      element.style.width = Math.max(260, Math.min(maxWidth, placement.width)) + 'px';
+    }
+    if (Number.isFinite(placement?.height) && placement.height > 0) {
+      const maxHeight = Math.max(160, window.innerHeight - 16);
+      element.style.height = Math.max(160, Math.min(maxHeight, placement.height)) + 'px';
+    }
     const canvas = element.querySelector('canvas');
     const fitButton = element.querySelector('.instance-circuit-fit');
     const closeButton = element.querySelector('.operation-window-close');
@@ -269,35 +306,113 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       element, canvas, ctx: canvas.getContext('2d'), title: element.querySelector('.operation-window-title'),
       fitButton, closeButton,
       error: element.querySelector('.instance-circuit-error'), workspace: app.draft,
-      key, path: path.slice(), autoFit: true
+      key, path: path.slice(), autoFit: true, z: 0
     };
+    if (placement?.autoFit === false &&
+        Number.isFinite(placement.view?.scale) && placement.view.scale > 0 &&
+        Number.isFinite(placement.view?.pan?.x) && Number.isFinite(placement.view?.pan?.y)) {
+      win.autoFit = false;
+      win.view = {
+        scale: Math.min(MAX_SCALE, Math.max(0.05, placement.view.scale)),
+        pan: { x: placement.view.pan.x, y: placement.view.pan.y }
+      };
+    }
     applyWindowLocale(win);
     closeButton.addEventListener('click', () => close(win));
     fitButton.addEventListener('click', () => {
       win.autoFit = true;
       win.view = null;
       refresh(win);
+      notifyIfMain(win);
     });
     bindView(win, element.querySelector('header'));
     win.observer = new ResizeObserver(() => {
       if (!element.hidden && windows.has(win)) {
+        const w = element.offsetWidth;
+        const h = element.offsetHeight;
+        const resized = win.lastOffsetWidth !== undefined &&
+          (w !== win.lastOffsetWidth || h !== win.lastOffsetHeight);
+        win.lastOffsetWidth = w;
+        win.lastOffsetHeight = h;
         position(win, element.offsetLeft, element.offsetTop);
         refresh(win);
+        if (resized) notifyIfMain(win);
       }
     });
     const offset = windows.size % 8 * 30;
     windows.add(win);
     layer.appendChild(element);
-    position(win, window.innerWidth - element.offsetWidth - 24 - offset, 90 + offset);
-    bringToFront(element);
+    if (placement?.exact === true && Number.isFinite(placement.x) && Number.isFinite(placement.y)) {
+      position(win, placement.x, placement.y);
+    } else {
+      position(win, window.innerWidth - element.offsetWidth - 24 - offset, 90 + offset);
+    }
+    win.lastOffsetWidth = element.offsetWidth;
+    win.lastOffsetHeight = element.offsetHeight;
+    focusWindow(win);
     win.observer.observe(canvas);
     render(performance.now(), reducedMotion);
+    if (!windows.has(win)) return false;
     if (win.pulse) ensureSimulationLoop();
-    return windows.has(win);
+    notifyIfMain(win);
+    return true;
+  }
+
+  function exportState() {
+    const result = [];
+    for (const win of windows) {
+      if (win.workspace) continue;
+      const entry = {
+        type: 'instance-circuit',
+        path: win.path.slice(),
+        x: win.element.offsetLeft,
+        y: win.element.offsetTop,
+        width: win.element.offsetWidth,
+        height: win.element.offsetHeight,
+        z: win.z ?? 0,
+        autoFit: Boolean(win.autoFit)
+      };
+      if (!win.autoFit && win.view) {
+        entry.view = {
+          scale: win.view.scale,
+          pan: { x: win.view.pan.x, y: win.view.pan.y }
+        };
+      }
+      result.push(entry);
+    }
+    return result;
+  }
+
+  function restoreState(entries) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    const sorted = entries.slice().sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      if (!entry || (entry.type && entry.type !== 'instance-circuit')) continue;
+      if (!Array.isArray(entry.path) || !entry.path.length) continue;
+      if (!Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue;
+      open(entry.path, {
+        x: entry.x,
+        y: entry.y,
+        width: entry.width,
+        height: entry.height,
+        autoFit: entry.autoFit,
+        view: entry.view,
+        exact: true
+      });
+    }
   }
 
   window.addEventListener('blur', () => {
-    for (const win of windows) win.drag = null;
+    for (const win of windows) {
+      if (!win.drag) continue;
+      const finished = win.drag;
+      win.drag = null;
+      const curX = finished.pan ? win.view?.pan?.x : win.element.offsetLeft;
+      const curY = finished.pan ? win.view?.pan?.y : win.element.offsetTop;
+      if (curX !== finished.startX || curY !== finished.startY) {
+        notifyIfMain(win);
+      }
+    }
   });
   window.addEventListener('resize', () => {
     for (const win of windows) {
@@ -306,5 +421,5 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       refresh(win);
     }
   });
-  return { open, render, refreshLocale, needsPulse: () => [...windows].some(win => win.pulse) };
+  return { open, closeAll, render, refreshLocale, needsPulse: () => [...windows].some(win => win.pulse), exportState, restoreState };
 }

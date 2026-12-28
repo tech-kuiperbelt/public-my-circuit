@@ -1,5 +1,6 @@
 // 每类外设保留自己的图层、置顶顺序和元件 ID 空间。内容由 create(id) 构造。
-export function createFloatingWindows(layerClass, css, create) {
+export function createFloatingWindows(layerClass, css, create, options = {}) {
+  const onChange = options?.onChange;
   const style = document.createElement('style');
   style.textContent = css;
   document.head.appendChild(style);
@@ -35,14 +36,20 @@ export function createFloatingWindows(layerClass, css, create) {
     dragging?.stop();
     const header = event.currentTarget;
     const { pointerId } = event;
+    const startX = win.x;
+    const startY = win.y;
     const dx = event.clientX - win.x;
     const dy = event.clientY - win.y;
     const controller = new AbortController();
     const options = { signal: controller.signal };
+    let stopped = false;
     function stop() {
+      if (stopped) return;
+      stopped = true;
       dragging = null;
       controller.abort();
       if (header.hasPointerCapture(pointerId)) header.releasePointerCapture(pointerId);
+      if (win.x !== startX || win.y !== startY) onChange?.();
     }
     function endPointer(e) {
       if (e.pointerId === pointerId) stop();
@@ -61,7 +68,10 @@ export function createFloatingWindows(layerClass, css, create) {
   function open(id, point) {
     const existing = windows.get(id);
     if (existing) {
-      existing.element.style.zIndex = String(++order);
+      const wasTop = existing.z === order;
+      existing.z = ++order;
+      existing.element.style.zIndex = String(existing.z);
+      if (!wasTop) onChange?.();
       return;
     }
     const win = create(id);
@@ -69,18 +79,27 @@ export function createFloatingWindows(layerClass, css, create) {
     element.dataset.deviceWindow = '';
     element.addEventListener('pointerdown', event => {
       event.stopPropagation();
-      element.style.zIndex = String(++order);
+      const wasTop = win.z === order;
+      win.z = ++order;
+      element.style.zIndex = String(win.z);
+      if (!wasTop) onChange?.();
     });
     element.addEventListener('keydown', event => event.stopPropagation());
     element.querySelector('header').addEventListener('pointerdown', event => startDrag(win, event));
     if (!windows.size) window.addEventListener('resize', resize);
     windows.set(id, win);
     layer.appendChild(element);
-    element.style.zIndex = String(++order);
+    win.z = ++order;
+    element.style.zIndex = String(win.z);
     const anchor = point || { x: 80, y: 80 };
-    const left = anchor.x + element.offsetWidth + 8 > window.innerWidth
-      ? anchor.x - element.offsetWidth - 12 : anchor.x;
-    place(win, left, anchor.y);
+    if (point?.exact === true) {
+      place(win, anchor.x, anchor.y);
+    } else {
+      const left = anchor.x + element.offsetWidth + 8 > window.innerWidth
+        ? anchor.x - element.offsetWidth - 12 : anchor.x;
+      place(win, left, anchor.y);
+    }
+    onChange?.();
   }
 
   function close(id) {
@@ -91,6 +110,7 @@ export function createFloatingWindows(layerClass, css, create) {
     if (!windows.size) window.removeEventListener('resize', resize);
     win.onClose?.();
     win.element.remove();
+    onChange?.();
   }
 
   function closeAll() {

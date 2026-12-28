@@ -34,6 +34,8 @@ import {
   canAutoRouteSelection,
   canCopySelection,
   canRotateSelection,
+  resolveStretchFreeEnds,
+  selectedFreeEnds,
   selectionCustomDefinitionId,
   selectionFromObjects,
   selectionObjects,
@@ -66,6 +68,8 @@ import {
   attachFreeEnd,
   previewMoveFreeEnd,
   moveFreeEnd,
+  previewStretchFreeEnds,
+  stretchFreeEnds,
   wireJunctionEnd,
   previewCreateFreeWire,
   createFreeWire,
@@ -92,6 +96,7 @@ import { screenToWorld, zoomAt } from './view.js';
 import {
   collectConnectedPins,
   componentsInRect,
+  freeEndsInRect,
   freeLineEnd,
   hitToggleSwitch,
   hitButtonSwitch,
@@ -198,7 +203,7 @@ export function attachInput(options) {
   const canvas = options.canvas;
   const app = options.app;
   const toast = options.toast;
-  const devices = attachDevices(app,canvas,toast);
+  const devices = attachDevices(app,canvas,toast,{onWindowStateChange:options.onWindowStateChange});
   const menu = options.menu;
   const frameForm = options.frameForm;
   const labelContext = canvas.getContext?.('2d');
@@ -234,6 +239,7 @@ export function attachInput(options) {
   let componentDrag = null;
   let wireDrag = null;
   let endpointDrag = null;
+  let multiEndpointDrag = null;
   let freeDraw = null;
   let marquee = null;
   let groupDrag = null;
@@ -328,6 +334,7 @@ export function attachInput(options) {
     app.overlay.rubber = null;
     app.overlay.wireDrag = null;
     app.overlay.endpointDrag = null;
+    app.overlay.multiEndpointDrag = null;
     app.overlay.marquee = null;
     app.overlay.groupDrag = null;
     marquee = null;
@@ -363,6 +370,7 @@ export function attachInput(options) {
     componentDrag = null;
     wireDrag = null;
     endpointDrag = null;
+    multiEndpointDrag = null;
     freeDraw = null;
     panDrag = null;
     cancelPortDrag();
@@ -968,6 +976,7 @@ export function attachInput(options) {
         endA: copyEnd(wire.endA),
         endB: copyEnd(wire.endB)
       };
+      if (wire.label) copiedWire.label = JSON.parse(JSON.stringify(wire.label));
       if (wire.width === 4) {
         copiedWire.width = 4;
         copiedWire.laneSide = wire.laneSide === 'right' ? 'right' : 'left';
@@ -1518,10 +1527,123 @@ export function attachInput(options) {
       app.render();
       return;
     }
+    const freeEnds = freeEndsInRect(app.getState(), app.getView(), rect);
     if (box.additive) {
-      app.setSelection(unionSelection(box.baseSelection, components, wires, frames));
+      app.setSelection(unionSelection(box.baseSelection, components, wires, frames, freeEnds));
     } else {
-      app.setSelection(selectionFromObjects(components, wires, frames));
+      app.setSelection(selectionFromObjects(components, wires, frames, freeEnds));
+    }
+    app.render();
+  }
+
+  function endpointDragDistance(drag, screen) {
+    return Math.hypot(screen.x - drag.startScreen.x, screen.y - drag.startScreen.y);
+  }
+
+  function startMultiEndpointDrag(targets, anchor, screen) {
+    setEndpointHover(null);
+    multiEndpointDrag = {
+      targets: targets.map(item => ({ wireId: item.wireId, side: item.side })),
+      anchor: {
+        wireId: anchor.wireId,
+        side: anchor.side,
+        point: { x: anchor.point.x, y: anchor.point.y }
+      },
+      startScreen: { x: screen.x, y: screen.y },
+      startWorld: screenToWorld(screen, app.getView()),
+      moved: false,
+      axis: null,
+      delta: 0,
+      signature: null
+    };
+    app.overlay.multiEndpointDrag = null;
+  }
+
+  function fallbackMultiStretchWires(state, targets, axis, delta) {
+    const wires = [];
+    for (const target of targets) {
+      const wire = state.wires[target.wireId];
+      const points = wire && wire.points;
+      if (!points || points.length < 2) continue;
+      const tip = target.side === 'A' ? points[0] : points[points.length - 1];
+      wires.push({
+        id: target.wireId,
+        points: [
+          { x: tip.x, y: tip.y },
+          {
+            x: tip.x + (axis === 'x' ? delta : 0),
+            y: tip.y + (axis === 'y' ? delta : 0)
+          }
+        ],
+        band: isBandWire(wire),
+        laneSide: wire.laneSide || 'left',
+        twists: []
+      });
+    }
+    return wires;
+  }
+
+  function updateMultiEndpointDrag(screen) {
+    if (!multiEndpointDrag) return;
+    if (!multiEndpointDrag.moved && endpointDragDistance(multiEndpointDrag, screen) <= 3) return;
+    multiEndpointDrag.moved = true;
+
+    const world = screenToWorld(screen, app.getView());
+    const dxWorld = world.x - multiEndpointDrag.startWorld.x;
+    const dyWorld = world.y - multiEndpointDrag.startWorld.y;
+    const axis = Math.abs(dxWorld) >= Math.abs(dyWorld) ? 'x' : 'y';
+    const delta = snapToWireGrid(axis === 'x' ? dxWorld : dyWorld);
+    const signature = axis + ':' + delta;
+    if (signature === multiEndpointDrag.signature) return;
+    multiEndpointDrag.signature = signature;
+    multiEndpointDrag.axis = axis;
+    multiEndpointDrag.delta = delta;
+
+    if (delta === 0) {
+      app.overlay.multiEndpointDrag = null;
+      app.render();
+      return;
+    }
+
+    const state = app.getState();
+    const preview = previewStretchFreeEnds(state, multiEndpointDrag.targets, axis, delta, {
+      definitions: app.getDefinitions()
+    });
+    if (preview && preview.ok) {
+      app.overlay.multiEndpointDrag = {
+        status: 'valid',
+        wires: preview.wires || []
+      };
+    } else {
+      const previewWires = preview && Array.isArray(preview.wires) && preview.wires.length > 0
+        ? preview.wires
+        : fallbackMultiStretchWires(state, multiEndpointDrag.targets, axis, delta);
+      app.overlay.multiEndpointDrag = {
+        status: 'invalid',
+        wires: previewWires
+      };
+    }
+    app.render();
+  }
+
+  // 多端点按最后预览提交，单端点在松手时重新命中目标。
+  function finishMultiEndpointDrag() {
+    const drag = multiEndpointDrag;
+    multiEndpointDrag = null;
+    app.overlay.multiEndpointDrag = null;
+    if (!drag) {
+      app.render();
+      return;
+    }
+    if (!drag.moved) {
+      commitSelection('wire', drag.anchor.wireId);
+      return;
+    }
+    if (drag.delta !== 0 && drag.axis) {
+      const result = stretchFreeEnds(app.getState(), drag.targets, drag.axis, drag.delta, {
+        definitions: app.getDefinitions()
+      });
+      app.commit(result);
     }
     app.render();
   }
@@ -1647,9 +1769,7 @@ export function attachInput(options) {
 
   function updateEndpointDrag(screen) {
     if (!endpointDrag) return;
-    const dx = screen.x - endpointDrag.startScreen.x;
-    const dy = screen.y - endpointDrag.startScreen.y;
-    if (!endpointDrag.moved && Math.hypot(dx, dy) < 3) return;
+    if (!endpointDrag.moved && endpointDragDistance(endpointDrag, screen) < 3) return;
     endpointDrag.moved = true;
 
     const state = app.getState();
@@ -2211,6 +2331,18 @@ export function attachInput(options) {
     // 先选端点所属导线；T 点属于支线，即使它落在宿主线身上。
     const draggableEnd = nearestDraggableWireEnd(state, view, world);
     if (draggableEnd) {
+      if (draggableEnd.sourceKind === 'free' && !app.isDraftStructureLocked()) {
+        const stretchTargets = resolveStretchFreeEnds(state, app.getSelection(), draggableEnd.end);
+        if (stretchTargets && stretchTargets.length >= 2) {
+          startMultiEndpointDrag(stretchTargets, draggableEnd.end, screen);
+          try {
+            canvas.setPointerCapture(event.pointerId);
+          } catch (err) {
+            // 忽略。
+          }
+          return;
+        }
+      }
       commitSelection('wire', draggableEnd.end.wireId);
       if (!app.isDraftStructureLocked()) {
         startEndpointDrag(draggableEnd.end, screen, draggableEnd.sourceKind);
@@ -2381,7 +2513,7 @@ export function attachInput(options) {
       return;
     }
     const idle = !panDrag && copySession.phase !== 'placing' && !armed && !componentDrag &&
-      !wireDrag && !endpointDrag && !freeDraw && !marquee &&
+      !wireDrag && !endpointDrag && !multiEndpointDrag && !freeDraw && !marquee &&
       !frameDraw && !frameDrag && !groupDrag && !portDrag;
     let idleState = null;
     let idleView = null;
@@ -2398,8 +2530,15 @@ export function attachInput(options) {
       let hoveredEndpoint = null;
       if (app.getMode() === 'select' && !app.isDraftStructureLocked()) {
         const draggableEnd = nearestDraggableWireEnd(idleState, idleView, idleWorld);
-        if (draggableEnd && isBandWire(idleState.wires[draggableEnd.end.wireId])) {
-          hoveredEndpoint = draggableEnd.end;
+        if (draggableEnd) {
+          const isBand = isBandWire(idleState.wires[draggableEnd.end.wireId]);
+          const isSelectedFree = draggableEnd.sourceKind === 'free' &&
+            selectedFreeEnds(idleState, app.getSelection()).some(item =>
+              item.wireId === draggableEnd.end.wireId && item.side === draggableEnd.end.side
+            );
+          if (isBand || isSelectedFree) {
+            hoveredEndpoint = draggableEnd.end;
+          }
         }
       }
       setEndpointHover(hoveredEndpoint);
@@ -2484,6 +2623,11 @@ export function attachInput(options) {
 
     if (endpointDrag) {
       updateEndpointDrag(screen);
+      return;
+    }
+
+    if (multiEndpointDrag) {
+      updateMultiEndpointDrag(screen);
       return;
     }
 
@@ -2619,6 +2763,11 @@ export function attachInput(options) {
       releaseCapture(event);
       return;
     }
+    if (multiEndpointDrag) {
+      finishMultiEndpointDrag();
+      releaseCapture(event);
+      return;
+    }
     if (freeDraw) {
       finishFreeDraw(event);
       releaseCapture(event);
@@ -2664,6 +2813,10 @@ export function attachInput(options) {
     if (endpointDrag) {
       endpointDrag = null;
       app.overlay.endpointDrag = null;
+    }
+    if (multiEndpointDrag) {
+      multiEndpointDrag = null;
+      app.overlay.multiEndpointDrag = null;
     }
     if (freeDraw) {
       freeDraw = null;
@@ -2887,14 +3040,15 @@ export function attachInput(options) {
     if (selection?.kind === 'frame') helpType = 'FRAME';
     const help = componentHelpItem(app, helpType, customDefinitionId);
     if (help) items.push(help);
-    if (componentId) {
+    const instanceIdTarget = componentId || (selection?.kind === 'wire' ? selection.id : null);
+    if (instanceIdTarget && app.visibleInstanceIds) {
       const ids = app.visibleInstanceIds;
-      const visible = ids.has(componentId);
+      const visible = ids.has(instanceIdTarget);
       items.push({
         label: visible ? t('隐藏实例 ID') : t('显示实例 ID'),
         onSelect() {
-          if (visible) ids.delete(componentId);
-          else ids.add(componentId);
+          if (visible) ids.delete(instanceIdTarget);
+          else ids.add(instanceIdTarget);
           app.render();
         }
       });
@@ -2917,7 +3071,7 @@ export function attachInput(options) {
         }).concat([{ label: t('清除该 net 染色'), onSelect: function () { app.setNetColor(wireId, null); } }]));
       } });
     }
-    const editableLabelTarget = labelTarget || (selection?.kind === 'component' ? {kind:'component',id:selection.id} : null);
+    const editableLabelTarget = labelTarget || (selection?.kind === 'component' || selection?.kind === 'wire' ? target : null);
     if (editableLabelTarget && canEditLabels()) {
       const target = editableLabelTarget;
       const existing = objectLabel(state,target);
@@ -2985,12 +3139,16 @@ export function attachInput(options) {
       if (canRotateSelection(state, selection)) {
         items.push({
           label: t('左旋 90°'),
+          data: { rotate: 'left' },
+          keepOpen: true,
           onSelect: function () {
             rotateSelection(selection, 3);
           }
         });
         items.push({
           label: t('右旋 90°'),
+          data: { rotate: 'right' },
+          keepOpen: true,
           onSelect: function () {
             rotateSelection(selection, 1);
           }
@@ -3037,7 +3195,7 @@ export function attachInput(options) {
       return;
     }
 
-    if (event.defaultPrevented || event.isComposing || options.dialog?.isOpen?.()) return;
+    if (event.defaultPrevented || event.isComposing || options.dialog?.isOpen?.() || options.searchBar?.isOpen?.()) return;
     const tool = lookupShortcut(event, options.getShortcuts?.());
     if (tool) {
       if (tool === 'COPY' && (app.isDraftStructureLocked() || window.getSelection()?.toString())) return;
@@ -3084,6 +3242,11 @@ export function attachInput(options) {
     releaseActiveButton();
     spaceHeld = false;
     cancelCtrlCopyDrag();
+    if (multiEndpointDrag) {
+      multiEndpointDrag = null;
+      app.overlay.multiEndpointDrag = null;
+      app.render();
+    }
   }
 
   function handlePointerLeave() {

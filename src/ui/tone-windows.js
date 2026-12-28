@@ -41,9 +41,9 @@ function buildToneOptionsMarkup() {
   ).join('');
 }
 
-export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
+export function createToneWindows({ onConfig, onPreview, audioEngine, onChange } = {}) {
   const { open, close, closeAll, windows, setHidden } =
-    createFloatingWindows('tone-windows', STYLE, create);
+    createFloatingWindows('tone-windows', STYLE, create, { onChange });
 
   function applyWinLocale(win) {
     win.closeBtn.setAttribute('aria-label', t('关闭'));
@@ -218,5 +218,22 @@ export function createToneWindows({ onConfig, onPreview, audioEngine } = {}) {
     }
   }
 
-  return { open, close, closeAll, sync, refreshLocale };
+  function exportState() {
+    const result = [];
+    for (const [id, win] of windows) {
+      result.push({ type: 'tone', id, x: win.x, y: win.y, z: win.z ?? 0 });
+    }
+    return result;
+  }
+
+  function restoreState(entries, state) {
+    if (!Array.isArray(entries)) return;
+    const sorted = [...entries].sort((a, b) => (a?.z ?? 0) - (b?.z ?? 0));
+    for (const entry of sorted) {
+      if (state?.components?.[entry?.id]?.type !== 'TONE_GENERATOR') continue;
+      open(entry.id, { x: entry.x, y: entry.y, exact: true });
+    }
+  }
+
+  return { open, close, closeAll, sync, refreshLocale, exportState, restoreState };
 }

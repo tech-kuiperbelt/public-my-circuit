@@ -199,6 +199,7 @@ export function createController(context) {
         context.input && context.input.startCopySnapshot) {
       context.input.startCopySnapshot(options.copySnapshot);
     }
+    context.onWorkbenchStateChange?.();
   }
 
   async function switchEncapsulationToEdit() {
@@ -282,6 +283,7 @@ export function createController(context) {
     context.revealWorkbenchCanvas();
     context.updateRuntimeStatus();
     context.app.render();
+    context.onWorkbenchStateChange?.();
     context.toast.show(t('已进入编辑模式'));
   }
 
@@ -422,6 +424,7 @@ export function createController(context) {
     context.updatePlacementHint();
     context.updateRuntimeStatus();
     context.app.render();
+    context.onWorkbenchStateChange?.();
     context.toast.show(t('已切换为新元件「{name}」，点击“保存”后写入元件库', { name }));
   }
 
@@ -524,6 +527,7 @@ export function createController(context) {
     context.updatePlacementHint();
     context.updateRuntimeStatus();
     context.app.render();
+    context.onWorkbenchStateChange?.();
   }
 
   function closeEncapsulationEditor() {
@@ -553,6 +557,7 @@ export function createController(context) {
     context.updatePlacementHint();
     context.updateRuntimeStatus();
     context.app.render();
+    context.onWorkbenchStateChange?.();
   }
 
   function generateDefinitionId() {
@@ -599,6 +604,7 @@ export function createController(context) {
     context.syncDraftPanel();
     context.updateRuntimeStatus();
     context.app.render();
+    context.onWorkbenchStateChange?.();
   }
 
   async function saveEncapsulationEditor(options) {

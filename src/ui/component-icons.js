@@ -169,6 +169,10 @@ const ICONS = [
     '比较两个数的大小或是否相等。',
     '输入 A、B；输出相等、大于、小于等结果。',
     'CMP', 6, MODULE_PINS_2_IN_2_OUT),
+  moduleIcon('ZERO', '零检测器', 'combinational',
+    '检测输入是否全部为 0。',
+    '输入若干数据位；全部为 0 时输出 1，否则输出 0。',
+    'ZERO', 4.7, MODULE_PINS),
 
   // 时序逻辑：带状态，输出还取决于历史。
   moduleIcon('SRLATCH', 'SR 锁存器', 'sequential',
@@ -247,6 +251,10 @@ const ICONS = [
     '保存下一条指令的地址。',
     '输入跳转地址、时钟；输出当前地址。',
     'PC', 6.5, MODULE_PINS),
+  moduleIcon('SP', '栈指针', 'register',
+    '保存栈顶地址，用于压栈、出栈和子程序调用。',
+    '输入栈顶更新值与时钟；输出当前栈顶地址。',
+    'SP', 6.5, MODULE_PINS),
   moduleIcon('IR', '指令寄存器', 'register',
     '保存当前正在执行的指令。',
     '输入指令、时钟；输出指令字段。',

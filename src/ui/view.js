@@ -9,7 +9,8 @@ import { decodeToneState } from '../core/tone.js';
 import { decodeBuzzerState } from '../core/buzzer.js';
 import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
-import { drawObjectLabels } from './object-labels.js';
+import { drawObjectLabels, objectLabelLayouts, wireMidpoint } from './object-labels.js';
+import { searchFlashIntensity } from './sheet-search.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
 import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
 import {
@@ -58,6 +59,7 @@ import {
   frameScreenRect
 } from './frame.js';
 import { TOGGLE_SWITCH_RADIUS_RATIO } from './hit.js';
+import { selectedFreeEnds } from './selection.js';
 import { getOscillationHighlight, oscillationPulse } from './oscillation-highlight.js';
 
 export const MIN_SCALE = 0.5;
@@ -2341,6 +2343,39 @@ function drawWireSelection(ctx, state, view, selection, oscillatingWires, wireBr
   drawBandLayer(canvasPalette.background, bandGapWidth, bandGapOffset);
 }
 
+// 框选中的多个悬空端点亮橙色菱形手柄，与青色线身选中强区分，直观指示可一起拉伸的端点组。
+function drawSelectedFreeEnds(ctx, state, view, selection, viewport) {
+  const ends = selectedFreeEnds(state, selection);
+  if (ends.length === 0) {
+    return;
+  }
+  const scale = view && Number.isFinite(view.scale) ? view.scale : 1;
+  const radius = Math.max(5, Math.min(8, WIRE_GRID * scale * 0.34));
+  const fill = themeColor('#ff9f1c', '#EA580C', '#CB4B16');
+  const border = themeColor('#fff3d6', '#ffffff', '#fdf6e3');
+  ctx.save();
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = themeColor('rgba(255, 159, 28, 0.55)', 'rgba(234, 88, 12, 0.35)', 'rgba(203, 75, 22, 0.45)');
+  ctx.shadowBlur = 5;
+  for (const item of ends) {
+    if (!item.point || !pointVisible(item.point, viewport)) {
+      continue;
+    }
+    const point = worldToScreen(item.point, view);
+    ctx.beginPath();
+    ctx.moveTo(point.x, point.y - radius);
+    ctx.lineTo(point.x + radius, point.y);
+    ctx.lineTo(point.x, point.y + radius);
+    ctx.lineTo(point.x - radius, point.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawOscillatingComponents(ctx, state, view, highlight, pulse, definitions) {
   if (!highlight) return;
   ctx.save();
@@ -2492,6 +2527,36 @@ function drawWireDrag(ctx, view, drag) {
   strokePolyline(ctx, drag.points, view, color, 2, [8, 6]);
   for (const branch of drag.branches || []) {
     strokePolyline(ctx, branch.points, view, color, 2, [8, 6]);
+  }
+}
+
+// 批量悬空端点拉伸预览：4 位带线半透明显示，1 位线蓝色虚线；非法时全部红色虚线。
+function drawMultiEndpointDrag(ctx, view, drag) {
+  if (!drag || !Array.isArray(drag.wires) || drag.wires.length === 0) {
+    return;
+  }
+  const invalid = drag.status === 'invalid';
+  for (const wire of drag.wires) {
+    const points = wire && wire.points;
+    if (!points || points.length < 2) {
+      continue;
+    }
+    if (!invalid && wire.band) {
+      const cells = bandCellsForPoints(points);
+      if (cells) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        drawBandWire(ctx, view, cells, canvasPalette.wire, wire);
+        ctx.restore();
+        continue;
+      }
+    }
+    const color = invalid ? canvasPalette.error : canvasPalette.preview;
+    strokePolyline(ctx, points, view, color, 2, [8, 6]);
+    if (!invalid) {
+      solidDot(ctx, points[0], view, color, 2.5);
+      solidDot(ctx, points[points.length - 1], view, color, 2.5);
+    }
   }
 }
 
@@ -2790,6 +2855,124 @@ export function drawDefinitionPreview(ctx, width, height, definition, selectedPo
   ctx.restore();
 }
 
+function drawSearchFlash(ctx, state, view, flash, definitions, portAnnotations, nowMs, reducedMotion) {
+  if (!flash || !flash.match || !state) return;
+  const elapsed = (Number.isFinite(nowMs) ? nowMs : 0) - flash.startTime;
+  const intensity = reducedMotion
+    ? (elapsed >= 0 && elapsed < flash.durationMs ? 0.85 : 0)
+    : searchFlashIntensity(elapsed, flash.durationMs, flash.cycles);
+  if (intensity <= 0.01) return;
+
+  const { match } = flash;
+  const color = themeColor('#ffd166', '#f59e0b', '#ffd166');
+  const glowColor = themeColor('rgba(255, 209, 102, 0.32)', 'rgba(245, 158, 11, 0.28)', 'rgba(255, 209, 102, 0.34)');
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (match.kind === 'component') {
+    const comp = state.components?.[match.id];
+    const bounds = comp && componentBounds(comp, definitions);
+    if (bounds) {
+      const pad = 4 + intensity * 3;
+      const x = bounds.x * view.scale + view.pan.x - pad;
+      const y = bounds.y * view.scale + view.pan.y - pad;
+      const w = bounds.w * view.scale + pad * 2;
+      const h = bounds.h * view.scale + pad * 2;
+      ctx.globalAlpha = 0.25 + intensity * 0.75;
+      ctx.fillStyle = glowColor;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5 + intensity * 1.5;
+      ctx.strokeRect(x, y, w, h);
+    }
+  } else if (match.kind === 'wire') {
+    const points = state.wires?.[match.id]?.points;
+    if (Array.isArray(points) && points.length >= 2) {
+      ctx.globalAlpha = 0.25 + intensity * 0.75;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(4, (state.wires[match.id].width === 4 ? 10 : 4) * Math.min(view.scale, 1.5)) + intensity * 4;
+      ctx.beginPath();
+      points.forEach((pt, index) => {
+        const sx = pt.x * view.scale + view.pan.x;
+        const sy = pt.y * view.scale + view.pan.y;
+        if (index === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+  } else if (match.kind === 'endpoint' || match.kind === 'pin' || match.kind === 'port') {
+    let pt = null;
+    if (match.kind === 'endpoint') {
+      const points = state.wires?.[match.id]?.points;
+      pt = Array.isArray(points) && points.length
+        ? (match.side === 'A' ? points[0] : points[points.length - 1])
+        : null;
+    } else if (match.kind === 'pin') {
+      const comp = state.components?.[match.id];
+      pt = comp && match.pinId ? pinWorld(comp, match.pinId, definitions) : null;
+    } else {
+      const entry = Array.isArray(portAnnotations)
+        ? portAnnotations.find(item => item && item.id === match.id)
+        : null;
+      pt = entry?.point || match.point || null;
+    }
+    if (pt) {
+      const sx = pt.x * view.scale + view.pan.x;
+      const sy = pt.y * view.scale + view.pan.y;
+      const r = 7 + intensity * 7;
+      ctx.globalAlpha = 0.25 + intensity * 0.75;
+      ctx.fillStyle = glowColor;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5 + intensity * 1.5;
+      ctx.stroke();
+    }
+  } else if (match.kind === 'frame') {
+    const frame = state.frames?.[match.id];
+    if (frame) {
+      const pad = 3 + intensity * 3;
+      const x = frame.x * view.scale + view.pan.x - pad;
+      const y = frame.y * view.scale + view.pan.y - pad;
+      const w = frame.w * view.scale + pad * 2;
+      const h = frame.h * view.scale + pad * 2;
+      ctx.globalAlpha = 0.25 + intensity * 0.75;
+      ctx.fillStyle = glowColor;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5 + intensity * 1.5;
+      ctx.strokeRect(x, y, w, h);
+    }
+  }
+
+  // 若目标带有标注文字，同步为文字区域绘制闪烁高亮框。
+  if (match.label && (match.kind === 'component' || match.kind === 'wire' || match.kind === 'endpoint')) {
+    const entry = objectLabelLayouts(ctx, state, view, definitions).find(item =>
+      item.target.kind === match.kind &&
+      item.target.id === match.id &&
+      (match.kind !== 'endpoint' || item.target.side === match.side)
+    );
+    if (entry) {
+      const pad = 3 + intensity * 2;
+      const x = entry.left - pad;
+      const y = entry.y - entry.height - pad;
+      const w = entry.width + pad * 2;
+      const h = entry.height + pad * 2;
+      ctx.globalAlpha = 0.25 + intensity * 0.75;
+      ctx.fillStyle = glowColor;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2 + intensity;
+      ctx.strokeRect(x, y, w, h);
+    }
+  }
+
+  ctx.restore();
+}
+
 export function render(ctx, width, height, state, view, ui, evaluation) {
   const overlay = ui || {};
   const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 4
@@ -2882,6 +3065,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   }
   drawWireCrossings(ctx, state, view, getWireCrossings(state), wireColor, oscillatingWires, pulse, viewport, frameBandCells);
   drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
+  drawSelectedFreeEnds(ctx, state, view, overlay.selection, viewport);
   drawSaveErrorHighlight(ctx, state, view, overlay.saveErrorHighlight, wireBridges, viewport);
 
   for (const componentId of Object.keys(state.components)) {
@@ -2912,9 +3096,16 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     ctx.textBaseline = 'top';
     for (const id of overlay.visibleInstanceIds) {
       const component = state.components[id];
-      if (!component) continue;
-      const bounds = componentBounds(component, defs);
-      const { x, y } = worldToScreen({ x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h }, view);
+      let anchor = null;
+      if (component) {
+        const bounds = componentBounds(component, defs);
+        anchor = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h };
+      } else {
+        const wire = state.wires?.[id];
+        if (wire?.points?.length) anchor = wireMidpoint(wire.points);
+      }
+      if (!anchor) continue;
+      const { x, y } = worldToScreen(anchor, view);
       const width = ctx.measureText(id).width;
       ctx.fillStyle = themeColor('#17212b', '#D8EEFC');
       ctx.fillRect(x - width / 2 - 3, y + 3, width + 6, size + 4);
@@ -2929,6 +3120,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   drawComponentSelection(ctx, state, view, overlay.selection, { definitions: (ui || {}).definitions });
   drawOscillatingComponents(ctx, state, view, highlight, pulse, overlay.definitions);
   drawWireDrag(ctx, view, overlay.wireDrag || overlay.endpointDrag);
+  drawMultiEndpointDrag(ctx, view, overlay.multiEndpointDrag);
   drawGroupDrag(ctx, view, overlay.groupDrag, { definitions: (ui || {}).definitions });
   drawCopyGhost(ctx, view, overlay.copyGhost, { definitions: (ui || {}).definitions });
   drawPreview(ctx, view, overlay.preview);
@@ -2938,6 +3130,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   drawHover(ctx, view, overlay.hoverAnchor);
   drawMarquee(ctx, overlay.marquee);
   drawFramePreview(ctx, view, overlay.frameDraw || overlay.frameDrag);
+  drawSearchFlash(ctx, state, view, overlay.searchFlash, overlay.definitions, overlay.portAnnotations, overlay.oscillationTimeMs, overlay.reducedMotion);
 
   ctx.restore();
 }
