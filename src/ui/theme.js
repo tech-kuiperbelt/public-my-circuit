@@ -1,4 +1,24 @@
-// The head script restores data-theme before first paint.
+// The head script restores data-theme and data-theme-mode before first paint.
+export const THEME_STORAGE_KEY = 'my-circuit.theme';
+
+export function resolveAutoTheme(date = new Date()) {
+  const hour = date.getHours();
+  return hour >= 6 && hour < 18 ? 'light' : 'polar';
+}
+
+export function resolveTheme(mode, date = new Date()) {
+  return mode === 'dark' || mode === 'light' || mode === 'candy' || mode === 'polar'
+    ? mode
+    : resolveAutoTheme(date);
+}
+
+export function currentThemeMode() {
+  const mode = globalThis.document?.documentElement?.dataset?.themeMode;
+  if (mode === 'auto' || mode === 'dark' || mode === 'light' || mode === 'candy' || mode === 'polar') return mode;
+  const theme = globalThis.document?.documentElement?.dataset?.theme;
+  return theme === 'dark' || theme === 'light' || theme === 'candy' || theme === 'polar' ? theme : 'auto';
+}
+
 export function currentTheme() {
   const theme = globalThis.document?.documentElement?.dataset?.theme;
   return theme === 'light' || theme === 'candy' || theme === 'polar' ? theme : 'dark';
@@ -15,7 +35,7 @@ export function themeColor(dark, light, polar = dark) {
 
 export function saveTheme(storage, theme) {
   try {
-    storage.setItem('my-circuit.theme', theme);
+    storage.setItem(THEME_STORAGE_KEY, theme);
     return true;
   } catch {
     return false;

@@ -1,7 +1,7 @@
 import { currentTheme } from './theme.js';
 import { t } from './i18n.js';
 import { resolveControlScene } from '../core/instance-control.js';
-import { operationPanelItems, operationPanelRows } from './operation-panel-layout.js';
+import { operationPanelItems, operationPanelRows, operationPanelColumns, parseOperationPanelCellKey } from './operation-panel-layout.js';
 import { getDefinition } from '../core/definition-source.js';
 import {
   SEVEN_SEG_ALL_PIN_IDS,
@@ -37,6 +37,7 @@ const STYLE = `
 .operation-window-bit{position:absolute;border:0;padding:0;background:transparent;color:transparent;font:0/0 sans-serif;cursor:pointer;touch-action:none;border-radius:2px;transform:translate(-50%,-50%)}
 .operation-window-hit:disabled,.operation-window-bit:disabled{cursor:default;opacity:.5}
 .operation-window-row-label{overflow-wrap:anywhere;min-width:0;padding-right:8px;text-align:right;align-self:center;color:${OPERATION_PANEL_LABEL_COLOR};font:${OPERATION_PANEL_LABEL_FONT}}
+.operation-window-cell-label{overflow-wrap:anywhere;min-width:0;padding:0 8px;text-align:right;align-self:center;color:${OPERATION_PANEL_LABEL_COLOR};font:${OPERATION_PANEL_LABEL_FONT}}
 .operation-window-status{padding:0 12px 9px;color:var(--ui-accent-text, #f7be80);font-size:12px}
 `;
 
@@ -138,7 +139,7 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   function build(win, resolved, items) {
     win.grid.textContent = '';
     win.controls = [];
-    const columns = resolved.definition.operationPanel.columns;
+    const columns = Math.max(1, operationPanelColumns(resolved.definition.operationPanel, items));
     const rows = operationPanelRows(resolved.definition.operationPanel, items);
     Object.assign(win.grid.style, {
       gridTemplateColumns: `${LABEL_WIDTH}px repeat(${columns}, ${SLOT}px)`,
@@ -153,6 +154,20 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       Object.assign(label.style, { gridRow: String(row + 1), gridColumn: '1' });
       win.grid.appendChild(label);
       win.rowLabels.push(label);
+    }
+    const occupied = new Set(items.map(item => `${item.row}:${item.column}`));
+    win.cellLabels = new Map();
+    for (const [key, text] of Object.entries(resolved.definition.operationPanel.cellLabels || {})) {
+      if (!text || occupied.has(key)) continue;
+      const pos = parseOperationPanelCellKey(key);
+      if (!pos || pos.row >= rows || pos.column >= columns) continue;
+      const label = document.createElement('span');
+      label.className = 'operation-window-cell-label';
+      label.dataset.row = String(pos.row);
+      label.dataset.column = String(pos.column);
+      Object.assign(label.style, { gridRow: String(pos.row + 1), gridColumn: String(pos.column + 2) });
+      win.grid.appendChild(label);
+      win.cellLabels.set(key, label);
     }
     const definitions = app.getDefinitions();
     for (const item of items) {
@@ -276,9 +291,15 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
         win.ariaLabel = ariaLabel;
         win.element.setAttribute('aria-label', ariaLabel);
       }
+      const occupied = new Set(items.map(item => `${item.row}:${item.column}`));
+      const cellLabelKeys = Object.entries(resolved.definition.operationPanel.cellLabels || {})
+        .filter(([key, text]) => text && !occupied.has(key))
+        .map(([key]) => key)
+        .sort();
       const signature = JSON.stringify([
         operationPanelRows(resolved.definition.operationPanel, items),
-        resolved.definition.operationPanel.columns,
+        Math.max(1, operationPanelColumns(resolved.definition.operationPanel, items)),
+        cellLabelKeys,
         items.map(item => {
           const definition = item.component.type === 'CUSTOM' ? getDefinition(definitions, item.component.definitionId) : null;
           return [item.componentId, item.row, item.column, item.component.type, item.rotation, item.label,
@@ -294,6 +315,10 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
       }
       win.rowLabels?.forEach((node, row) => {
         const labelText = resolved.definition.operationPanel.rowLabels?.[row] || '';
+        if (node.textContent !== labelText) node.textContent = labelText;
+      });
+      win.cellLabels?.forEach((node, key) => {
+        const labelText = resolved.definition.operationPanel.cellLabels?.[key] || '';
         if (node.textContent !== labelText) node.textContent = labelText;
       });
       const resolvedEvaluation = resolved.evaluation;

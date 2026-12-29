@@ -7,15 +7,27 @@ layout: null
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>
-    let initialTheme = 'dark';
+    function resolveAutoTheme() {
+      const hour = new Date().getHours();
+      return hour >= 6 && hour < 18 ? 'light' : 'polar';
+    }
+    let initialThemeMode = 'auto';
+    let initialTheme = resolveAutoTheme();
     let initialBoxSize = 'small';
     let initialLocale = 'zh';
     try {
       const savedTheme = localStorage.getItem('my-circuit.theme');
       if (savedTheme === 'playful') {
+        initialThemeMode = 'candy';
         initialTheme = 'candy';
         localStorage.setItem('my-circuit.theme', initialTheme);
-      } else if (['light', 'candy', 'polar'].includes(savedTheme)) initialTheme = savedTheme;
+      } else if (['dark', 'polar', 'light', 'candy'].includes(savedTheme)) {
+        initialThemeMode = savedTheme;
+        initialTheme = savedTheme;
+      } else if (savedTheme === 'auto') {
+        initialThemeMode = 'auto';
+        initialTheme = resolveAutoTheme();
+      }
       if (localStorage.getItem('my-circuit.box-size') === 'large') initialBoxSize = 'large';
       const savedLocale = localStorage.getItem('my-circuit.locale');
       if (savedLocale === 'zh' || savedLocale === 'en') {
@@ -36,6 +48,7 @@ layout: null
         }
       }
     } catch {}
+    document.documentElement.dataset.themeMode = initialThemeMode;
     document.documentElement.dataset.theme = initialTheme;
     document.documentElement.dataset.boxSize = initialBoxSize;
     document.documentElement.dataset.locale = initialLocale;
@@ -2721,6 +2734,8 @@ layout: null
     .theme-options label:has(:checked) { border-color:currentColor; }
     .theme-options span[aria-hidden="true"] { width:32px; height:20px; border:1px solid #888; border-radius:3px;
       background:linear-gradient(#333 30%, #1b1b1b 30% 60%, #63b08a 60% 70%, #1b1b1b 70%); }
+    .theme-options input[value="auto"] + span {
+      background:linear-gradient(135deg, #fafaf7 0% 47%, #49637a 47% 50%, #2aa198 50% 53%, #17191d 53% 100%); }
     .theme-options input[value="light"] + span {
       background:linear-gradient(white 30%, #fafaf7 30% 60%, #49637a 60% 70%, #fafaf7 70%); }
     .theme-options input[value="polar"] + span {
@@ -2955,6 +2970,7 @@ layout: null
       <section aria-labelledby="theme-title">
         <div class="settings-section-header"><h3 id="theme-title" data-i18n="主题">主题</h3></div>
         <div class="theme-options">
+          <label><input type="radio" name="theme" value="auto"><span aria-hidden="true"></span><span data-i18n="自动">自动</span></label>
           <label><input type="radio" name="theme" value="dark"><span aria-hidden="true"></span><span data-i18n="暗色">暗色</span></label>
           <label><input type="radio" name="theme" value="polar"><span aria-hidden="true"></span><span data-i18n="极夜">极夜</span></label>
           <label><input type="radio" name="theme" value="light"><span aria-hidden="true"></span><span data-i18n="浅色">浅色</span></label>

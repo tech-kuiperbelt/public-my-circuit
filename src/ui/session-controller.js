@@ -1244,7 +1244,7 @@ export function createSessionController(options = {}) {
     const current = library.definitions[definitionId];
     if (!current) return { ok: false, reason: 'NOT_FOUND' };
     const payload = { id: definitionId };
-    for (const key of ['name', 'icon', 'iconBadge', 'operationPanel', 'description']) {
+    for (const key of ['name', 'icon', 'iconBadge', 'operationPanel', 'description', 'netColors']) {
       if (metadata && Object.hasOwn(metadata, key)) payload[key] = metadata[key];
     }
     return mutateLibraryOperation('update-metadata', payload);

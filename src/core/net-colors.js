@@ -128,3 +128,28 @@ export function remapCopiedNetColors(state, wires) {
   if (!Number.isSafeInteger(max + orders.length)) return null;
   return new Map(orders.map((order, index) => [order, max + index + 1]));
 }
+
+export function extractNetColors(state) {
+  const colors = {};
+  for (const [wireId, wire] of Object.entries(state?.wires || {})) {
+    const value = canonicalAnnotation(wire?.netColor);
+    if (value) colors[wireId] = value;
+  }
+  return colors;
+}
+
+export function applyNetColors(state, netColors, definitions) {
+  if (!netColors || typeof netColors !== 'object' || Array.isArray(netColors)) return null;
+  const wires = state?.wires || {};
+  for (const [wireId, value] of Object.entries(netColors)) {
+    if (!Object.hasOwn(wires, wireId) || !isValidNetColor(value)) return null;
+  }
+  const nextWires = {};
+  for (const [wireId, wire] of Object.entries(wires)) {
+    const copy = { ...wire };
+    if (Object.hasOwn(netColors, wireId)) copy.netColor = canonicalAnnotation(netColors[wireId]);
+    else delete copy.netColor;
+    nextWires[wireId] = copy;
+  }
+  return normalizeNetColors({ ...state, wires: nextWires }, definitions);
+}

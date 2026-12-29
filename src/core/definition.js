@@ -1314,5 +1314,15 @@ export function validateOperationPanel(panel, circuit) {
     if (item.rotation !== undefined && (!Number.isSafeInteger(item.rotation) || item.rotation < 0 || item.rotation > 3)) return false;
     ids.add(c.id); cells.add(key);
   }
+  if (panel.cellLabels !== undefined) {
+    if (!panel.cellLabels || typeof panel.cellLabels !== 'object' || Array.isArray(panel.cellLabels)) return false;
+    for (const [key, text] of Object.entries(panel.cellLabels)) {
+      const match = /^(0|[1-9][0-9]*):(0|[1-9][0-9]*)$/.exec(key);
+      if (!match) return false;
+      const row = Number(match[1]), col = Number(match[2]);
+      if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || col >= panel.columns || cells.has(key) ||
+          typeof text !== 'string' || /[\r\n\u2028\u2029]/u.test(text) || Array.from(text).length > 64) return false;
+    }
+  }
   return true;
 }

@@ -3,6 +3,7 @@ import { getDefinition } from '../core/definition-source.js';
 import { t } from './i18n.js';
 
 export const OPERATION_PANEL_DEFAULT_COLUMNS = 2;
+export const OPERATION_PANEL_MAX_COLUMNS = 32;
 export const OPERATION_PANEL_TYPES = new Set([
   'TOGGLE', 'GAMEPAD8', 'KEYBOARD8', 'TOGGLE4', 'BUTTON', 'LAMP', 'LAMP4', '7SEG_DISPLAY', 'HEX_DISPLAY', 'BUZZER'
 ]);
@@ -24,6 +25,26 @@ function validColumns(value) {
 
 function validRotation(value) {
   return Number.isSafeInteger(value) && value >= 0 && value <= 3;
+}
+
+export function parseOperationPanelCellKey(key) {
+  const match = /^(0|[1-9][0-9]*):(0|[1-9][0-9]*)$/.exec(key);
+  if (!match) return null;
+  const row = Number(match[1]), column = Number(match[2]);
+  if (!Number.isSafeInteger(row) || !Number.isSafeInteger(column)) return null;
+  return { row, column };
+}
+
+function cleanCellLabels(cellLabels, width, occupied) {
+  if (!cellLabels || typeof cellLabels !== 'object' || Array.isArray(cellLabels)) return undefined;
+  const next = {};
+  for (const [key, text] of Object.entries(cellLabels)) {
+    const parsed = parseOperationPanelCellKey(key);
+    if (!parsed || parsed.column >= width || occupied.has(key)) continue;
+    if (typeof text !== 'string' || !text) continue;
+    next[key] = text;
+  }
+  return Object.keys(next).length ? next : undefined;
 }
 
 export function operationPanelComponentLabel(definition, componentId, definitions) {
@@ -114,7 +135,13 @@ export function synchronizeOperationPanel(panel, circuit, definitions, columns =
     occupied.add(`${row}:${column}`);
     slot += 1;
   }
-  return { columns: width, items, ...(panel?.rowLabels ? {rowLabels: {...panel.rowLabels}} : {}) };
+  const cellLabels = cleanCellLabels(panel?.cellLabels, width, occupied);
+  return {
+    columns: width,
+    items,
+    ...(panel?.rowLabels ? { rowLabels: { ...panel.rowLabels } } : {}),
+    ...(cellLabels ? { cellLabels } : {})
+  };
 }
 
 export function moveOperationPanelItem(panel, componentId, row, column) {
@@ -123,11 +150,32 @@ export function moveOperationPanelItem(panel, componentId, row, column) {
   const source = panel.items.find(item => item.componentId === componentId);
   if (!source || (source.row === row && source.column === column)) return panel;
   const target = panel.items.find(item => item.row === row && item.column === column);
+  const nextItems = panel.items.map(item => item === source ? { ...item, row, column }
+    : item === target ? { ...item, row: source.row, column: source.column } : { ...item });
+  const occupied = new Set(nextItems.map(item => `${item.row}:${item.column}`));
+  const cellLabels = cleanCellLabels(panel.cellLabels, panel.columns, occupied);
+  const { cellLabels: _ignored, ...rest } = panel;
   return {
-    ...panel,
+    ...rest,
     columns: panel.columns,
-    items: panel.items.map(item => item === source ? { ...item, row, column }
-      : item === target ? { ...item, row: source.row, column: source.column } : { ...item })
+    items: nextItems,
+    ...(cellLabels ? { cellLabels } : {})
+  };
+}
+
+export function setOperationPanelCellLabel(panel, row, column, rawText) {
+  if (!panel || !validColumns(panel.columns) || !Number.isSafeInteger(row) || row < 0 ||
+      !Number.isSafeInteger(column) || column < 0 || column >= panel.columns) return panel;
+  const key = `${row}:${column}`;
+  if ((panel.items || []).some(item => item && item.row === row && item.column === column)) return panel;
+  const text = Array.from(String(rawText ?? '').replace(/[\r\n\u2028\u2029]/gu, '')).slice(0, 64).join('');
+  const nextCellLabels = { ...(panel.cellLabels || {}) };
+  if (text) nextCellLabels[key] = text;
+  else delete nextCellLabels[key];
+  const { cellLabels: _ignored, ...rest } = panel;
+  return {
+    ...rest,
+    ...(Object.keys(nextCellLabels).length ? { cellLabels: nextCellLabels } : {})
   };
 }
 
@@ -151,5 +199,26 @@ export function rotateOperationPanelItem(panel, componentId, delta = 1) {
 }
 
 export function operationPanelRows(panel, items = panel?.items || []) {
-  return Math.max(0, ...items.map(item => item.row + 1), ...Object.entries(panel?.rowLabels || {}).filter(([,text]) => text).map(([row]) => Number(row) + 1));
+  const occupied = new Set(items.map(item => `${item.row}:${item.column}`));
+  const cellRows = Object.entries(panel?.cellLabels || {})
+    .filter(([key, text]) => text && !occupied.has(key))
+    .map(([key]) => parseOperationPanelCellKey(key))
+    .filter(Boolean)
+    .map(pos => pos.row + 1);
+  return Math.max(
+    0,
+    ...items.map(item => item.row + 1),
+    ...Object.entries(panel?.rowLabels || {}).filter(([, text]) => text).map(([row]) => Number(row) + 1),
+    ...cellRows
+  );
+}
+
+export function operationPanelColumns(panel, items = panel?.items || []) {
+  const occupied = new Set(items.map(item => `${item.row}:${item.column}`));
+  const cellColumns = Object.entries(panel?.cellLabels || {})
+    .filter(([key, text]) => text && !occupied.has(key))
+    .map(([key]) => parseOperationPanelCellKey(key))
+    .filter(Boolean)
+    .map(pos => pos.column + 1);
+  return Math.max(0, ...items.map(item => item.column + 1), ...cellColumns);
 }

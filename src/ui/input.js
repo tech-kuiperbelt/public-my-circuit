@@ -3053,15 +3053,7 @@ export function attachInput(options) {
         }
       });
     }
-    if (app.isDraftStructureLocked()) {
-      if (items.length > 0) {
-        menu.openAt(event.clientX, event.clientY, items);
-      } else {
-        menu.close();
-      }
-      return;
-    }
-    if (wireHit && app.setNetColor && canEditLabels()) {
+    if (wireHit && app.setNetColor && (!app.canEdit || app.canEdit())) {
       const wireId = wireHit.id;
       const currentColor = netColorOfWire(state, wireId);
       items.push({ label: t('Net 颜色'), onSelect: function () {
@@ -3070,6 +3062,14 @@ export function attachInput(options) {
             onSelect: function () { app.setNetColor(wireId, entry.color); } };
         }).concat([{ label: t('清除该 net 染色'), onSelect: function () { app.setNetColor(wireId, null); } }]));
       } });
+    }
+    if (app.isDraftStructureLocked()) {
+      if (items.length > 0) {
+        menu.openAt(event.clientX, event.clientY, items);
+      } else {
+        menu.close();
+      }
+      return;
     }
     const editableLabelTarget = labelTarget || (selection?.kind === 'component' || selection?.kind === 'wire' ? target : null);
     if (editableLabelTarget && canEditLabels()) {

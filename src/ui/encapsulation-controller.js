@@ -1,4 +1,4 @@
-import { normalizeNetColors } from '../core/net-colors.js';
+import { extractNetColors, normalizeNetColors } from '../core/net-colors.js';
 // 封装生命周期：打开、编辑、保存、关闭与工作区恢复。
 import { initializeDraftOperationPanel, cloneValue, canEditDraftMetadata, draftPathHasDefinition, normalizeDraftPorts, validateDraftPorts, resolveDraftSaveErrorTarget, captureDraftBaseline, captureEditorWorkspace, restoreEditorWorkspace, draftHasChanges, createDraftDefinitionCandidate, suggestCopiedDefinitionName } from "./encapsulation-model.js";
 import { normalizeIconBadge } from "./component-icons.js";
@@ -643,7 +643,8 @@ export function createController(context) {
           description: draft.description || '',
           operationPanel: draft.operationPanel || null,
           icon: draft.icon || null,
-          iconBadge: draft.icon ? (draft.iconBadge || null) : null
+          iconBadge: draft.icon ? (draft.iconBadge || null) : null,
+          netColors: extractNetColors(draft.state)
         });
         if (!result.ok) {
           context.toast.show(context.formatLibraryError(result));

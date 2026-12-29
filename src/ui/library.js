@@ -5,6 +5,7 @@ import {
   validateDefinitionSave,
   validateDefinitionStructure
 } from '../core/definition.js';
+import { applyNetColors } from '../core/net-colors.js';
 import { t } from './i18n.js';
 
 export function emptyLibrary() {
@@ -151,7 +152,7 @@ export function definitionEditEligibility(library, sessionState, definitionId, c
   return { allowed: true, metadataOnly: false, reason: null, references: [] };
 }
 
-function metadataCandidate(current, payload) {
+function metadataCandidate(current, payload, definitions) {
   const candidate = Object.assign({}, current, {
     name: payload && payload.name,
     icon: payload && payload.icon !== undefined ? payload.icon : null,
@@ -161,6 +162,11 @@ function metadataCandidate(current, payload) {
   if (payload && Object.hasOwn(payload, 'operationPanel')) {
     if (payload.operationPanel === null || payload.operationPanel === undefined) delete candidate.operationPanel;
     else candidate.operationPanel = JSON.parse(JSON.stringify(payload.operationPanel));
+  }
+  if (payload && Object.hasOwn(payload, 'netColors')) {
+    const circuit = applyNetColors(current.circuit, payload.netColors, definitions);
+    if (!circuit) return null;
+    candidate.circuit = circuit;
   }
   return candidate;
 }
@@ -200,10 +206,10 @@ export function precheckLibraryMutation(kind, payload, library, sessionState, li
     const id = kind === 'delete' ? payload : payload && payload.id;
     if (!id || !definitionsOf(library)[id]) return { ok: false, reason: 'NOT_FOUND' };
     if (kind === 'update-metadata') {
-      checked = validateDefinitionStructure(
-        metadataCandidate(definitionsOf(library)[id], payload),
-        library
-      );
+      const candidate = metadataCandidate(definitionsOf(library)[id], payload, definitionsOf(library));
+      checked = candidate
+        ? validateDefinitionStructure(candidate, library)
+        : { ok: false, reason: 'INVALID_CIRCUIT', detail: 'netColors' };
     } else {
       const state = typeof sessionState === 'function' ? sessionState() : sessionState;
       const references = definitionReferences(library, state, id);
@@ -241,8 +247,9 @@ export function applyLibraryMutation(kind, payload, library, sessionState) {
   }
   if (kind !== 'delete') {
     const nextDefinition = kind === 'update-metadata'
-      ? metadataCandidate(current[id], payload)
+      ? metadataCandidate(current[id], payload, current)
       : payload;
+    if (!nextDefinition) return { ok: false, reason: 'INVALID_CIRCUIT', detail: 'netColors' };
     const nameTaken = Object.values(current).some(function (definition) {
       return (kind === 'create' || definition.id !== id) && definition.name === nextDefinition.name;
     });

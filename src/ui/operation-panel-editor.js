@@ -1,11 +1,14 @@
 import { canEditDraftMetadata } from './encapsulation-model.js';
 import { t } from './i18n.js';
 import {
+  OPERATION_PANEL_MAX_COLUMNS,
   operationPanelItems,
   synchronizeOperationPanel,
   moveOperationPanelItem,
   rotateOperationPanelItem,
-  operationPanelRows
+  setOperationPanelCellLabel,
+  operationPanelRows,
+  operationPanelColumns
 } from './operation-panel-layout.js';
 import {
   OPERATION_PANEL_LABEL_WIDTH,
@@ -29,6 +32,7 @@ export function createOperationPanelEditor({ app, onChange }) {
   const columns = document.createElement('input');
   columns.type = 'number';
   columns.min = '1';
+  columns.max = String(OPERATION_PANEL_MAX_COLUMNS);
   columns.step = '1';
   columns.setAttribute('aria-label', t('操作面板网格列数'));
   columns.style.width = '5em';
@@ -36,7 +40,12 @@ export function createOperationPanelEditor({ app, onChange }) {
   const hint = document.createElement('p');
   hint.className = 'encap-hint';
   const viewport = document.createElement('div');
-  viewport.style.overflow = 'auto';
+  viewport.className = 'operation-panel-viewport';
+  Object.assign(viewport.style, {
+    overflow: 'auto',
+    maxWidth: '100%',
+    maxHeight: 'clamp(220px, 34cqh, 460px)'
+  });
   const grid = document.createElement('div');
   grid.className = 'operation-panel-layout-grid';
   Object.assign(grid.style, {
@@ -48,7 +57,7 @@ export function createOperationPanelEditor({ app, onChange }) {
   applyOperationPanelGrid(grid);
   viewport.append(grid);
   element.append(toolbar, hint, viewport);
-  let draft = null, definitions = null, dragged = null;
+  let draft = null, definitions = null, dragged = null, displayColumns = 0;
   const itemElements = new Map();
 
   function change(edit) {
@@ -93,15 +102,29 @@ export function createOperationPanelEditor({ app, onChange }) {
   }
 
   columns.addEventListener('change', () => {
-    const value = Number(columns.value);
-    if (!Number.isSafeInteger(value) || value < 1) {
+    const raw = Number(columns.value);
+    if (!Number.isSafeInteger(raw) || raw < 1) {
       render(draft, definitions);
       return;
     }
+    const value = Math.min(raw, OPERATION_PANEL_MAX_COLUMNS);
+    columns.value = String(value);
     change(panel => synchronizeOperationPanel(panel, draft.state, definitions, value));
   });
-  grid.addEventListener('dragover', event => {
-    if (dragged && canEditDraftMetadata(draft)) event.preventDefault();
+  function autoScrollViewport(event) {
+    const rect = viewport.getBoundingClientRect();
+    const margin = 48;
+    const step = 20;
+    if (event.clientX > rect.right - margin) viewport.scrollLeft += step;
+    else if (event.clientX < rect.left + margin) viewport.scrollLeft -= step;
+    if (event.clientY > rect.bottom - margin) viewport.scrollTop += step;
+    else if (event.clientY < rect.top + margin) viewport.scrollTop -= step;
+  }
+
+  viewport.addEventListener('dragover', event => {
+    if (!dragged || !canEditDraftMetadata(draft)) return;
+    event.preventDefault();
+    autoScrollViewport(event);
   });
   grid.addEventListener('drop', event => {
     if (!dragged || !canEditDraftMetadata(draft)) return;
@@ -111,6 +134,7 @@ export function createOperationPanelEditor({ app, onChange }) {
     const row = Math.floor((event.clientY - bounds.top) / SLOT);
     const componentId = dragged;
     dragged = null;
+    if (column < 0 || column >= displayColumns || row < 0) return;
     change(panel => moveOperationPanelItem(panel, componentId, row, column));
   });
 
@@ -119,6 +143,8 @@ export function createOperationPanelEditor({ app, onChange }) {
     definitions = source;
     dragged = null;
     element.hidden = !draft;
+    const prevScrollLeft = viewport.scrollLeft;
+    const prevScrollTop = viewport.scrollTop;
     grid.replaceChildren();
     itemElements.clear();
     if (!draft) return;
@@ -135,12 +161,14 @@ export function createOperationPanelEditor({ app, onChange }) {
     grid.hidden = !items.length;
     if (!items.length) return;
     const rows = operationPanelRows(panel, items) + (locked ? 0 : 1);
+    displayColumns = Math.max(1, operationPanelColumns(panel, items), Math.min(panel.columns, OPERATION_PANEL_MAX_COLUMNS));
     Object.assign(grid.style, {
-      gridTemplateColumns: `${LABEL_WIDTH}px repeat(${panel.columns}, ${SLOT}px)`,
-      width: `${LABEL_WIDTH + panel.columns * SLOT}px`,
+      gridTemplateColumns: `${LABEL_WIDTH}px repeat(${displayColumns}, ${SLOT}px)`,
+      width: `${LABEL_WIDTH + displayColumns * SLOT}px`,
       height: `${rows * SLOT}px`
     });
     applyOperationPanelGrid(grid);
+    const occupied = new Set(items.map(item => `${item.row}:${item.column}`));
     for (let row = 0; row < rows; row++) {
       const label = document.createElement('input');
       label.type = 'text';
@@ -168,6 +196,46 @@ export function createOperationPanelEditor({ app, onChange }) {
         change(current => ({ ...current, rowLabels: { ...current.rowLabels, [row]: text } }));
       });
       grid.append(label);
+      for (let col = 0; col < displayColumns; col++) {
+        const key = `${row}:${col}`;
+        if (occupied.has(key)) continue;
+        const cellLabel = document.createElement('input');
+        cellLabel.type = 'text';
+        cellLabel.className = 'operation-panel-cell-label-input';
+        cellLabel.dataset.row = String(row);
+        cellLabel.dataset.column = String(col);
+        cellLabel.setAttribute('aria-label', t('第 {row} 行第 {col} 列 label', { row: row + 1, col: col + 1 }));
+        cellLabel.value = panel.cellLabels?.[key] || '';
+        cellLabel.disabled = locked;
+        Object.assign(cellLabel.style, {
+          gridRow: String(row + 1),
+          gridColumn: String(col + 2),
+          textAlign: 'right',
+          minWidth: '0',
+          width: '100%',
+          height: `${SLOT}px`,
+          boxSizing: 'border-box',
+          background: 'transparent',
+          color: OPERATION_PANEL_LABEL_COLOR,
+          font: OPERATION_PANEL_LABEL_FONT,
+          border: '0',
+          padding: '0 8px',
+          alignSelf: 'stretch'
+        });
+        cellLabel.addEventListener('dragover', event => {
+          if (dragged && canEditDraftMetadata(draft)) event.preventDefault();
+        });
+        cellLabel.addEventListener('drop', event => {
+          if (dragged && canEditDraftMetadata(draft)) event.preventDefault();
+        });
+        cellLabel.addEventListener('keydown', event => {
+          if (event.key === 'Enter') cellLabel.blur();
+        });
+        cellLabel.addEventListener('change', () => {
+          change(current => setOperationPanelCellLabel(current, row, col, cellLabel.value));
+        });
+        grid.append(cellLabel);
+      }
     }
     for (const item of items) {
       const cell = document.createElement('div');
@@ -254,6 +322,8 @@ export function createOperationPanelEditor({ app, onChange }) {
       itemElements.set(item.componentId, cell);
     }
     syncSelection();
+    viewport.scrollLeft = prevScrollLeft;
+    viewport.scrollTop = prevScrollTop;
   }
 
   return { element, render, syncSelection, destroy() { element.remove(); draft = null; itemElements.clear(); } };

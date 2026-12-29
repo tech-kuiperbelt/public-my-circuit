@@ -1,4 +1,4 @@
-import { currentTheme, saveTheme, canvasBackground } from './ui/theme.js';
+import { currentTheme, currentThemeMode, resolveTheme, saveTheme, canvasBackground } from './ui/theme.js';
 import { currentLocale, setLocale, saveLocale, hasSavedLocale, applyDomTranslations, t } from './ui/i18n.js';
 import { renderDescription } from './ui/description-markdown.js';
 import { openShortcutDialog } from './ui/shortcut-dialog.js';
@@ -868,7 +868,7 @@ const app = {
   // 失败时已提交电路与运行状态保持不变。
   setNetColor(wireId, color) {
     const result = setNetColorCommand(this.state, wireId, color, this.getDefinitions());
-    if (!this.commit(result)) return false;
+    if (!this.commit(result, { allowMetadataOnly: true })) return false;
     if (color !== null) {
       this.showNetColors = true;
       writeNetColorsVisible(browserLocalStorage(), true);
@@ -878,14 +878,14 @@ const app = {
     return true;
   },
   commit(result, options) {
-    if (this.draft && this.draft.metadataOnly) {
-      toast.show(t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局'));
+    if (this.draft && !canEditDraftMetadata(this.draft)) {
       return false;
     }
-    if (this.draft && !canEditDraftStructure(this.draft)) {
+    if (this.draft && this.draft.metadataOnly && !options?.allowMetadataOnly) {
+      toast.show(t('该定义正在使用中，只能修改名称、图标、角标、使用说明、net 染色，或调整操作面板布局'));
       return false;
     }
-    if (!this.draft && session && !session.canEdit()) {
+    if ((!this.draft || options?.allowMetadataOnly) && session && !session.canEdit()) {
       return false;
     }
     if (result?.ok && result.state) {
@@ -2358,6 +2358,30 @@ if (sideTabs) {
   }, true);
 }
 
+function applyTheme(mode) {
+  document.documentElement.dataset.themeMode = mode;
+  const resolved = resolveTheme(mode);
+  if (resolved === currentTheme()) return;
+  document.documentElement.dataset.theme = resolved;
+  updateCursor();
+  app.render();
+  if (app.draft) {
+    renderDraftPreview();
+    operationPanelEditor?.render(app.draft, app.getDefinitions());
+  }
+}
+
+function syncAutoTheme() {
+  if (currentThemeMode() !== 'auto') return;
+  if (document.getElementById('shortcut-dialog')?.open) return;
+  applyTheme('auto');
+}
+
+setInterval(syncAutoTheme, 60_000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncAutoTheme();
+});
+
 toolBar = createToolBar(toolsElement, {
   onToggleNetColors: function () {
     app.showNetColors = !app.showNetColors;
@@ -2380,17 +2404,8 @@ toolBar = createToolBar(toolsElement, {
       getComponents: () => COMPONENT_SLOTS.filter(Boolean).map(({ type, label, icon }) => ({
         key: itemKey(type), kind: 'system', label: t(label), icon
       })).concat(buildCustomItems(app.library)),
-      theme: currentTheme(),
-      previewTheme(theme) {
-        if (theme === currentTheme()) return;
-        document.documentElement.dataset.theme = theme;
-        updateCursor();
-        app.render();
-        if (app.draft) {
-          renderDraftPreview();
-          operationPanelEditor?.render(app.draft, app.getDefinitions());
-        }
-      },
+      theme: currentThemeMode(),
+      previewTheme: applyTheme,
       locale: initialLocale,
       previewLocale(nextLocale) {
         if (nextLocale === currentLocale()) return;
@@ -2398,6 +2413,7 @@ toolBar = createToolBar(toolsElement, {
       },
       save(bindings, theme, nextLocale, localeTouched) {
         applyShortcuts(bindings);
+        applyTheme(theme);
         if (!saveTheme(browserLocalStorage(), theme)) toast.show(t('无法保存到浏览器，主题仅本次有效'));
         if (localeTouched || hasSavedLocale(browserLocalStorage())) {
           if (!saveLocale(browserLocalStorage(), nextLocale)) {
@@ -2450,7 +2466,7 @@ toolBar = createToolBar(toolsElement, {
   onCopyTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        ? t('该定义正在使用中，只能修改名称、图标、角标、使用说明、net 染色，或调整操作面板布局')
         : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }
@@ -2461,7 +2477,7 @@ toolBar = createToolBar(toolsElement, {
   onDeleteTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        ? t('该定义正在使用中，只能修改名称、图标、角标、使用说明、net 染色，或调整操作面板布局')
         : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }
@@ -2492,7 +2508,7 @@ toolBar = createToolBar(toolsElement, {
   onCutTool: function () {
     if (app.isDraftStructureLocked()) {
       toast.show(app.draft && app.draft.metadataOnly
-        ? t('该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局')
+        ? t('该定义正在使用中，只能修改名称、图标、角标、使用说明、net 染色，或调整操作面板布局')
         : t('只读详情不能编辑；请先点击“编辑”'));
       return;
     }

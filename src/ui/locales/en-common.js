@@ -229,7 +229,7 @@ export const EN_COMMON = Object.freeze({
   '详细': 'Details',
   '从元件栏移除': 'Remove from component bar',
   '删除定义': 'Delete definition',
-  '该定义正在使用中，只能修改名称、图标、角标和使用说明，或调整操作面板布局': 'This definition is in use; you can only edit its name, icon, badge, documentation, or control panel layout',
+  '该定义正在使用中，只能修改名称、图标、角标、使用说明、net 染色，或调整操作面板布局': 'This definition is in use; you can only edit its name, icon, badge, documentation, net colors, or control panel layout',
   '只读详情不能编辑；请先点击“编辑”': 'Read-only view cannot be edited; click "Edit" first',
   '请确认': 'Confirm',
   '操作失败': 'Action failed',

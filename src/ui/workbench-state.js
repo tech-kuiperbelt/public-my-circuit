@@ -1,4 +1,4 @@
-import { normalizeNetColors } from '../core/net-colors.js';
+import { applyNetColors, extractNetColors, normalizeNetColors } from '../core/net-colors.js';
 import {
   canEditDraftStructure, cloneValue, draftHasChanges, draftRuntimeOptions,
   evaluateDraft, normalizeDraftPorts
@@ -82,6 +82,16 @@ export function createWorkbenchState({
         if (evaluated) draft.evaluation = evaluated;
         app.state = draft.state;
         app.evaluation = draft.evaluation;
+      } else if (u.state?.wires) {
+        const filtered = {};
+        for (const [wireId, value] of Object.entries(extractNetColors(u.state))) {
+          if (Object.hasOwn(draft.state.wires || {}, wireId)) filtered[wireId] = value;
+        }
+        const colored = applyNetColors(draft.state, filtered, draft.library.definitions);
+        if (colored) {
+          draft.state = colored;
+          app.state = draft.state;
+        }
       }
       if (encapName) encapName.value = draft.name;
       if (encapIconBadge) encapIconBadge.value = draft.iconBadge || '';
