@@ -201,6 +201,9 @@ export const EN_WORKBENCH = Object.freeze({
   '输入若干数据位；全部为 0 时输出 1，否则输出 0。': 'Inputs data bits; outputs 1 when all bits are 0, otherwise 0.',
   '比较两个数的大小或是否相等。': 'Compares two values for equality or magnitude.',
   '输入 A、B；输出相等、大于、小于等结果。': 'Inputs A, B; outputs equal, greater-than, or less-than results.',
+  '总线门控器': 'Bus Gate',
+  '根据使能信号，控制数据是否通往总线。': 'Gates data onto a bus based on an enable signal.',
+  '输入 DATA、EN；输出 BUS。': 'Inputs DATA, EN; Output BUS.',
 
   // Component icons — sequential
   'SR 锁存器': 'SR Latch',
@@ -221,6 +224,9 @@ export const EN_WORKBENCH = Object.freeze({
   '计数器': 'Counter',
   '每个时钟边沿让计数值加一。': 'Increments count on each clock edge.',
   '输入时钟 CLK；输出当前计数值。': 'Input clock CLK; outputs current count.',
+  '时钟门控器': 'Clock Gate',
+  '根据使能信号，决定是否允许时钟脉冲通过。': 'Gates clock pulses based on an enable signal.',
+  '输入 CLK、EN；输出 GCLK。': 'Inputs CLK, EN; Output GCLK.',
 
   // Component icons — arithmetic
   '加法器': 'Adder',

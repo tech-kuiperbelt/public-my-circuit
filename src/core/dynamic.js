@@ -39,6 +39,10 @@ export const DEFAULT_DYNAMIC_LIMITS = Object.freeze({
 const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'KEYBOARD8']);
 const EMPTY_OBJECT = sealEvaluation({});
 const EMPTY_ARRAY = sealEvaluation([]);
+const ZERO_EVAL_PROFILE = freezeTrustedNode({ gateEvals: 0, timeMs: 0, transitions: 0 });
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
+  ? performance.now()
+  : Date.now());
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const bit = value => value === 1 ? 1 : 0;
 
@@ -326,6 +330,67 @@ function buildRoundSignature(
   return signature;
 }
 
+function mergeEvalProfileNode(target, source) {
+  if (!target) return source;
+  const gateEvals = target.gateEvals + source.gateEvals;
+  const timeMs = target.timeMs + source.timeMs;
+  const transitions = target.transitions + source.transitions;
+  const tChildren = target.children;
+  const sChildren = source.children;
+  if (!tChildren && !sChildren) return { gateEvals, timeMs, transitions };
+  const children = {};
+  if (tChildren) {
+    for (const id of Object.keys(tChildren)) children[id] = tChildren[id];
+  }
+  if (sChildren) {
+    for (const id of Object.keys(sChildren)) {
+      children[id] = mergeEvalProfileNode(children[id], sChildren[id]);
+    }
+  }
+  return { gateEvals, timeMs, transitions, children };
+}
+
+function freezeEvalProfile(node) {
+  if (!node || isSealedEvaluation(node)) return node;
+  if (node.children) {
+    for (const id of Object.keys(node.children)) {
+      freezeEvalProfile(node.children[id]);
+    }
+    freezeTrustedNode(node.children);
+  }
+  return freezeTrustedNode(node);
+}
+
+export function getEvalProfile(evaluation, path) {
+  let node = evaluation && evaluation.evalProfile;
+  if (!node || typeof node.gateEvals !== 'number' || typeof node.timeMs !== 'number') return null;
+  if (Array.isArray(path)) {
+    for (let i = 0; i < path.length; i += 1) {
+      const children = node.children;
+      if (!children || !own(children, path[i])) return ZERO_EVAL_PROFILE;
+      node = children[path[i]];
+      if (!node || typeof node.gateEvals !== 'number' || typeof node.timeMs !== 'number') {
+        return ZERO_EVAL_PROFILE;
+      }
+    }
+  }
+  return node;
+}
+
+export function getGateEvalCount(evaluation, path) {
+  const profile = getEvalProfile(evaluation, path);
+  return profile ? profile.gateEvals : 0;
+}
+
+export function getEvalTimeCost(evaluation, path) {
+  const profile = getEvalProfile(evaluation, path);
+  return profile ? profile.timeMs : 0;
+}
+
+export function getTransitionCount(evaluation, path) {
+  return getEvalProfile(evaluation, path)?.transitions ?? 0;
+}
+
 function sealStableEvaluationResult(result, hasCustom) {
   freezeTrustedNode(result.componentOutput);
   freezeTrustedNode(result.componentTypes);
@@ -336,6 +401,7 @@ function sealStableEvaluationResult(result, hasCustom) {
   freezeTrustedNode(result.inputConnections);
   freezeTrustedNode(result.pending);
   freezeTrustedNode(result.stats);
+  if (result.evalProfile) freezeEvalProfile(result.evalProfile);
   if (result.devices) sealEvaluation(result.devices);
   if (result.displays) sealEvaluation(result.displays);
   if (hasCustom) {
@@ -356,6 +422,8 @@ function sealStableEvaluationResult(result, hasCustom) {
 
 export function evaluateDynamic(state, previous, limits, options) {
   const opts = options || {};
+  const profiling = opts.profile === true;
+  const profileStart = profiling ? nowMs() : 0;
   const definitions = opts.definitions;
   if (!opts._controlStateValidated && !validateControlState(opts.controlState, state, definitions)) {
     return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
@@ -374,7 +442,10 @@ export function evaluateDynamic(state, previous, limits, options) {
       if (!Number.isFinite(bounds[key]) || bounds[key] < 0) throw new Error('Invalid dynamic budget: ' + key);
     }
   }
-  const built = compiled ? compiled.built : buildNets(state, { definitions, includeBarePins });
+  // 顶层只复用连接，动态值仍来自本轮 state 和上一轮求值。
+  const built = compiled?.built ??
+    opts.topologyCache?.get(state, definitions, includeBarePins).built ??
+    buildNets(state, { definitions, includeBarePins });
   if (!compiled && built.nets.some(net => net.driverPins.length > 1)) return { ok: false, reason: 'SECOND_DRIVER' };
   const netsById = compiled ? compiled.netsById : new Map(built.nets.map(net => [net.id, net]));
   const ids = compiled ? compiled.ids : Object.keys(state.components).sort();
@@ -459,6 +530,9 @@ export function evaluateDynamic(state, previous, limits, options) {
   const consumers = compiled ? compiled.consumers : new Map();
   const netsByDriver = compiled ? compiled.netsByDriver : new Map();
   const stats = { rounds: 0, gateEvals: 0, events: 0, outputChanges: 0, peakPending: 0, historyBytes: 0 };
+  let totalGateEvals = 0;
+  let transitions = 0;
+  let childProfiles = null;
   const tracing = opts.trace === true;
   const trace = tracing ? [] : undefined;
   const defStack = opts._sharedDefStack || (opts.definitionStack ? opts.definitionStack.slice() : []);
@@ -1002,6 +1076,7 @@ export function evaluateDynamic(state, previous, limits, options) {
           includeBarePins: true,
           shareStaticTables,
           sealResult,
+          profile: profiling,
           _compiledDefinition: definition,
           _controlStateValidated: true,
           externalInputs: extList,
@@ -1153,6 +1228,24 @@ export function evaluateDynamic(state, previous, limits, options) {
     stats.gateEvals += frontier.length;
     stats.events += frontier.length;
     stats.outputChanges += changed.length;
+    if (profiling) {
+      const customCount = nextCustomList ? nextCustomList.length : 0;
+      totalGateEvals += frontier.length - customCount;
+      // Count committed output bits, including intermediate pulses. Instance
+      // ports only mirror their children's outputs and must not count again.
+      transitions += (nextMetaIds?.length ?? 0) + (nextMultiOutKeys?.length ?? 0);
+      if (nextCustomList) {
+        if (!childProfiles) childProfiles = {};
+        for (let i = 0; i < nextCustomList.length; i += 1) {
+          const entry = nextCustomList[i];
+          const innerProfile = entry.evaluation.evalProfile;
+          if (!innerProfile) continue;
+          totalGateEvals += innerProfile.gateEvals;
+          transitions += innerProfile.transitions;
+          childProfiles[entry.id] = mergeEvalProfileNode(childProfiles[entry.id], innerProfile);
+        }
+      }
+    }
 
     if (nextMetaIds) {
       for (let i = 0; i < nextMetaIds.length; i += 1) {
@@ -1241,6 +1334,14 @@ export function evaluateDynamic(state, previous, limits, options) {
     pending: finalPending,
     stats
   };
+  if (profiling) {
+    const timeMs = Math.max(0, nowMs() - profileStart);
+    result.evalProfile = childProfiles
+      ? { gateEvals: totalGateEvals, timeMs, transitions, children: childProfiles }
+      : (sealResult && totalGateEvals === 0 && timeMs === 0
+        ? ZERO_EVAL_PROFILE
+        : { gateEvals: totalGateEvals, timeMs, transitions });
+  }
   if (devices) result.devices = devices;
   if (hasCustom) result.internal = internal;
   if (sampler) {

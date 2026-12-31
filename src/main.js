@@ -35,15 +35,26 @@ import { createWorkbenchPresentation } from "./ui/workbench-presentation.js";
 import { createPanel } from "./ui/encapsulation-panel.js";
 import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestValues, invalidateDraftRuntime, evaluateDraft, PORT_NAME_MAX_LENGTH, suggestPortName, checkPortPick, addDraftPort, draftPortAnnotations, prepareDraftCommit, firstFreeSlotOnSide, moveDraftPort, freeSlotFor, normalizeDraftPorts, draftHasChanges, canEditDraftMetadata, canEditDraftStructure, extractLibraryErrorPortId, resolveDraftSaveErrorTarget } from "./ui/encapsulation-model.js";
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
-import { CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
+import { CLOCK_DEFAULT_PERIOD, CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import {
   SIMULATION_MS_PER_TICK,
   createClockRateMeter,
   formatClockHz,
   parseClockHz
 } from './ui/clock-frequency.js';
+import { createTopologyCache } from './core/topology-cache.js';
 import { createState } from './core/state.js';
-import { evaluateDynamic } from './core/dynamic.js';
+import { evaluateDynamic, getEvalProfile } from './core/dynamic.js';
+import {
+  accumulateEvalProfile,
+  averageEvalProfile,
+  buildPerfBreakdown,
+  formatPerfCount,
+  getPerfMetricsModeNote,
+  nextPerfMetricsMode,
+  renderPerfBreakdown,
+  syncPerfScrolling
+} from './ui/perf-metrics-view.js';
 import { commitResult } from './core/runtime.js';
 import { createSnapshot, prepareSnapshotRestore, validateSnapshot, createSnapshotValidationCache } from './core/snapshot.js';
 import { createEditHistory, captureDraftHistory, restoreDraftHistory } from './ui/edit-history.js';
@@ -93,8 +104,11 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let lastOscillationPaint = -Infinity;
 let simulationRafId = null;
 let renderRafId = null;
+let viewRenderRafId = null;
 let lastPanelRenderKey = null;
 let scheduledComponents = null;
+let cachedBuzzerComponents = null;
+let cachedBuzzerIds = [];
 
 function deepEqual(a, b) {
   if (a === b) return true;
@@ -254,6 +268,7 @@ let iconPicker = null;
 let toolBar = null;
 let session = null;
 let bundleController = null;
+const mainTopology = createTopologyCache();
 const runtimeValidationCache = createSnapshotValidationCache();
 const mainHistory = createEditHistory(10, { clone: cloneReadonlySnapshot });
 let historyOwner = null;
@@ -265,25 +280,44 @@ const clockPulseCount = id => clockRuntime.schedule.get(id)?.pulseCount ?? 0;
 const clockActualHz = id => clockRateMeter.getHz(id);
 let clockAccumulatorMs = 0;
 let lastFrameTime = null;
+let lastRateMeterIds = [];
+
+function clockScheduleKeysMatch(schedule, prevIds) {
+  if (schedule.size !== prevIds.length) return false;
+  for (let i = 0; i < prevIds.length; i += 1) {
+    if (!schedule.has(prevIds[i])) return false;
+  }
+  return true;
+}
 
 function syncClockRateMeter(nowMs = performance.now()) {
   if (app.draft) return false;
+  if (scheduledComponents !== app.state.components) {
+    reconcileClockRuntime(clockRuntime, app.state);
+    scheduledComponents = app.state.components;
+  }
+  const schedule = clockRuntime.schedule;
+  if (schedule.size === 0) {
+    if (lastRateMeterIds.length > 0) {
+      clockRateMeter.clear();
+      lastRateMeterIds = [];
+    }
+    return false;
+  }
   const stable = !document.hidden &&
     app.evaluation?.ok === true &&
     app.evaluation.status === 'stable';
-  const ids = new Set();
+  const components = app.state.components;
   let frequencyDisplayChanged = false;
-  for (const [id, component] of Object.entries(app.state.components)) {
+  for (const [id, entry] of schedule) {
+    const component = components[id];
     if (!component || component.type !== 'CLOCK') continue;
-    ids.add(id);
-    const entry = clockRuntime.schedule.get(id);
     const active = stable &&
-      Boolean(entry) &&
       entry.nextEdge !== null &&
       (!clockRuntime.paused || entry.manual);
     const changed = clockRateMeter.record(id, {
-      pulseCount: entry?.pulseCount ?? 0,
-      period: entry?.period ?? null,
+      pulseCount: entry.pulseCount ?? 0,
+      period: entry.period ?? null,
       active,
       nowMs
     });
@@ -291,7 +325,10 @@ function syncClockRateMeter(nowMs = performance.now()) {
       frequencyDisplayChanged = true;
     }
   }
-  clockRateMeter.prune(ids);
+  if (!clockScheduleKeysMatch(schedule, lastRateMeterIds)) {
+    clockRateMeter.prune(schedule);
+    lastRateMeterIds = Array.from(schedule.keys());
+  }
   return frequencyDisplayChanged;
 }
 
@@ -309,6 +346,10 @@ const app = {
   state: createState(),
   library: { definitions: {} },
   showNetColors: readNetColorsVisible(browserLocalStorage()),
+  perfMetricsEnabled: false,
+  perfMetricsMode: '5s',
+  perfMetricsWindowMs: 5000,
+  perfMetricsEvaluation: null,
   signalDisplayLevel: readSignalDisplayLevel(browserLocalStorage()),
   placeDefinitionId: null,
   draft: null,
@@ -331,6 +372,7 @@ const app = {
     marquee: null,
     groupDrag: null,
     copyGhost: null,
+    placementConflict: null,
     frameDraw: null,
     frameDrag: null,
     portDrag: null,
@@ -435,6 +477,7 @@ const app = {
     if (change.mutationKind !== 'update-metadata' &&
         !deepEqual(this.library, next)) mainHistory.clear();
     runtimeValidationCache.clear();
+    mainTopology.clear();
     this.library = next;
     syncHistoryTools();
   },
@@ -755,6 +798,8 @@ const app = {
       mode = 'select';
     }
     const redrawCopy = input?.cancelCopyForModeChange(mode);
+    const clearConflict = Boolean(this.overlay.placementConflict);
+    this.overlay.placementConflict = null;
     this.mode = mode;
     if (mode === 'select' || mode === 'annotate' || mode === 'erase-port') {
       this.placeType = null;
@@ -777,7 +822,7 @@ const app = {
     if (this.draft) {
       syncDraftPortButtons();
     }
-    if (redrawCopy) this.render();
+    if (redrawCopy || clearConflict) this.render();
   },
   isReadOnlyDraft() {
     return Boolean(this.draft && this.draft.readOnly);
@@ -792,6 +837,7 @@ const app = {
   applyWorkspace(workspace, options) {
     if (!options?.preserveHistory && !options?.preserveClockRuntime) visibleIdsByWorkspace.delete(this);
     runtimeValidationCache.clear();
+    mainTopology.clear();
     operationPanelWindows?.releaseAll();
     workspace = { ...workspace, state: normalizeNetColors(workspace.state, this.getDefinitions()) };
     if (!(options && options.preserveHistory)) mainHistory.clear();
@@ -904,10 +950,24 @@ const app = {
       }));
     }
     const committed = commitResult(result, this.evaluation, undefined, evaluationOptions);
+    const previousConflict = this.overlay.placementConflict;
+    this.overlay.placementConflict = null;
     if (!committed.ok) {
       if (committed.reason) {
-        toast.show(committed.reason);
+        toast.show(result?.conflictReason || committed.reason);
       }
+      // 复制时由随鼠标更新的预览负责高亮。普通放置没有预览，短暂保留出错导线。
+      if (result?.conflictWireId && this.mode !== 'copy') {
+        const id = result.conflictWireId;
+        const marker = { id, wire: this.state.wires[id] };
+        this.overlay.placementConflict = marker;
+        window.setTimeout(() => {
+          if (this.overlay.placementConflict !== marker) return;
+          this.overlay.placementConflict = null;
+          this.render();
+        }, 2500);
+      }
+      if (previousConflict || this.overlay.placementConflict) this.render();
       return false;
     }
     if (!(options && options.history === false) &&
@@ -952,23 +1012,38 @@ const app = {
     }
     return true;
   },
-  render(recordCommit = false) {
+  render(recordCommit = false, timestamp = performance.now()) {
     if (renderRafId !== null) {
       window.cancelAnimationFrame(renderRafId);
       renderRafId = null;
     }
+    if (viewRenderRafId !== null) {
+      window.cancelAnimationFrame(viewRenderRafId);
+      viewRenderRafId = null;
+    }
     syncHistoryTools();
     operationPanelEditor?.syncSelection(app.selection);
-    renderFrame();
+    renderFrame(timestamp);
     app.refreshDevice?.();
     gifRecording?.observe(recordingIdentity(), recordCommit);
     toolBar?.setItemActive('GIF_RECORD', gifRecording?.status().phase === 'recording');
   },
   requestRender() {
+    if (viewRenderRafId !== null) {
+      window.cancelAnimationFrame(viewRenderRafId);
+      viewRenderRafId = null;
+    }
     if (renderRafId !== null) return;
-    renderRafId = window.requestAnimationFrame(() => {
+    renderRafId = window.requestAnimationFrame(ts => {
       renderRafId = null;
-      app.render();
+      app.render(false, ts);
+    });
+  },
+  requestViewRender() {
+    if (renderRafId !== null || viewRenderRafId !== null) return;
+    viewRenderRafId = window.requestAnimationFrame(ts => {
+      viewRenderRafId = null;
+      renderCanvasOnly(ts);
     });
   }
 };
@@ -981,7 +1056,18 @@ Object.defineProperty(app, 'evaluation', {
 });
 
 function editorEvalOptions(extra) {
-  return { ...extra, displayObserver, shareStaticTables: true, sealResult: true };
+  const topologyCache = !app.draft && extra?.definitions === app.library && !extra.includeBarePins
+    ? mainTopology : undefined;
+  return {
+    ...extra,
+    topologyCache,
+    displayObserver,
+    shareStaticTables: true,
+    sealResult: true,
+    profile: extra && Object.prototype.hasOwnProperty.call(extra, 'profile')
+      ? Boolean(extra.profile)
+      : Boolean(app.perfMetricsEnabled)
+  };
 }
 
 function releaseRestoredOperationButtons() {
@@ -1264,6 +1350,219 @@ iconPicker = createIconPicker({
   }
 });
 
+const DEFAULT_PERF_METRICS_WINDOW_MS = 5000;
+const perfMetricsPanel = document.getElementById('perf-metrics-panel');
+const perfMetricModeButton = document.getElementById('perf-metric-mode');
+const perfMetricNote = document.getElementById('perf-metric-note');
+const perfMetricEvals = document.getElementById('perf-metric-evals');
+const perfMetricTime = document.getElementById('perf-metric-time');
+const perfMetricTransitions = document.getElementById('perf-metric-transitions');
+const perfMetricEvalsChart = document.getElementById('perf-metric-evals-chart');
+const perfMetricTimeChart = document.getElementById('perf-metric-time-chart');
+const perfMetricTransitionsChart = document.getElementById('perf-metric-transitions-chart');
+let perfMetricsTimer = null;
+let perfMetricsLastPaintMs = -Infinity;
+let perfMetricsAvgAcc = null;
+let perfMetricsAvgCount = 0;
+let perfMetricsLastAccumEval = null;
+let perfMetricsLastDraft = null;
+let perfMetricsWasVisible = false;
+let perfMetricsPendingProfiledEval = null;
+
+function currentPerfWindowMs() {
+  if (app.perfMetricsMode === 'live') return 0;
+  return Number.isFinite(app.perfMetricsWindowMs) && app.perfMetricsWindowMs >= 0
+    ? app.perfMetricsWindowMs
+    : DEFAULT_PERF_METRICS_WINDOW_MS;
+}
+
+function shouldProfileClockAdvance(nowMs = performance.now()) {
+  if (!app.perfMetricsEnabled) return false;
+  if (app.perfMetricsMode !== '5s') return true;
+  if (!getEvalProfile(app.perfMetricsEvaluation)) return true;
+  return (nowMs - perfMetricsLastPaintMs) >= currentPerfWindowMs();
+}
+
+function resetPerfMetricsAvg() {
+  perfMetricsAvgAcc = null;
+  perfMetricsAvgCount = 0;
+  perfMetricsLastAccumEval = null;
+}
+
+function updatePerfMetricsModeUI() {
+  const mode = app.perfMetricsMode;
+  if (perfMetricModeButton) {
+    const isLive = mode === 'live';
+    const isAvg = mode === '5s-avg';
+    perfMetricModeButton.textContent = isLive ? t('实时') : (isAvg ? t('5s 平均') : t('5s 采样'));
+    perfMetricModeButton.title = isLive
+      ? t('点击切换为 5s 采样（降低高频刷新开销）')
+      : (isAvg
+        ? t('点击切换为实时刷新（观察每次稳态）')
+        : t('点击切换为 5s 平均（统计 5s 内平均开销）'));
+    perfMetricModeButton.setAttribute('aria-label', perfMetricModeButton.title);
+    perfMetricModeButton.setAttribute('aria-pressed', String(isLive || isAvg));
+  }
+  if (perfMetricNote) {
+    perfMetricNote.textContent = getPerfMetricsModeNote(mode);
+  }
+}
+
+perfMetricModeButton?.addEventListener('click', event => {
+  event.stopPropagation();
+  app.perfMetricsMode = nextPerfMetricsMode(app.perfMetricsMode);
+  resetPerfMetricsAvg();
+  updatePerfMetricsModeUI();
+  updatePerfMetricsPanel(true);
+});
+
+function clearPerfMetricsTimer() {
+  if (perfMetricsTimer !== null) {
+    clearTimeout(perfMetricsTimer);
+    perfMetricsTimer = null;
+  }
+}
+
+function paintPerfMetricsSnapshot(evaluation, forceLayout = false) {
+  app.perfMetricsEvaluation = evaluation;
+  const profile = getEvalProfile(evaluation);
+  const evalsText = profile ? formatPerfCount(profile.gateEvals) : '—';
+  const timeText = profile ? profile.timeMs.toFixed(2) + ' ms' : '—';
+  const transitionsText = profile ? formatPerfCount(profile.transitions) : '—';
+  if (perfMetricEvals && perfMetricEvals.textContent !== evalsText) perfMetricEvals.textContent = evalsText;
+  if (perfMetricTime && perfMetricTime.textContent !== timeText) perfMetricTime.textContent = timeText;
+  if (perfMetricTransitions && perfMetricTransitions.textContent !== transitionsText) perfMetricTransitions.textContent = transitionsText;
+  const state = app.getState();
+  const definitions = app.getDefinitions();
+  const chartOpts = { onSelectComponent: id => locateSheetObject({ kind: 'component', id }) };
+  const c1 = renderPerfBreakdown(perfMetricEvalsChart, buildPerfBreakdown(profile, state, definitions, 'gateEvals'), chartOpts);
+  const c2 = renderPerfBreakdown(perfMetricTimeChart, buildPerfBreakdown(profile, state, definitions, 'timeMs'), chartOpts);
+  const c3 = renderPerfBreakdown(perfMetricTransitionsChart, buildPerfBreakdown(profile, state, definitions, 'transitions'), chartOpts);
+  const layoutChanged = Boolean(c1 || c2 || c3);
+  if (forceLayout || layoutChanged) {
+    syncPerfScrolling(perfMetricsPanel);
+    syncSideTabsTop();
+  }
+  instanceCircuitWindows?.refreshPerfMetrics?.();
+}
+
+function flushPerfMetricsAvg() {
+  if (perfMetricsAvgCount <= 0) return;
+  const avg = averageEvalProfile(perfMetricsAvgAcc, perfMetricsAvgCount);
+  perfMetricsAvgAcc = null;
+  perfMetricsAvgCount = 0;
+  paintPerfMetricsSnapshot(avg ? { evalProfile: avg } : null);
+  perfMetricsLastPaintMs = avg ? performance.now() : -Infinity;
+}
+
+function updatePerfMetricsPanel(force = false) {
+  if (!perfMetricsPanel) return;
+  const visible = Boolean(app.perfMetricsEnabled);
+  if (!visible) {
+    if (!perfMetricsWasVisible && !force && perfMetricsTimer === null &&
+        app.perfMetricsEvaluation === null && perfMetricsAvgCount === 0 &&
+        perfMetricsPendingProfiledEval === null) {
+      return;
+    }
+    if (!perfMetricsPanel.hidden) perfMetricsPanel.hidden = true;
+    clearPerfMetricsTimer();
+    resetPerfMetricsAvg();
+    perfMetricsPendingProfiledEval = null;
+    perfMetricsLastDraft = null;
+    perfMetricsLastPaintMs = -Infinity;
+    perfMetricsWasVisible = false;
+    if (app.perfMetricsEvaluation !== null) app.perfMetricsEvaluation = null;
+    syncSideTabsTop();
+    instanceCircuitWindows?.refreshPerfMetrics?.();
+    return;
+  }
+  const justShown = !perfMetricsWasVisible;
+  perfMetricsWasVisible = true;
+  if (perfMetricsPanel.hidden) perfMetricsPanel.hidden = false;
+  const draftChanged = app.draft !== perfMetricsLastDraft;
+  if (draftChanged) {
+    perfMetricsLastDraft = app.draft;
+    resetPerfMetricsAvg();
+    perfMetricsPendingProfiledEval = null;
+  }
+  const forceLayout = force || justShown || draftChanged;
+  const current = app.evaluation;
+  const hasCurrentProfile = Boolean(getEvalProfile(current));
+  const hasPaintedProfile = Boolean(getEvalProfile(app.perfMetricsEvaluation));
+  const now = performance.now();
+  const windowMs = currentPerfWindowMs();
+  const elapsed = now - perfMetricsLastPaintMs;
+  if (app.perfMetricsMode === '5s-avg') {
+    if (force || draftChanged || (!hasPaintedProfile && hasCurrentProfile)) {
+      clearPerfMetricsTimer();
+      resetPerfMetricsAvg();
+      perfMetricsLastAccumEval = current;
+      const target = (!hasCurrentProfile && hasPaintedProfile && !draftChanged)
+        ? app.perfMetricsEvaluation
+        : current;
+      paintPerfMetricsSnapshot(target, forceLayout);
+      perfMetricsLastPaintMs = getEvalProfile(target) ? now : -Infinity;
+      return;
+    }
+    if (current !== perfMetricsLastAccumEval) {
+      perfMetricsLastAccumEval = current;
+      const profile = getEvalProfile(current);
+      if (profile) {
+        perfMetricsAvgAcc = accumulateEvalProfile(perfMetricsAvgAcc, profile);
+        perfMetricsAvgCount += 1;
+      }
+    }
+    if (perfMetricsAvgCount > 0 && elapsed >= windowMs) {
+      clearPerfMetricsTimer();
+      flushPerfMetricsAvg();
+      return;
+    }
+    if (perfMetricsAvgCount > 0 && perfMetricsTimer === null) {
+      const delay = Math.max(0, Math.ceil(windowMs - elapsed));
+      perfMetricsTimer = setTimeout(() => {
+        perfMetricsTimer = null;
+        if (!app.perfMetricsEnabled || app.perfMetricsMode !== '5s-avg') return;
+        flushPerfMetricsAvg();
+      }, delay);
+    }
+    return;
+  }
+  if (app.perfMetricsMode === '5s' && !hasCurrentProfile && hasPaintedProfile && !draftChanged) {
+    if (force || justShown) {
+      paintPerfMetricsSnapshot(app.perfMetricsEvaluation, forceLayout);
+    }
+    return;
+  }
+  if (hasCurrentProfile) {
+    perfMetricsPendingProfiledEval = current;
+  }
+  if (force || draftChanged || (!hasPaintedProfile && hasCurrentProfile) ||
+      (current !== app.perfMetricsEvaluation && elapsed >= windowMs)) {
+    clearPerfMetricsTimer();
+    perfMetricsPendingProfiledEval = null;
+    paintPerfMetricsSnapshot(current, forceLayout);
+    perfMetricsLastPaintMs = hasCurrentProfile ? now : -Infinity;
+    return;
+  }
+  if (current !== app.perfMetricsEvaluation && perfMetricsTimer === null) {
+    const delay = Math.max(0, Math.ceil(windowMs - elapsed));
+    perfMetricsTimer = setTimeout(() => {
+      perfMetricsTimer = null;
+      if (!app.perfMetricsEnabled || app.perfMetricsMode === '5s-avg') return;
+      const nextEval = getEvalProfile(app.evaluation)
+        ? app.evaluation
+        : perfMetricsPendingProfiledEval;
+      perfMetricsPendingProfiledEval = null;
+      if (nextEval) {
+        paintPerfMetricsSnapshot(nextEval);
+        perfMetricsLastPaintMs = getEvalProfile(app.evaluation) ? performance.now() : -Infinity;
+      } else {
+        perfMetricsLastPaintMs = -Infinity;
+      }
+    }, delay);
+  }
+}
+
 // 常驻运行状态独立于编辑错误 toast，下一次成功操作才更新。
 const runtimeStatus = document.createElement('div');
 runtimeStatus.id = 'runtime-status';
@@ -1312,17 +1611,7 @@ function syncOperationPanelWindows(force = false) {
   operationPanelWindows.render();
 }
 
-function renderFrame(timestamp = performance.now()) {
-  // 即使全部时钟暂停或手动待机，编辑、删除与导入后也要同步调度表。
-  if (!app.draft && scheduledComponents !== app.state.components) {
-    reconcileClockRuntime(clockRuntime, app.state);
-    scheduledComponents = app.state.components;
-  }
-  syncClockRateMeter(timestamp);
-  syncClockWindows();
-  devices.sync();
-  syncOperationPanelWindows();
-  instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
+function paintMainCanvas(timestamp = performance.now()) {
   render(
     ctx,
     canvas.width,
@@ -1331,6 +1620,7 @@ function renderFrame(timestamp = performance.now()) {
     app.view,
     {
       definitions: app.getDefinitions(),
+      topologyCache: app.draft ? undefined : mainTopology,
       clockPulseCount,
       clockActualHz,
       visibleInstanceIds: app.visibleInstanceIds,
@@ -1353,6 +1643,7 @@ function renderFrame(timestamp = performance.now()) {
       marquee: app.overlay.marquee,
       groupDrag: app.overlay.groupDrag,
       copyGhost: app.overlay.copyGhost,
+      placementConflict: app.overlay.placementConflict,
       frameDraw: app.overlay.frameDraw,
       frameDrag: app.overlay.frameDrag,
       portAnnotations: draftPortAnnotations(app.draft),
@@ -1363,6 +1654,26 @@ function renderFrame(timestamp = performance.now()) {
     },
     app.evaluation
   );
+}
+
+function renderCanvasOnly(timestamp = performance.now()) {
+  paintMainCanvas(timestamp);
+  ensureSimulationLoop();
+}
+
+function renderFrame(timestamp = performance.now()) {
+  // 即使全部时钟暂停或手动待机，编辑、删除与导入后也要同步调度表。
+  if (!app.draft && scheduledComponents !== app.state.components) {
+    reconcileClockRuntime(clockRuntime, app.state);
+    scheduledComponents = app.state.components;
+  }
+  syncClockRateMeter(timestamp);
+  syncClockWindows();
+  devices.sync();
+  syncOperationPanelWindows();
+  instanceCircuitWindows?.render(timestamp, reducedMotion.matches);
+  paintMainCanvas(timestamp);
+  updatePerfMetricsPanel();
   ensureSimulationLoop();
 }
 
@@ -1683,9 +1994,10 @@ async function editClockPeriod(componentId) {
   }
   const minHzText = formatClockHz(CLOCK_MAX_PERIOD);
   const maxHzText = formatClockHz(CLOCK_MIN_PERIOD);
+  const defaultHzText = formatClockHz(CLOCK_DEFAULT_PERIOD);
   const value = await dialog.prompt({
     title: t('设置时钟周期'),
-    message: t('输入时钟频率（Hz，赫兹），数值越大变化越快（有效范围 {min}～{max} Hz，默认 1 Hz；超出范围也可保存，按边界速率运行）。', { min: minHzText, max: maxHzText }),
+    message: t('输入时钟频率（Hz，赫兹），数值越大变化越快（有效范围 {min}～{max} Hz，默认 {default} Hz；超出范围也可保存，按边界速率运行）。', { min: minHzText, max: maxHzText, default: defaultHzText }),
     label: t('频率 (Hz)'),
     value: formatClockHz(component),
     maxLength: 16,
@@ -1977,6 +2289,7 @@ function resize() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
   componentBar.refreshCapacity();
+  syncPerfScrolling(perfMetricsPanel);
   syncSideTabsTop();
   hidePinTooltip();
   app.render();
@@ -2086,16 +2399,19 @@ function applyClockAdvance(result, nowMs = performance.now()) {
   if (!result || result.ok !== true || !result.changed) {
     return false;
   }
+  const prevComponents = app.state.components;
   app.state = result.state;
   scheduledComponents = result.state.components;
+  if (cachedBuzzerComponents === prevComponents) {
+    cachedBuzzerComponents = result.state.components;
+  }
   app.evaluation = result.evaluation;
   if (app.draft) {
     app.draft.state = result.state;
     app.draft.evaluation = result.evaluation;
   }
-  syncClockRateMeter(nowMs);
   updateRuntimeStatus();
-  app.render();
+  app.render(false, nowMs);
   return true;
 }
 
@@ -2104,6 +2420,7 @@ function syncSimulationToolState() {
     toolBar.setItemActive('SIM_PAUSE', clockRuntime.paused);
     toolBar.setSignalDisplayLevel(app.signalDisplayLevel);
     toolBar.setNetColorsVisible(app.showNetColors);
+    toolBar.setPerfMetricsEnabled(app.perfMetricsEnabled);
   }
 }
 
@@ -2130,7 +2447,6 @@ function toggleClockSimulation() {
     session.notifyCommit();
   }
   syncSimulationToolState();
-  devices.syncAudio();
   app.render();
   ensureSimulationLoop();
 }
@@ -2157,22 +2473,38 @@ function needsOscillationPulse() {
   if (instanceCircuitWindows?.needsPulse()) return true;
   if (app.evaluation?.status !== 'oscillating') return false;
   const definitions = app.getDefinitions();
-  const highlight = getOscillationHighlight(app.state, app.evaluation, definitions);
+  const topology = app.draft ? undefined : mainTopology.get(app.state, definitions);
+  const highlight = getOscillationHighlight(app.state, app.evaluation, definitions, topology);
   return hasVisibleOscillationHighlight(app.state, app.view, canvas.width, canvas.height, highlight, definitions);
+}
+
+function getTopBuzzerIds(components) {
+  if (components === cachedBuzzerComponents) return cachedBuzzerIds;
+  const ids = [];
+  if (components) {
+    for (const id of Object.keys(components)) {
+      if (components[id]?.type === 'BUZZER') ids.push(id);
+    }
+  }
+  cachedBuzzerComponents = components || null;
+  cachedBuzzerIds = ids;
+  return ids;
 }
 
 function needsBuzzerWaveAnimation() {
   if (reducedMotion.matches || document.hidden) return false;
   if (!app.draft && clockRuntime.paused) return false;
   const components = app.state && app.state.components;
-  if (!components) return false;
+  const buzzerIds = getTopBuzzerIds(components);
+  if (buzzerIds.length === 0) return false;
   const pinValue = app.evaluation && app.evaluation.pinValue;
   const definitions = app.getDefinitions();
   const view = app.view;
   const width = canvas.width;
   const height = canvas.height;
   const margin = 10;
-  for (const id of Object.keys(components)) {
+  for (let i = 0; i < buzzerIds.length; i += 1) {
+    const id = buzzerIds[i];
     const component = components[id];
     if (!component || component.type !== 'BUZZER') continue;
     if (!decodeBuzzerState(component, pinValue, id).sounding) continue;
@@ -2210,50 +2542,51 @@ function ensureSimulationLoop() {
 
 function simulationFrame(timestamp) {
   simulationRafId = null;
+  let rendered = false;
+  const clockLoopActive = needsClockLoop();
+  if (clockLoopActive) {
+    if (lastFrameTime === null) {
+      lastFrameTime = timestamp;
+    } else {
+      const elapsed = Math.max(0, timestamp - lastFrameTime);
+      lastFrameTime = timestamp;
+
+      clockAccumulatorMs += elapsed;
+      const dueTicks = Math.floor(clockAccumulatorMs / SIMULATION_MS_PER_TICK);
+      if (dueTicks > 0) {
+        const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
+        clockAccumulatorMs -= processTicks * SIMULATION_MS_PER_TICK;
+        if (clockAccumulatorMs > SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME) {
+          clockAccumulatorMs = SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME;
+        }
+
+        const result = advanceClockRuntime(
+          clockRuntime,
+          app.state,
+          app.evaluation,
+          clockRuntime.time + processTicks,
+          undefined,
+          editorEvalOptions({ definitions: app.getDefinitions(), profile: shouldProfileClockAdvance(timestamp) })
+        );
+        if (result.ok === true) {
+          rendered = applyClockAdvance(result, timestamp);
+          if (rendered) lastOscillationPaint = timestamp;
+        }
+      }
+      if (!rendered && syncClockRateMeter(timestamp)) {
+        app.render(false, timestamp);
+        rendered = true;
+        lastOscillationPaint = timestamp;
+      }
+    }
+  }
   // 脉动只重绘画布，不求值、不创建编辑历史，也不触发Session保存。
   // 独立于时钟暂停和封装工作台；静态/屏外高亮不持续重绘。
-  if (!reducedMotion.matches && !document.hidden && timestamp - lastOscillationPaint >= 1000 / 30) {
+  if (!rendered && !reducedMotion.matches && !document.hidden && timestamp - lastOscillationPaint >= 1000 / 30) {
     if (needsOscillationPulse() || needsBuzzerWaveAnimation()) {
       lastOscillationPaint = timestamp;
       renderFrame(timestamp);
     }
-  }
-  if (!needsClockLoop()) {
-    ensureSimulationLoop();
-    return;
-  }
-  if (lastFrameTime === null) {
-    lastFrameTime = timestamp;
-    ensureSimulationLoop();
-    return;
-  }
-  const elapsed = Math.max(0, timestamp - lastFrameTime);
-  lastFrameTime = timestamp;
-
-  clockAccumulatorMs += elapsed;
-  let rendered = false;
-  const dueTicks = Math.floor(clockAccumulatorMs / SIMULATION_MS_PER_TICK);
-  if (dueTicks > 0) {
-    const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
-    clockAccumulatorMs -= processTicks * SIMULATION_MS_PER_TICK;
-    if (clockAccumulatorMs > SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME) {
-      clockAccumulatorMs = SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME;
-    }
-
-    const result = advanceClockRuntime(
-      clockRuntime,
-      app.state,
-      app.evaluation,
-      clockRuntime.time + processTicks,
-      undefined,
-      editorEvalOptions({ definitions: app.getDefinitions() })
-    );
-    if (result.ok === true) {
-      rendered = applyClockAdvance(result, timestamp);
-    }
-  }
-  if (!rendered && syncClockRateMeter(timestamp)) {
-    app.render();
   }
   ensureSimulationLoop();
 }
@@ -2387,6 +2720,13 @@ toolBar = createToolBar(toolsElement, {
     app.showNetColors = !app.showNetColors;
     writeNetColorsVisible(browserLocalStorage(), app.showNetColors);
     syncSimulationToolState();
+    app.render();
+  },
+  onTogglePerfMetrics: function () {
+    app.perfMetricsEnabled = !app.perfMetricsEnabled;
+    syncSimulationToolState();
+    updatePerfMetricsModeUI();
+    updatePerfMetricsPanel(true);
     app.render();
   },
   onSearch() {
@@ -2534,6 +2874,8 @@ function refreshLocaleUI(nextLocale) {
   syncSimulationToolState();
   updatePlacementHint();
   updateRuntimeStatus();
+  updatePerfMetricsModeUI();
+  updatePerfMetricsPanel(true);
   if (gifRecording) updateGifButton(gifRecording.status());
   if (app.draft) {
     panel?.refreshDraftUI?.();
@@ -2569,7 +2911,7 @@ const sessionUi = createSessionUi(document);
 const sessionStore = createSessionStore({ indexedDB: window.indexedDB });
 session = createSessionController({
   store: sessionStore,
-  onDispose: () => runtimeValidationCache.clear(),
+  onDispose: () => { runtimeValidationCache.clear(); mainTopology.clear(); },
   onStatusChange: () => {
     syncHistoryTools();
     syncOperationPanelWindows(true);
@@ -2714,21 +3056,23 @@ function startSearchFlash(match) {
   searchFlashRaf = window.requestAnimationFrame(step);
 }
 
+function locateSheetObject(match) {
+  const bounds = searchResultBounds(app.getState(), match, app.getDefinitions(), {
+    portAnnotations: draftPortAnnotations(app.draft)
+  });
+  if (!bounds) return toast.show(t('当前图纸未找到匹配对象'));
+  input.cancelWire();
+  app.setMode('select');
+  app.setSelection(searchResultSelection(match));
+  app.centerOnBounds(bounds);
+  startSearchFlash(match);
+}
+
 searchBar = createSheetSearchBar(document.getElementById('sheet-search'), {
   getState: () => app.getState(),
   getDefinitions: () => app.getDefinitions(),
   getPortAnnotations: () => draftPortAnnotations(app.draft),
-  onLocate(match) {
-    const bounds = searchResultBounds(app.getState(), match, app.getDefinitions(), {
-      portAnnotations: draftPortAnnotations(app.draft)
-    });
-    if (!bounds) return toast.show(t('当前图纸未找到匹配对象'));
-    input.cancelWire();
-    app.setMode('select');
-    app.setSelection(searchResultSelection(match));
-    app.centerOnBounds(bounds);
-    startSearchFlash(match);
-  }
+  onLocate: locateSheetObject
 });
 
 input = attachInput({
@@ -2924,6 +3268,7 @@ function captureRecordingFrame(width, height) {
   const source = document.createElement('canvas'); source.width = canvas.width; source.height = canvas.height;
   const ctx = source.getContext('2d');
   render(ctx, source.width, source.height, app.state, app.view, {
+    topologyCache: app.draft ? undefined : mainTopology,
     definitions: app.getDefinitions(), signalDisplayLevel: effectiveSignalDisplayLevel(), showNetColors: app.showNetColors,
     clockPulseCount,
     clockActualHz,

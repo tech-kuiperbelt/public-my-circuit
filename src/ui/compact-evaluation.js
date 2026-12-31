@@ -5,7 +5,7 @@ import { getDefinition } from '../core/ports.js';
 import { sealEvaluation } from '../core/readonly-evaluation.js';
 
 export const PACKED_INTERNAL_FORMAT = 'bit-dfs-v1';
-const STATIC_EVAL_KEYS = new Set(['componentTypes', 'inputDrivers', 'inputConnections']);
+const DEHYDRATE_OMIT_KEYS = new Set(['componentTypes', 'inputDrivers', 'inputConnections', 'evalProfile']);
 
 export const DEFAULT_STABLE_STATS = sealEvaluation({
   rounds: 0,
@@ -35,7 +35,7 @@ export function dehydrateInternalEvaluation(evaluation) {
   if (!isObject(evaluation)) return evaluation;
   const next = {};
   for (const key of Object.keys(evaluation)) {
-    if (STATIC_EVAL_KEYS.has(key)) continue;
+    if (DEHYDRATE_OMIT_KEYS.has(key)) continue;
     if (key === 'internal' && isObject(evaluation.internal)) {
       const nextInternal = {};
       for (const childId of Object.keys(evaluation.internal)) {

@@ -17,6 +17,7 @@ const descriptions = {
   UNDO: '撤销上一步操作',
   REDO: '重做已撤销的操作',
   INSPECT: '查看自定义元件内部电路',
+  PERF_METRICS: '开启或关闭性能指标统计面板',
   SEARCH: '按 Label 或 ID 居中并选中当前图纸上的对象',
   SETTINGS: '打开设置窗口'
 };

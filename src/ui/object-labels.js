@@ -99,13 +99,16 @@ export function hitObjectLabel(ctx,state,view,screen,definitions) {
   return objectLabelLayouts(ctx,state,view,definitions).reverse().find(e =>
     screen.x >= e.left - 2 && screen.x <= e.left + e.width + 2 && screen.y >= e.y - e.height - 2 && screen.y <= e.y + 2);
 }
+export function drawObjectLabelEntry(ctx, entry, scale) {
+  ctx.save();
+  ctx.font = `${OBJECT_LABEL_FONT_SIZE * scale}px sans-serif`;
+  ctx.textAlign = entry.centered ? 'center' : 'left'; ctx.textBaseline = 'bottom';
+  ctx.lineWidth = 1; ctx.strokeStyle = themeColor('#101820', '#fff', '#17191D'); ctx.strokeText(entry.label.text, entry.x, entry.y);
+  ctx.fillStyle = themeColor('#dce7ee', '#253041', '#EEE8D5'); ctx.fillText(entry.label.text, entry.x, entry.y);
+  ctx.restore();
+}
 export function drawObjectLabels(ctx,state,view,definitions,preview) {
   for (const e of objectLabelLayouts(ctx,state,view,definitions,preview)) {
-    ctx.save();
-    ctx.font = `${OBJECT_LABEL_FONT_SIZE * view.scale}px sans-serif`;
-    ctx.textAlign = e.centered ? 'center' : 'left'; ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 1; ctx.strokeStyle = themeColor('#101820', '#fff', '#17191D'); ctx.strokeText(e.label.text,e.x,e.y);
-    ctx.fillStyle = themeColor('#dce7ee', '#253041', '#EEE8D5'); ctx.fillText(e.label.text,e.x,e.y);
-    ctx.restore();
+    drawObjectLabelEntry(ctx, e, view.scale);
   }
 }

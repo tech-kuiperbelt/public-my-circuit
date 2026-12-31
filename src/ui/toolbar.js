@@ -181,6 +181,7 @@ export const TOOL_SLOTS = Object.freeze([
   Object.freeze({ type: 'UNDO', label: '后退', title: '后退（最近 10 步）', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h10a7 7 0 0 1 7 7"/></svg>' }),
   Object.freeze({ type: 'REDO', label: '前进', title: '前进', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg>' }),
   Object.freeze({ type: 'INSPECT', label: '查看', title: '查看内部电路（点击自定义元件打开，Esc 退出）', icon: INSPECT_ICON }),
+  Object.freeze({ type: 'PERF_METRICS', label: '性能指标', title: '性能指标：关闭', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="currentColor" stroke="none"/></svg>' }),
   Object.freeze({ type: 'SEARCH', label: '搜索', title: '按 Label 或 ID 搜索图纸对象', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>' }),
   Object.freeze({ type: 'SETTINGS', label: '设置', title: '设置', icon: SETTINGS_ICON })
 ]);
@@ -340,7 +341,7 @@ function buildCells(container, slots, options) {
     ['FLOATING_SIGNALS', handlers.onToggleFloatingSignals], ['NET_COLORS', handlers.onToggleNetColors],
     ['GIF_RECORD', handlers.onGifRecord], ['EXPORT', handlers.onExport],
     ['IMPORT', handlers.onImport], ['UNDO', handlers.onUndo], ['REDO', handlers.onRedo],
-    ['INSPECT', handlers.onInspectTool], ['SEARCH', handlers.onSearch], ['SETTINGS', handlers.onSettings]
+    ['INSPECT', handlers.onInspectTool], ['PERF_METRICS', handlers.onTogglePerfMetrics], ['SEARCH', handlers.onSearch], ['SETTINGS', handlers.onSettings]
   ]);
   function activateTool(type) {
     const cell = cells.find(item => item.dataset.type === type);
@@ -386,7 +387,7 @@ function buildCells(container, slots, options) {
     // 元件、导线、分组框都支持 Ctrl/Cmd 连续创建，悬停提示里补一句。
     cell.title = cellTitle(slot);
     cell.setAttribute('role', 'button');
-    if (['FLOATING_SIGNALS', 'NET_COLORS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
+    if (['FLOATING_SIGNALS', 'NET_COLORS', 'PERF_METRICS', 'GIF_RECORD'].includes(slot.type)) cell.setAttribute('aria-pressed', 'false');
     cell.setAttribute('aria-label', cell.title);
     cell.draggable = false;
 
@@ -432,7 +433,7 @@ function buildCells(container, slots, options) {
   function setActive(type, definitionId) {
     for (const cell of cells) {
       // Signal display is an independent preference, not an editing tool.
-      if (['FLOATING_SIGNALS', 'NET_COLORS'].includes(cell.dataset.type)) continue;
+      if (['FLOATING_SIGNALS', 'NET_COLORS', 'PERF_METRICS'].includes(cell.dataset.type)) continue;
       const isActive = Boolean(type) && cell.dataset.type === type &&
         (!definitionId || cell.dataset.definitionId === definitionId);
       cell.classList.toggle('active', isActive);
@@ -441,7 +442,7 @@ function buildCells(container, slots, options) {
 
   function setItemActive(type, active) {
     const next = Boolean(active);
-    const hasAriaPressed = type === 'FLOATING_SIGNALS' || type === 'NET_COLORS' || type === 'GIF_RECORD';
+    const hasAriaPressed = type === 'FLOATING_SIGNALS' || type === 'NET_COLORS' || type === 'PERF_METRICS' || type === 'GIF_RECORD';
     for (const cell of cells) {
       if (cell.dataset.type !== type) continue;
       if (cell.classList.contains('active') !== next) {
@@ -490,6 +491,15 @@ function buildCells(container, slots, options) {
     }
   }
 
+  function setPerfMetricsEnabled(enabled) {
+    setItemActive('PERF_METRICS', enabled);
+    for (const cell of cells) {
+      if (cell.dataset.type !== 'PERF_METRICS') continue;
+      cell.title = enabled ? t('性能指标：开启') : t('性能指标：关闭');
+      cell.setAttribute('aria-label', cell.title);
+    }
+  }
+
   function refreshLocale() {
     for (const [cell, slot] of cellSlots) {
       if (!slot.icon && !slot.definitionId) {
@@ -518,7 +528,7 @@ function buildCells(container, slots, options) {
     }
   }
 
-  return { activateTool, setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible, refreshLocale };
+  return { activateTool, setActive, setItemActive, setItemDisabled, setSignalDisplayLevel, setNetColorsVisible, setPerfMetricsEnabled, refreshLocale };
 }
 
 export function createComponentBar(container, options) {

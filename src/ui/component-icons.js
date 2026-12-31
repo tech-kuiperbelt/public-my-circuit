@@ -173,6 +173,18 @@ const ICONS = [
     '检测输入是否全部为 0。',
     '输入若干数据位；全部为 0 时输出 1，否则输出 0。',
     'ZERO', 4.7, MODULE_PINS),
+  {
+    id: 'BUS_GATE',
+    label: '总线门控器',
+    category: 'combinational',
+    summary: '根据使能信号，控制数据是否通往总线。',
+    io: '输入 DATA、EN；输出 BUS。',
+    paths: [MODULE_BOX, MODULE_PINS],
+    texts: [
+      { value: 'BUS', x: 12, y: 9.2, size: 4.8 },
+      { value: 'GATE', x: 12, y: 14.8, size: 4.8 }
+    ]
+  },
 
   // 时序逻辑：带状态，输出还取决于历史。
   moduleIcon('SRLATCH', 'SR 锁存器', 'sequential',
@@ -199,6 +211,18 @@ const ICONS = [
     '每个时钟边沿让计数值加一。',
     '输入时钟 CLK；输出当前计数值。',
     'CNT', 6, MODULE_PINS),
+  {
+    id: 'CLK_GATE',
+    label: '时钟门控器',
+    category: 'sequential',
+    summary: '根据使能信号，决定是否允许时钟脉冲通过。',
+    io: '输入 CLK、EN；输出 GCLK。',
+    paths: [MODULE_BOX, MODULE_PINS],
+    texts: [
+      { value: 'CLK', x: 12, y: 9.2, size: 4.8 },
+      { value: 'GATE', x: 12, y: 14.8, size: 4.8 }
+    ]
+  },
 
   // 算术逻辑：对多位二进制数做运算。
   moduleIcon('ADD8', '加法器', 'arithmetic',

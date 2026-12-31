@@ -9,7 +9,16 @@ import { decodeToneState } from '../core/tone.js';
 import { decodeBuzzerState } from '../core/buzzer.js';
 import { drawWelcomeWatermark } from './welcome-watermark.js';
 import { floatingSignalValues } from './floating-signals.js';
-import { drawObjectLabels, objectLabelLayouts, wireMidpoint } from './object-labels.js';
+import { drawObjectLabelEntry, drawObjectLabels, objectLabelLayouts, wireMidpoint } from './object-labels.js';
+import {
+  canUseSteadyLayerCache,
+  computeComponentDirtyRect,
+  computeDynamicVisualSnapshot,
+  isDynamicOutputComponent,
+  markSteadyLayerUnsynced,
+  prepareSteadyLayerFrame,
+  rectIntersectsAny
+} from './steady-layer-cache.js';
 import { searchFlashIntensity } from './sheet-search.js';
 import { LAMP4_LIGHTS, lamp4LightWorld } from './lamp4-layout.js';
 import { TOGGLE4_SWITCHES, toggle4SwitchWorld } from './toggle4-layout.js';
@@ -1717,7 +1726,7 @@ function pinLabelsOverlap(entries, width, height) {
   return false;
 }
 
-function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues, viewport, insertedPlugIds) {
+function drawPins(ctx, state, view, definitions, hoverPin, width, height, previewValues, floatingValues, viewport, insertedPlugIds, forceHideLabels = false) {
   const labels = [];
   const solidPins = [];
   ctx.save();
@@ -1770,7 +1779,7 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
     drawPinShape(ctx, item.world, view, item.def, item.high, true);
   }
   ctx.restore();
-  const hideAll = pinLabelsOverlap(labels, width, height);
+  const hideAll = forceHideLabels || pinLabelsOverlap(labels, width, height);
   for (const entry of labels) {
     const hovered = Boolean(hoverPin &&
       hoverPin.componentId === entry.componentId &&
@@ -1780,6 +1789,7 @@ function drawPins(ctx, state, view, definitions, hoverPin, width, height, previe
     }
     drawPinLabel(ctx, entry);
   }
+  return hideAll;
 }
 
 function drawPreviewPinValue(ctx, point, side, bit) {
@@ -2208,7 +2218,7 @@ function drawBandSelectionStroke(ctx, view, geometry, color, lineWidth, offset) 
   ctx.restore();
 }
 
-function drawSaveErrorHighlight(ctx, state, view, errorHighlight, wireBridges, viewport) {
+function drawWireErrorHighlight(ctx, state, view, errorHighlight, wireBridges, viewport) {
   if (!errorHighlight || !Array.isArray(errorHighlight.wireIds) || errorHighlight.wireIds.length === 0) {
     return;
   }
@@ -2973,35 +2983,7 @@ function drawSearchFlash(ctx, state, view, flash, definitions, portAnnotations, 
   ctx.restore();
 }
 
-export function render(ctx, width, height, state, view, ui, evaluation) {
-  const overlay = ui || {};
-  const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 4
-    ? floatingSignalValues(state, evaluation, overlay.definitions, overlay.signalDisplayLevel) : null;
-  const highlight = getOscillationHighlight(state, evaluation, overlay.definitions);
-  const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
-  const pulse = oscillationPulse(overlay.oscillationTimeMs, overlay.reducedMotion);
-  ctx.save();
-  ctx.fillStyle = canvasPalette.background;
-  ctx.fillRect(0, 0, width, height);
-
-  const viewport = viewportWorldBounds(view, width, height);
-  if (overlay.showWelcomeWatermark) drawWelcomeWatermark(ctx, view, width, height);
-  gridLines(ctx, view, width, height);
-  drawFrames(ctx, state, view, overlay.selection, viewport);
-
-  // 正式线各绘制阶段只读共享本帧格子（包括无效路径的 null），拖动预览独立计算。
-  const cellsByWire = new Map();
-  function frameBandCells(wire) {
-    if (!cellsByWire.has(wire)) cellsByWire.set(wire, bandCellsForPoints(wire.points));
-    return cellsByWire.get(wire);
-  }
-
-  function wireColor(wireId) {
-    if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return canvasPalette.high;
-    const annotation = overlay.showNetColors && netColorOfWire(state, wireId);
-    return annotation ? themeColor(annotation, lightNetColors[annotation] || annotation) : canvasPalette.wire;
-  }
-  const defs = (ui || {}).definitions;
+function findInsertedPlugs(state, defs) {
   const insertedPlugIds = new Set();
   for (const componentId of Object.keys(state.components)) {
     const component = state.components[componentId];
@@ -3014,6 +2996,20 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
       }
     }
   }
+  return insertedPlugIds;
+}
+
+const EMPTY_STRING_SET = new Set();
+
+function makeWireColor(state, overlay, floatingValues) {
+  return function wireColor(wireId) {
+    if (overlay.signalDisplayLevel === 4 && floatingValues.wireHigh(wireId)) return canvasPalette.high;
+    const annotation = overlay.showNetColors && netColorOfWire(state, wireId);
+    return annotation ? themeColor(annotation, lightNetColors[annotation] || annotation) : canvasPalette.wire;
+  };
+}
+
+function computePlugWireVisuals(state, defs, wireColor, oscillatingWires, pulse) {
   const plugWireVisuals = new Map();
   for (const wireId of Object.keys(state.wires)) {
     const wire = state.wires[wireId];
@@ -3026,14 +3022,49 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
       const component = state.components[item.end.componentId];
       if (!component || component.type !== PLUG4_TYPE) continue;
       plugWireVisuals.set(item.end.componentId, {
-        color: oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId),
+        color: oscillatingWires && oscillatingWires.has(wireId) ? pulse.color : wireColor(wireId),
         reversed: plugLaneReversed(component, wire, item.side, defs)
       });
     }
   }
+  return plugWireVisuals;
+}
+
+function makeDynamicDrawOptions(overlay) {
+  return {
+    definitions: overlay.definitions,
+    clockPulseCount: overlay.clockPulseCount,
+    clockActualHz: overlay.clockActualHz,
+    plugWireColor: null,
+    plugWireReversed: false,
+    animTime: overlay.reducedMotion ? null : overlay.oscillationTimeMs,
+    paused: Boolean(overlay.paused)
+  };
+}
+
+function drawStaticBaseLayer(
+  targetCtx, width, height, state, view, overlay, evaluation, viewport,
+  floatingValues, oscillatingWires, pulse, wireColor, plugWireVisuals, skipComponentIds
+) {
+  const defs = overlay.definitions;
+  targetCtx.save();
+  targetCtx.fillStyle = canvasPalette.background;
+  targetCtx.fillRect(0, 0, width, height);
+
+  if (overlay.showWelcomeWatermark) drawWelcomeWatermark(targetCtx, view, width, height);
+  gridLines(targetCtx, view, width, height);
+  drawFrames(targetCtx, state, view, overlay.selection, viewport);
+
+  // 正式线各绘制阶段只读共享本帧格子（包括无效路径的 null），拖动预览独立计算。
+  const cellsByWire = new Map();
+  function frameBandCells(wire) {
+    if (!cellsByWire.has(wire)) cellsByWire.set(wire, bandCellsForPoints(wire.points));
+    return cellsByWire.get(wire);
+  }
+
   const wireBridges = getWireBridges(state);
   // 先画全部选中外沿与隔线，避免遮盖相邻导线的线芯。
-  drawWireSelection(ctx, state, view, overlay.selection, oscillatingWires, wireBridges, pulse, viewport);
+  drawWireSelection(targetCtx, state, view, overlay.selection, oscillatingWires, wireBridges, pulse, viewport);
   // 先绘制全部线带填充，再统一绘制棕色 0 位边，避免 T 接点处后画线带的
   // 填充盖住先画线带的棕色边。
   for (const wireId of Object.keys(state.wires)) {
@@ -3041,9 +3072,9 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     if (!wireVisible(wire.points, viewport)) continue;
     if (isBandWire(wire)) {
       const cells = frameBandCells(wire);
-      if (cells) drawBandFill(ctx, view, cells, wireColor(wireId), wire);
+      if (cells) drawBandFill(targetCtx, view, cells, wireColor(wireId), wire);
     } else {
-      strokePolyline(ctx, wire.points, view, wireColor(wireId), WIRE_WIDTH, null, wireBridges.get(wireId));
+      strokePolyline(targetCtx, wire.points, view, wireColor(wireId), WIRE_WIDTH, null, wireBridges.get(wireId));
     }
   }
   for (const wireId of oscillatingWires) {
@@ -3051,9 +3082,9 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     if (!wire || !wireVisible(wire.points, viewport)) continue;
     if (isBandWire(wire)) {
       const cells = frameBandCells(wire);
-      if (cells) drawBandFill(ctx, view, cells, pulse.color, wire);
+      if (cells) drawBandFill(targetCtx, view, cells, pulse.color, wire);
     } else {
-      strokePolyline(ctx, wire.points, view, pulse.color, pulse.width,
+      strokePolyline(targetCtx, wire.points, view, pulse.color, pulse.width,
         null, wireBridges.get(wireId));
     }
   }
@@ -3061,18 +3092,28 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
     const wire = state.wires[wireId];
     if (!wire || !isBandWire(wire) || !wireVisible(wire.points, viewport)) continue;
     const cells = frameBandCells(wire);
-    if (cells) drawBandEdge(ctx, view, cells, wire, { state });
+    if (cells) drawBandEdge(targetCtx, view, cells, wire, { state });
   }
-  drawWireCrossings(ctx, state, view, getWireCrossings(state), wireColor, oscillatingWires, pulse, viewport, frameBandCells);
-  drawEndpoints(ctx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
-  drawSelectedFreeEnds(ctx, state, view, overlay.selection, viewport);
-  drawSaveErrorHighlight(ctx, state, view, overlay.saveErrorHighlight, wireBridges, viewport);
+  drawWireCrossings(targetCtx, state, view, getWireCrossings(state), wireColor, oscillatingWires, pulse, viewport, frameBandCells);
+  drawEndpoints(targetCtx, state, view, oscillatingWires, pulse, floatingValues, wireColor, viewport);
+  drawSelectedFreeEnds(targetCtx, state, view, overlay.selection, viewport);
+  drawWireErrorHighlight(targetCtx, state, view, overlay.saveErrorHighlight, wireBridges, viewport);
+  const marker = overlay.placementConflict;
+  const conflictWireId = overlay.copyGhost
+    ? overlay.copyGhost.conflictWireId
+    : marker && state.wires[marker.id] === marker.wire && marker.id;
+  if (conflictWireId) {
+    drawWireErrorHighlight(targetCtx, state, view, { wireIds: [conflictWireId] }, wireBridges, viewport);
+  }
+  targetCtx.restore();
+  targetCtx.save();
 
   for (const componentId of Object.keys(state.components)) {
+    if (skipComponentIds && skipComponentIds.has(componentId)) continue;
     const component = state.components[componentId];
     if (viewport && !boundsVisible(componentBounds(component, defs), viewport)) continue;
     const plugVisual = plugWireVisuals.get(componentId);
-    drawComponent(ctx, component, view, evaluation, {
+    drawComponent(targetCtx, component, view, evaluation, {
       definitions: defs,
       clockPulseCount: overlay.clockPulseCount,
       clockActualHz: overlay.clockActualHz,
@@ -3082,38 +3123,314 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
       paused: Boolean(overlay.paused)
     });
   }
+  targetCtx.restore();
+}
+
+function drawVisibleInstanceIds(targetCtx, state, view, defs, visibleInstanceIds, dirtyRects) {
+  if (!visibleInstanceIds || !visibleInstanceIds.size) return;
+  targetCtx.save();
+  const size = Math.max(10, 3 * view.scale);
+  targetCtx.font = `${size}px monospace`;
+  targetCtx.textAlign = 'center';
+  targetCtx.textBaseline = 'top';
+  for (const id of visibleInstanceIds) {
+    const component = state.components[id];
+    let anchor = null;
+    if (component) {
+      const bounds = componentBounds(component, defs);
+      anchor = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h };
+    } else {
+      const wire = state.wires?.[id];
+      if (wire?.points?.length) anchor = wireMidpoint(wire.points);
+    }
+    if (!anchor) continue;
+    const { x, y } = worldToScreen(anchor, view);
+    const labelWidth = targetCtx.measureText(id).width;
+    const boxX = x - labelWidth / 2 - 3;
+    const boxY = y + 3;
+    const boxW = labelWidth + 6;
+    const boxH = size + 4;
+    if (dirtyRects && !rectIntersectsAny({ x: boxX - 1, y: boxY - 1, w: boxW + 2, h: boxH + 2 }, dirtyRects)) {
+      continue;
+    }
+    targetCtx.fillStyle = themeColor('#17212b', '#D8EEFC');
+    targetCtx.fillRect(boxX, boxY, boxW, boxH);
+    targetCtx.fillStyle = themeColor('#bceaff', '#10436A');
+    targetCtx.fillText(id, x, y + 5);
+  }
+  targetCtx.restore();
+}
+
+function executeSteadyLayerPlan(ctx, width, height, state, view, overlay, evaluation, plan) {
+  const defs = overlay.definitions;
+  const { action, cache, dprX, dprY } = plan;
+
+  if (action === 'build') {
+    let baseCanvas = cache.baseCanvas;
+    if (!baseCanvas) {
+      baseCanvas = ctx.canvas.ownerDocument.createElement('canvas');
+      cache.baseCanvas = baseCanvas;
+    }
+    if (baseCanvas.width !== ctx.canvas.width) baseCanvas.width = ctx.canvas.width;
+    if (baseCanvas.height !== ctx.canvas.height) baseCanvas.height = ctx.canvas.height;
+    const baseCtx = baseCanvas.getContext('2d');
+    if (!baseCtx) {
+      return false;
+    }
+
+    const viewport = viewportWorldBounds(view, width, height);
+    const topology = overlay.topologyCache?.get(state, defs);
+    const insertedPlugIds = topology?.insertedPlugIds ?? findInsertedPlugs(state, defs);
+    const wireColor = makeWireColor(state, overlay, null);
+    const plugWireVisuals = computePlugWireVisuals(state, defs, wireColor, EMPTY_STRING_SET, null);
+
+    const dynamicIdSet = new Set();
+    const visibleDynamicEntries = [];
+    for (const componentId of Object.keys(state.components)) {
+      const component = state.components[componentId];
+      if (!isDynamicOutputComponent(component)) continue;
+      dynamicIdSet.add(componentId);
+      const bounds = componentBounds(component, defs);
+      if (viewport && !boundsVisible(bounds, viewport)) continue;
+      const dirtyRect = computeComponentDirtyRect(component, view, defs, width, height);
+      if (!dirtyRect) continue;
+      visibleDynamicEntries.push({
+        id: componentId,
+        dirtyRect,
+        rectWidth: bounds ? bounds.w * view.scale : 0
+      });
+    }
+
+    baseCtx.save();
+    baseCtx.setTransform(dprX, 0, 0, dprY, 0, 0);
+    drawStaticBaseLayer(
+      baseCtx, width, height, state, view, overlay, evaluation, viewport,
+      null, EMPTY_STRING_SET, null, wireColor, plugWireVisuals, dynamicIdSet
+    );
+    const rawLabels = objectLabelLayouts(baseCtx, state, view, defs, null);
+    baseCtx.restore();
+
+    const cachedLabels = rawLabels.map(entry => {
+      const padTop = Math.max(2, Math.ceil(entry.height * 0.25));
+      const padBottom = Math.max(2, Math.ceil(entry.height * 0.35));
+      return {
+        entry,
+        bounds: {
+          x: entry.left - 2,
+          y: entry.y - entry.height - padTop,
+          w: entry.width + 4,
+          h: entry.height + padTop + padBottom
+        }
+      };
+    });
+
+    cache.dynamicIdSet = dynamicIdSet;
+    cache.visibleDynamicEntries = visibleDynamicEntries;
+    cache.cachedLabels = cachedLabels;
+    cache.insertedPlugIds = insertedPlugIds;
+    cache.baseReady = true;
+  }
+
+  if (action === 'build' || action === 'sync') {
+    const viewport = viewportWorldBounds(view, width, height);
+    const drawOpts = makeDynamicDrawOptions(overlay);
+    const snapshotOpts = {
+      view,
+      scale: view.scale,
+      definitions: defs,
+      clockPulseCount: overlay.clockPulseCount,
+      clockActualHz: overlay.clockActualHz,
+      animTime: drawOpts.animTime,
+      paused: drawOpts.paused,
+      rectWidth: NaN
+    };
+
+    ctx.save();
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cache.baseCanvas, 0, 0);
+    ctx.restore();
+
+    cache.dynamicSnapshots.clear();
+    for (const item of cache.visibleDynamicEntries) {
+      const component = state.components[item.id];
+      if (!component) continue;
+      drawComponent(ctx, component, view, evaluation, drawOpts);
+      snapshotOpts.rectWidth = item.rectWidth;
+      cache.dynamicSnapshots.set(
+        item.id,
+        computeDynamicVisualSnapshot(component, evaluation, snapshotOpts)
+      );
+    }
+
+    if (view.scale >= PIN_MIN_SCALE) {
+      cache.hidePinLabels = drawPins(
+        ctx, state, view, defs, null, width, height,
+        undefined, null, viewport, cache.insertedPlugIds, false
+      );
+    } else {
+      cache.hidePinLabels = false;
+    }
+    if (overlay.portAnnotations?.length) {
+      drawPortAnnotations(ctx, view, overlay.portAnnotations, null, null, null, null);
+    }
+    if (overlay.visibleInstanceIds?.size) {
+      drawVisibleInstanceIds(ctx, state, view, defs, overlay.visibleInstanceIds, null);
+    }
+    if (cache.cachedLabels && cache.cachedLabels.length > 0) {
+      for (const item of cache.cachedLabels) {
+        drawObjectLabelEntry(ctx, item.entry, view.scale);
+      }
+    }
+    ctx.restore();
+    cache.mainCanvasSynced = true;
+    return true;
+  }
+
+  if (action === 'patch') {
+    const rawPhysical = [];
+    for (const r of plan.dirtyRects) {
+      const px = Math.max(0, Math.floor(r.x * dprX));
+      const py = Math.max(0, Math.floor(r.y * dprY));
+      const pr = Math.min(ctx.canvas.width, Math.ceil((r.x + r.w) * dprX));
+      const pb = Math.min(ctx.canvas.height, Math.ceil((r.y + r.h) * dprY));
+      if (pr > px && pb > py) rawPhysical.push({ px, py, pr, pb });
+    }
+    // 合并互相重叠的物理像素脏矩形，使每个独立脏块走单一整数轴对齐 clip 快路径（零 AA 路径遮罩开销与舍入误差）。
+    const merged = [];
+    for (const cur of rawPhysical) {
+      let box = { px: cur.px, py: cur.py, pr: cur.pr, pb: cur.pb };
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let i = merged.length - 1; i >= 0; i -= 1) {
+          const other = merged[i];
+          if (box.px < other.pr && box.pr > other.px && box.py < other.pb && box.pb > other.py) {
+            box.px = Math.min(box.px, other.px);
+            box.py = Math.min(box.py, other.py);
+            box.pr = Math.max(box.pr, other.pr);
+            box.pb = Math.max(box.pb, other.pb);
+            merged.splice(i, 1);
+            changed = true;
+          }
+        }
+      }
+      merged.push(box);
+    }
+
+    if (merged.length > 0) {
+      const drawOpts = makeDynamicDrawOptions(overlay);
+      const margin = Math.max(16, 96 / view.scale);
+      for (const m of merged) {
+        const pw = m.pr - m.px;
+        const ph = m.pb - m.py;
+        const ar = {
+          px: m.px, py: m.py, pw, ph,
+          x: m.px / dprX, y: m.py / dprY, w: pw / dprX, h: ph / dprY
+        };
+        const singleList = [ar];
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath();
+        ctx.rect(ar.px, ar.py, ar.pw, ar.ph);
+        ctx.clip();
+        ctx.drawImage(cache.baseCanvas, ar.px, ar.py, ar.pw, ar.ph, ar.px, ar.py, ar.pw, ar.ph);
+        ctx.setTransform(dprX, 0, 0, dprY, 0, 0);
+
+        for (const item of cache.visibleDynamicEntries) {
+          if (!rectIntersectsAny(item.dirtyRect, singleList)) continue;
+          const component = state.components[item.id];
+          if (!component) continue;
+          drawComponent(ctx, component, view, evaluation, drawOpts);
+        }
+
+        if (view.scale >= PIN_MIN_SCALE) {
+          const topLeft = screenToWorld({ x: ar.x, y: ar.y }, view);
+          const bottomRight = screenToWorld({ x: ar.x + ar.w, y: ar.y + ar.h }, view);
+          const dirtyWorldBounds = {
+            minX: Math.min(topLeft.x, bottomRight.x) - margin,
+            maxX: Math.max(topLeft.x, bottomRight.x) + margin,
+            minY: Math.min(topLeft.y, bottomRight.y) - margin,
+            maxY: Math.max(topLeft.y, bottomRight.y) + margin
+          };
+          drawPins(
+            ctx, state, view, defs, null, width, height,
+            undefined, null, dirtyWorldBounds, cache.insertedPlugIds, cache.hidePinLabels
+          );
+        }
+
+        if (overlay.portAnnotations?.length) {
+          drawPortAnnotations(ctx, view, overlay.portAnnotations, null, null, null, null);
+        }
+
+        if (overlay.visibleInstanceIds?.size) {
+          drawVisibleInstanceIds(ctx, state, view, defs, overlay.visibleInstanceIds, singleList);
+        }
+
+        if (cache.cachedLabels && cache.cachedLabels.length > 0) {
+          for (const item of cache.cachedLabels) {
+            if (rectIntersectsAny(item.bounds, singleList)) {
+              drawObjectLabelEntry(ctx, item.entry, view.scale);
+            }
+          }
+        }
+
+        ctx.restore();
+      }
+    }
+
+    for (let i = 0; i < plan.changedSnapshots.length; i += 1) {
+      const pair = plan.changedSnapshots[i];
+      cache.dynamicSnapshots.set(pair[0], pair[1]);
+    }
+    return true;
+  }
+
+  return false;
+}
+
+export function render(ctx, width, height, state, view, ui, evaluation) {
+  const overlay = ui || {};
+  const defs = overlay.definitions;
+
+  if (canUseSteadyLayerCache(ctx, width, height, overlay, evaluation)) {
+    const plan = prepareSteadyLayerFrame(ctx, width, height, state, view, overlay, evaluation);
+    if (plan.action === 'skip') {
+      return;
+    }
+    if (plan.action === 'build' || plan.action === 'sync' || plan.action === 'patch') {
+      if (executeSteadyLayerPlan(ctx, width, height, state, view, overlay, evaluation, plan)) {
+        return;
+      }
+    }
+  } else if (ctx && ctx.canvas) {
+    markSteadyLayerUnsynced(ctx.canvas);
+  }
+
+  const topology = overlay.topologyCache?.get(state, defs);
+  const floatingValues = overlay.signalDisplayLevel >= 1 && overlay.signalDisplayLevel <= 4
+    ? floatingSignalValues(state, evaluation, defs, overlay.signalDisplayLevel, topology) : null;
+  const highlight = getOscillationHighlight(state, evaluation, defs, topology);
+  const oscillatingWires = new Set(highlight ? highlight.wireIds : []);
+  const pulse = oscillationPulse(overlay.oscillationTimeMs, overlay.reducedMotion);
+  ctx.save();
+  const viewport = viewportWorldBounds(view, width, height);
+  const wireColor = makeWireColor(state, overlay, floatingValues);
+  const insertedPlugIds = topology?.insertedPlugIds ?? findInsertedPlugs(state, defs);
+  const plugWireVisuals = computePlugWireVisuals(state, defs, wireColor, oscillatingWires, pulse);
+
+  drawStaticBaseLayer(
+    ctx, width, height, state, view, overlay, evaluation, viewport,
+    floatingValues, oscillatingWires, pulse, wireColor, plugWireVisuals, null
+  );
   if (view.scale >= PIN_MIN_SCALE) {
     drawPins(ctx, state, view, defs, overlay.hoverPin, width, height, undefined, floatingValues, viewport, insertedPlugIds);
     drawPinHover(ctx, view, overlay.hoverPin);
   }
   drawSaveErrorPins(ctx, view, overlay.saveErrorHighlight, viewport);
   drawPortAnnotations(ctx, view, overlay.portAnnotations, overlay.selectedPortId, overlay.hoverPin, overlay.hoverPortId, floatingValues);
-  if (overlay.visibleInstanceIds?.size) {
-    ctx.save();
-    const size = Math.max(10, 3 * view.scale);
-    ctx.font = `${size}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    for (const id of overlay.visibleInstanceIds) {
-      const component = state.components[id];
-      let anchor = null;
-      if (component) {
-        const bounds = componentBounds(component, defs);
-        anchor = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h };
-      } else {
-        const wire = state.wires?.[id];
-        if (wire?.points?.length) anchor = wireMidpoint(wire.points);
-      }
-      if (!anchor) continue;
-      const { x, y } = worldToScreen(anchor, view);
-      const width = ctx.measureText(id).width;
-      ctx.fillStyle = themeColor('#17212b', '#D8EEFC');
-      ctx.fillRect(x - width / 2 - 3, y + 3, width + 6, size + 4);
-      ctx.fillStyle = themeColor('#bceaff', '#10436A');
-      ctx.fillText(id, x, y + 5);
-    }
-    ctx.restore();
-  }
+  drawVisibleInstanceIds(ctx, state, view, defs, overlay.visibleInstanceIds, null);
   drawObjectLabels(ctx, state, view, overlay.definitions, overlay.labelDrag);
 
   drawGhost(ctx, view, overlay.dragGhost, { definitions: (ui || {}).definitions });
@@ -3128,7 +3445,7 @@ export function render(ctx, width, height, state, view, ui, evaluation) {
   drawRubber(ctx, view, overlay.rubber);
   drawEndpointHover(ctx, view, overlay.hoverEndpoint);
   drawHover(ctx, view, overlay.hoverAnchor);
-  drawMarquee(ctx, overlay.marquee);
+  drawMarquee(ctx, view, overlay.marquee);
   drawFramePreview(ctx, view, overlay.frameDraw || overlay.frameDrag);
   drawSearchFlash(ctx, state, view, overlay.searchFlash, overlay.definitions, overlay.portAnnotations, overlay.oscillationTimeMs, overlay.reducedMotion);
 

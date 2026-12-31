@@ -1,12 +1,47 @@
 // 实例查看只投影当前运行态，不创建草稿、求值或改写定义。
 import { applyControlState } from '../core/control-state.js';
-import { getDefinition } from '../core/definition-source.js';
+import { definitionMap, getDefinition } from '../core/definition-source.js';
 import { componentBounds } from '../core/geometry.js';
 import { resolveControlScene } from '../core/instance-control.js';
+import { buildNets } from '../core/nets.js';
 import { draftPortAnnotations } from './encapsulation-model.js';
 import { objectLabelLayouts } from './object-labels.js';
 import { layoutPortAnnotations, MAX_SCALE, render } from './view.js';
 import { t } from './i18n.js';
+
+const circuitTopologyCache = new WeakMap();
+
+function getReadonlyTopologyCache(circuit, definitions) {
+  if (!circuit || !circuit.components || !circuit.wires) return undefined;
+  const defsKey = definitionMap(definitions) ?? null;
+  let byDefs = circuitTopologyCache.get(circuit);
+  if (!byDefs) {
+    byDefs = new Map();
+    circuitTopologyCache.set(circuit, byDefs);
+  }
+  const existing = byDefs.get(defsKey);
+  if (existing && existing.componentsRef === circuit.components && existing.wiresRef === circuit.wires) {
+    return existing.adapter;
+  }
+  const entry = {
+    componentsRef: circuit.components,
+    wiresRef: circuit.wires,
+    value: null,
+    adapter: null
+  };
+  entry.adapter = {
+    get() {
+      if (!entry.value) {
+        const insertedPlugIds = new Set();
+        const built = buildNets(circuit, { definitions, includeBarePins: false, insertedPlugIds });
+        entry.value = { built, insertedPlugIds };
+      }
+      return entry.value;
+    }
+  };
+  byDefs.set(defsKey, entry);
+  return entry.adapter;
+}
 
 function missingRuntime() {
   return { ok: false, invalidPath: false, reason: t('缺少该实例的完整运行现场，暂时无法查看内部电路') };
@@ -42,7 +77,16 @@ export function resolveCircuitScene(app, path) {
   }
   const state = applyControlState(scene.state, scene.controlState);
   const annotations = draftPortAnnotations({ state, library: definitions, ports: scene.definition.ports });
-  return { ok: true, state, evaluation: scene.evaluation, annotations, title: names.join(' / '), definitions };
+  const topologyCache = getReadonlyTopologyCache(scene.definition.circuit, definitions);
+  return {
+    ok: true,
+    state,
+    evaluation: scene.evaluation,
+    annotations,
+    title: names.join(' / '),
+    definitions,
+    topologyCache
+  };
 }
 
 function circuitBounds({ state, definitions }, ctx) {
@@ -110,10 +154,12 @@ export function fitCircuitView(scene, ctx, width, height) {
 export function drawCircuitScene(scene, ctx, width, height, view, options) {
   render(ctx, width, height, scene.state, view, {
     definitions: scene.definitions,
+    topologyCache: scene.topologyCache,
     portAnnotations: scene.annotations,
     signalDisplayLevel: options.signalDisplayLevel,
     showNetColors: options.showNetColors,
     oscillationTimeMs: options.oscillationTimeMs,
-    reducedMotion: options.reducedMotion
+    reducedMotion: options.reducedMotion,
+    searchFlash: options.searchFlash
   }, scene.evaluation);
 }

@@ -3,7 +3,7 @@ import { isDisplayType } from '../core/display.js';
 import { clearDisplayHold, setDisplayMode } from './display-observation.js';
 import { drawDisplayPixels, readDisplayFrame } from './display-renderer.js';
 import { createFloatingWindows } from './floating-window.js';
-import { t } from './i18n.js';
+import { currentLocale, t } from './i18n.js';
 
 const STYLE = `
 .display-windows{position:fixed;inset:0;pointer-events:none;z-index:39}
@@ -45,6 +45,80 @@ function describe(frame) {
   ].join('\n');
 }
 
+function samePixelSig(prev, type, w, h, frame) {
+  if (!prev) return false;
+  const mode = frame.mode || '';
+  if (prev.type !== type || prev.w !== w || prev.h !== h || prev.mode !== mode) return false;
+  if (type === 'DOT_MATRIX_64x32') {
+    if (mode === 'instant') {
+      return prev.row === frame.row && prev.enabled === frame.enabled && prev.latch === frame.latch;
+    }
+    if (mode === 'debug') {
+      return prev.rows === frame.rows && prev.row === frame.row && prev.enabled === frame.enabled;
+    }
+  }
+  return prev.rows === frame.rows;
+}
+
+function capturePixelSig(type, w, h, frame) {
+  const mode = frame.mode || '';
+  if (type === 'DOT_MATRIX_64x32') {
+    if (mode === 'instant') {
+      return { type, w, h, mode, row: frame.row, enabled: frame.enabled, latch: frame.latch };
+    }
+    if (mode === 'debug') {
+      return { type, w, h, mode, rows: frame.rows, row: frame.row, enabled: frame.enabled };
+    }
+  }
+  return { type, w, h, mode, rows: frame.rows };
+}
+
+function sameDetailSig(prev, prevLocale, locale, type, frame) {
+  if (!prev || prevLocale !== locale || prev.type !== type) return false;
+  const mode = frame.mode || '';
+  if (prev.mode !== mode) return false;
+  if (!mode) {
+    return prev.address === frame.address &&
+      prev.data === frame.data &&
+      prev.we === frame.we &&
+      prev.clk === frame.clk &&
+      prev.clr === frame.clr;
+  }
+  if (prev.row !== frame.row || prev.enabled !== frame.enabled) return false;
+  if (mode === 'instant') return true;
+  if (prev.refreshed !== frame.refreshed) return false;
+  if (mode === 'hold') return true;
+  return prev.din === frame.din &&
+    prev.sclk === frame.sclk &&
+    prev.lat === frame.lat &&
+    prev.count === frame.count &&
+    prev.shift === frame.shift &&
+    prev.latch === frame.latch;
+}
+
+function captureDetailSig(type, frame) {
+  const mode = frame.mode || '';
+  if (!mode) {
+    return {
+      type, mode,
+      address: frame.address, data: frame.data,
+      we: frame.we, clk: frame.clk, clr: frame.clr
+    };
+  }
+  if (mode === 'instant') {
+    return { type, mode, row: frame.row, enabled: frame.enabled };
+  }
+  if (mode === 'hold') {
+    return { type, mode, row: frame.row, enabled: frame.enabled, refreshed: frame.refreshed };
+  }
+  return {
+    type, mode,
+    row: frame.row, enabled: frame.enabled, refreshed: frame.refreshed,
+    din: frame.din, sclk: frame.sclk, lat: frame.lat,
+    count: frame.count, shift: frame.shift, latch: frame.latch
+  };
+}
+
 export function createDisplayWindows({ onRender, onChange } = {}) {
   const { open, close, closeAll, windows, place } =
     createFloatingWindows('display-windows', STYLE, create, { onChange });
@@ -67,6 +141,8 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
         win.element.setAttribute('aria-label', title);
       }
     }
+    win.lastDetailSig = null;
+    win.lastDetailLocale = null;
     if (win.lastFrame) {
       const detail = describe(win.lastFrame);
       if (detail !== win.output.textContent) win.output.textContent = detail;
@@ -100,18 +176,25 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
     const win = {
       element, title: find('strong'), output: find('output'), controls: find('footer'),
       zoom, closeBtn: find('.display-close'), clearBtn: find('.display-clear'),
-      modes: element.querySelectorAll('[data-mode]'), ctx: find('canvas').getContext('2d')
+      modes: element.querySelectorAll('[data-mode]'), ctx: find('canvas').getContext('2d'),
+      lastPixelSig: null, lastDetailSig: null, lastDetailLocale: null
     };
     applyWinLocale(win);
     for (const button of win.modes) {
       button.addEventListener('click', () => {
         setDisplayMode(win.evaluation, id, button.dataset.mode);
+        win.lastPixelSig = null;
+        win.lastDetailSig = null;
+        win.lastDetailLocale = null;
         onRender();
         onChange?.();
       });
     }
     win.clearBtn.addEventListener('click', () => {
       clearDisplayHold(win.evaluation, id);
+      win.lastPixelSig = null;
+      win.lastDetailSig = null;
+      win.lastDetailLocale = null;
       onRender();
     });
     win.closeBtn.addEventListener('click', () => close(id));
@@ -121,6 +204,9 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
       zoom.textContent = large ? t('还原 1×') : t('放大 2×');
       win.ctx.canvas.width = large ? 768 : 384;
       win.ctx.canvas.height = large ? 384 : 192;
+      win.lastPixelSig = null;
+      win.lastDetailSig = null;
+      win.lastDetailLocale = null;
       place(win);
       onRender();
       onChange?.();
@@ -132,6 +218,7 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
   }
 
   function sync(state, evaluation) {
+    const locale = currentLocale();
     for (const [id, win] of windows) {
       const component = state?.components[id];
       if (!isDisplayType(component?.type)) { close(id); continue; }
@@ -145,9 +232,18 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
         win.title.textContent = title;
         win.element.setAttribute('aria-label', title);
       }
-      drawDisplayPixels(win.ctx, component, frame, 0, 0, win.ctx.canvas.width, win.ctx.canvas.height);
-      const detail = describe(frame);
-      if (detail !== win.output.textContent) win.output.textContent = detail;
+      const w = win.ctx.canvas.width;
+      const h = win.ctx.canvas.height;
+      if (!samePixelSig(win.lastPixelSig, component.type, w, h, frame)) {
+        drawDisplayPixels(win.ctx, component, frame, 0, 0, w, h);
+        win.lastPixelSig = capturePixelSig(component.type, w, h, frame);
+      }
+      if (!sameDetailSig(win.lastDetailSig, win.lastDetailLocale, locale, component.type, frame)) {
+        const detail = describe(frame);
+        if (detail !== win.output.textContent) win.output.textContent = detail;
+        win.lastDetailSig = captureDetailSig(component.type, frame);
+        win.lastDetailLocale = locale;
+      }
       if (win.mode !== frame.mode || !win.initialized) {
         win.controls.hidden = !frame.mode;
         for (const button of win.modes) {
@@ -190,11 +286,15 @@ export function createDisplayWindows({ onRender, onChange } = {}) {
         win.zoom.setAttribute('aria-pressed', 'true');
         win.ctx.canvas.width = 768;
         win.ctx.canvas.height = 384;
+        win.lastPixelSig = null;
         applyWinLocale(win);
         place(win);
       }
       if (component.type === 'DOT_MATRIX_64x32' && ['hold', 'instant', 'debug'].includes(entry.mode)) {
         setDisplayMode(evaluation, entry.id, entry.mode);
+        win.lastPixelSig = null;
+        win.lastDetailSig = null;
+        win.lastDetailLocale = null;
       }
     }
   }

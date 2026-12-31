@@ -6,7 +6,7 @@ import {
 } from '../core/entities.js';
 
 // 1 个仿真 tick 对应的真实毫秒；速度只影响“推进多快”，不改变边沿顺序。
-export const SIMULATION_MS_PER_TICK = 50;
+export const SIMULATION_MS_PER_TICK = 5;
 export const CLOCK_TICKS_PER_SECOND = 1000 / SIMULATION_MS_PER_TICK;
 export const CLOCK_MIN_HZ = CLOCK_TICKS_PER_SECOND / CLOCK_MAX_PERIOD;
 export const CLOCK_MAX_HZ = CLOCK_TICKS_PER_SECOND / CLOCK_MIN_PERIOD;

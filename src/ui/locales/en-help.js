@@ -65,12 +65,12 @@ Connect OUT to a lamp: it stays lit for as long as you hold the button. When con
 
   // CLOCK
   '时钟 CLOCK · 使用说明': 'Clock (CLOCK) · Help',
-  [`OUT 在 0 和 1 之间交替变化。一个周期包含一次上升沿和一次下降沿。右键选择「设置周期…」输入频率（Hz），数值越大，变化越快（有效范围 0.00002～10 Hz，默认 1 Hz；超出范围也可保存，按边界速率运行）。
+  [`OUT 在 0 和 1 之间交替变化。一个周期包含一次上升沿和一次下降沿。右键选择「设置周期…」输入频率（Hz），数值越大，变化越快（有效范围 0.0002～100 Hz，默认 10 Hz；超出范围也可保存，按边界速率运行）。
 
 试一试
 把 OUT 接到灯泡。右键选择「自动/手动」，自动模式下可看到灯反复亮灭。切到手动模式，填入运行周期数 3，点击「运行」，时钟会运行 3 个周期后停止。
 
-计数记录已发出的上升沿。「重置计数」会中断当前手动任务并清零计数。右键「显示内容」可在右上角的周期计数与实际频率之间切换。封装需要时钟时，请在主图纸放置时钟，通过输入管脚送入封装。`]: `OUT alternates between 0 and 1. One cycle consists of one rising edge and one falling edge. Right-click and choose "Set Period…" to enter a frequency (Hz) — higher values toggle faster (effective range 0.00002–10 Hz, default 1 Hz; out-of-range values can still be saved and run clamped to the boundary rate).
+计数记录已发出的上升沿。「重置计数」会中断当前手动任务并清零计数。右键「显示内容」可在右上角的周期计数与实际频率之间切换。封装需要时钟时，请在主图纸放置时钟，通过输入管脚送入封装。`]: `OUT alternates between 0 and 1. One cycle consists of one rising edge and one falling edge. Right-click and choose "Set Period…" to enter a frequency (Hz) — higher values toggle faster (effective range 0.0002–100 Hz, default 10 Hz; out-of-range values can still be saved and run clamped to the boundary rate).
 
 Try it
 Connect OUT to a lamp. Right-click and choose "Auto / Manual"; in Auto mode, the lamp blinks continuously. Switch to Manual mode, enter 3 cycles, and click "Run" to run for 3 cycles and stop.

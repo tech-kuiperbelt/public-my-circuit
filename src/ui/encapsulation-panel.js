@@ -419,8 +419,16 @@ export function createPanel(context) {
       ? context.encapWorkbenchHeader.offsetHeight
       : 58;
     const borderTop = context.encapWorkbench ? context.encapWorkbench.clientTop : 0;
-    context.sideTabs.style.top = 'calc(var(--encap-workbench-top) + ' +
-      (borderTop + headerHeight) + 'px)';
+    const baseTop = 'calc(var(--encap-workbench-top) + ' + (borderTop + headerHeight) + 'px)';
+    const perfPanel = !context.app.draft && typeof document !== 'undefined'
+      ? document.getElementById('perf-metrics-panel')
+      : null;
+    if (perfPanel && !perfPanel.hidden) {
+      const bottom = Math.ceil(perfPanel.getBoundingClientRect().bottom + 12);
+      context.sideTabs.style.top = 'max(' + baseTop + ', ' + bottom + 'px)';
+      return;
+    }
+    context.sideTabs.style.top = baseTop;
   }
 
   function syncDraftPanel() {

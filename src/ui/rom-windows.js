@@ -235,7 +235,12 @@ function romExportFilename(titleText, id) {
   return `rom-${base}.txt`;
 }
 
-export function createRomWindows({ onChange, onWindowStateChange } = {}) {
+export const ROM_ADDR_SAMPLE_WINDOW_MS = 1000;
+
+export function createRomWindows({ onChange, onWindowStateChange, addrSampleWindowMs = ROM_ADDR_SAMPLE_WINDOW_MS } = {}) {
+  const sampleWindowMs = Number.isFinite(addrSampleWindowMs) && addrSampleWindowMs >= 0
+    ? addrSampleWindowMs
+    : ROM_ADDR_SAMPLE_WINDOW_MS;
   const layer = document.createElement('div');
   layer.className = 'rom-windows';
   const style = document.createElement('style');
@@ -334,10 +339,43 @@ export function createRomWindows({ onChange, onWindowStateChange } = {}) {
     win.element.style.top = win.y + 'px';
   }
 
+  function clearAddrSampleTimer(win) {
+    if (win.addrSampleTimer !== null) {
+      clearTimeout(win.addrSampleTimer);
+      win.addrSampleTimer = null;
+    }
+  }
+
+  function updateLiveBadge(win, addr, data) {
+    if (addr < 0) return;
+    const byte = romByteAt(data, addr);
+    setText(win.liveBadge, `${formatByteHex(addr)} → ${formatByteHex(byte)}`);
+  }
+
+  function applyActiveAddress(win, addr, data) {
+    if (addr !== win.lastActiveAddr) {
+      if (win.lastActiveAddr >= 0 && win.rows[win.lastActiveAddr]) {
+        win.rows[win.lastActiveAddr].el.classList.remove('is-active');
+        setText(win.rows[win.lastActiveAddr].arrow, '');
+      }
+      const activeRow = win.rows[addr];
+      if (activeRow) {
+        activeRow.el.classList.add('is-active');
+        setText(activeRow.arrow, '▶');
+        if (win.follow) {
+          activeRow.el.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      win.lastActiveAddr = addr;
+    }
+    updateLiveBadge(win, addr, data);
+  }
+
   function close(id) {
     const win = windows.get(id);
     if (!win) return;
     if (win.statusTimer) clearTimeout(win.statusTimer);
+    clearAddrSampleTimer(win);
     if (dragging?.win === win) dragging = null;
     if (selecting?.win === win) selecting = null;
     windows.delete(id);
@@ -596,6 +634,9 @@ function syncRowBits(row, byte) {
       selAnchor: -1,
       selFocus: -1,
       lastActiveAddr: -1,
+      latestAddr: -1,
+      lastAddrSampleMs: -Infinity,
+      addrSampleTimer: null,
       synced: false,
       statusTimer: null,
       x: 16,
@@ -966,6 +1007,7 @@ function syncRowBits(row, byte) {
     if (wasHidden !== !state) layer.hidden = !state;
     if (!state) {
       dragging = null;
+      for (const win of windows.values()) clearAddrSampleTimer(win);
       return;
     }
     const isEditable = Boolean(editable);
@@ -984,23 +1026,35 @@ function syncRowBits(row, byte) {
       const data = typeof rom.data === 'string' && rom.data.length === 512 ? rom.data : ROM_DEFAULT_DATA;
       const notes = rom.notes && typeof rom.notes === 'object' ? rom.notes : null;
       const activeAddr = readRomAddress(evaluation, id);
-      const activeByte = romByteAt(data, activeAddr);
-      setText(win.liveBadge, `${formatByteHex(activeAddr)} → ${formatByteHex(activeByte)}`);
+      win.latestAddr = activeAddr;
 
-      if (activeAddr !== win.lastActiveAddr) {
-        if (win.lastActiveAddr >= 0 && win.rows[win.lastActiveAddr]) {
-          win.rows[win.lastActiveAddr].el.classList.remove('is-active');
-          setText(win.rows[win.lastActiveAddr].arrow, '');
-        }
-        const activeRow = win.rows[activeAddr];
-        if (activeRow) {
-          activeRow.el.classList.add('is-active');
-          setText(activeRow.arrow, '▶');
-          if (win.follow) {
-            activeRow.el.scrollIntoView({ block: 'nearest' });
+      if (win.lastActiveAddr < 0) {
+        clearAddrSampleTimer(win);
+        applyActiveAddress(win, activeAddr, data);
+      } else if (activeAddr === win.lastActiveAddr) {
+        clearAddrSampleTimer(win);
+        updateLiveBadge(win, win.lastActiveAddr, data);
+      } else {
+        const now = performance.now();
+        const elapsed = now - win.lastAddrSampleMs;
+        if (elapsed >= sampleWindowMs) {
+          clearAddrSampleTimer(win);
+          applyActiveAddress(win, activeAddr, data);
+          win.lastAddrSampleMs = now;
+        } else {
+          updateLiveBadge(win, win.lastActiveAddr, data);
+          if (win.addrSampleTimer === null) {
+            const delay = Math.max(0, Math.ceil(sampleWindowMs - elapsed));
+            win.addrSampleTimer = setTimeout(() => {
+              win.addrSampleTimer = null;
+              if (!windows.has(win.id) || layer.hidden) return;
+              if (win.latestAddr >= 0 && win.latestAddr !== win.lastActiveAddr) {
+                applyActiveAddress(win, win.latestAddr, win.data);
+                win.lastAddrSampleMs = performance.now();
+              }
+            }, delay);
           }
         }
-        win.lastActiveAddr = activeAddr;
       }
 
       if (!win.synced || data !== win.data || notes !== win.notes) {

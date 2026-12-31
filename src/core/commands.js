@@ -83,7 +83,11 @@ function clone(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
-function reject(reason) {
+function reject(reason, conflict) {
+  if (conflict?.conflictWireId !== undefined) {
+    const { conflictWireId, conflictReason } = conflict;
+    return { ok: false, reason, conflictWireId, conflictReason };
+  }
   return { ok: false, reason };
 }
 
@@ -238,17 +242,8 @@ export function placeComponent(state, type, cx, cy, options) {
   // 从元件栏放置时，新引脚若正好落在其它导线的 free 端点上，自动接上。
   // 与移动元件共用同一接管规则；接管属于拓扑变化，不能再用 skipA 跳过求值。
   const autoAttached = autoAttachFreeEnds(draft, [id], { definitions: opts.definitions });
-  if (autoAttached.size > 0) {
-    for (const wireId of autoAttached) {
-      const checkWire = checkMovedWire(draft, wireId, draft.wires[wireId].points, { definitions: opts.definitions });
-      if (!checkWire.ok) {
-        return reject(REASONS.ILLEGAL_GEOMETRY);
-      }
-    }
-    if (hasSecondDriver(draft, { definitions: opts.definitions })) {
-      return reject(REASONS.SECOND_DRIVER);
-    }
-  }
+  const failure = attachmentFailure(draft, autoAttached, { definitions: opts.definitions }, REASONS.ILLEGAL_GEOMETRY);
+  if (failure) return failure;
 
   // 新引脚仍压在线身/多个 free 端点上时保持歧义：与移动元件一致，拒绝放置。
   for (const def of componentPins(draft.components[id], { definitions: opts.definitions }) || []) {
@@ -594,15 +589,16 @@ function addCopiedComponents(draft, targets) {
   return ids;
 }
 
-// 两条复制路径保留各自校验顺序，只复用自动接线之后的共同检查。
-function copiedAttachmentsFailure(draft, autoAttached, definitionOptions, validation) {
+// 接管后整条导线都会复检。保留各命令原有的拒绝原因，并指出首条几何冲突导线。
+function attachmentFailure(draft, autoAttached, definitionOptions, geometryReason, validation) {
   if (autoAttached.size === 0) return null;
   for (const wireId of autoAttached) {
-    if (!checkMovedWire(draft, wireId, draft.wires[wireId].points, definitionOptions, validation).ok) {
-      return REASONS.COPY_BLOCKED;
+    const check = checkMovedWire(draft, wireId, draft.wires[wireId].points, definitionOptions, validation);
+    if (!check.ok) {
+      return reject(geometryReason, { conflictWireId: wireId, conflictReason: check.reason });
     }
   }
-  return hasSecondDriver(draft, definitionOptions, validation?.built) ? REASONS.SECOND_DRIVER : null;
+  return hasSecondDriver(draft, definitionOptions, validation?.built) ? reject(REASONS.SECOND_DRIVER) : null;
 }
 
 export function copyComponentsCommand(state, snapshot, anchorCx, anchorCy, definitionOptions = {}) {
@@ -614,10 +610,8 @@ export function copyComponentsCommand(state, snapshot, anchorCx, anchorCy, defin
   const ids = addCopiedComponents(draft, preview.targets);
   const autoAttached = autoAttachFreeEnds(draft, ids, { definitions: definitionOptions.definitions });
   const validation = autoAttached.size > 0 ? wireValidation(draft, definitionOptions) : null;
-  const failure = copiedAttachmentsFailure(draft, autoAttached, definitionOptions, validation);
-  if (failure) {
-    return reject(failure);
-  }
+  const failure = attachmentFailure(draft, autoAttached, definitionOptions, REASONS.COPY_BLOCKED, validation);
+  if (failure) return failure;
   return { ok: true, state: draft, ids };
 }
 
@@ -716,10 +710,9 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
       label: frame.label
     };
   });
-  const fail = function (reason, componentTargets, wirePoints) {
+  const fail = function (reason, componentTargets, wirePoints, conflict) {
     return {
-      ok: false,
-      reason,
+      ...reject(reason, conflict),
       components: componentTargets || componentPreview.targets || [],
       wires: wirePoints || [],
       frames: shiftedFrames
@@ -865,12 +858,13 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
       }
     }
   }
-  const attachmentFailure = copiedAttachmentsFailure(draft, autoAttached, definitionOptions, validation);
-  if (attachmentFailure) {
+  const failure = attachmentFailure(draft, autoAttached, definitionOptions, REASONS.COPY_BLOCKED, validation);
+  if (failure) {
     return fail(
-      attachmentFailure,
+      failure.reason,
       componentPreview.targets,
-      shiftedWires.map(function (item) { return item.points; })
+      shiftedWires.map(function (item) { return item.points; }),
+      failure
     );
   }
 
@@ -914,7 +908,7 @@ export function previewCopySelection(state, snapshot, anchorCx, anchorCy, defini
 export function copySelectionCommand(state, snapshot, anchorCx, anchorCy, definitionOptions = {}) {
   const preview = previewCopySelection(state, snapshot, anchorCx, anchorCy, { definitions: definitionOptions.definitions });
   if (!preview.ok) {
-    return reject(preview.reason);
+    return reject(preview.reason, preview);
   }
   return {
     ok: true,

@@ -3,23 +3,27 @@ import { componentPins } from '../core/geometry.js';
 import { buildNets } from '../core/nets.js';
 
 const connectionCache = new WeakMap();
-function connections(state, definitions) {
-  let cached = connectionCache.get(state.wires);
-  if (!cached || cached.components !== state.components || cached.definitions !== definitions) {
+function connections(state, definitions, topology) {
+  // 相同拓扑的时钟边沿会替换 components。只保留静态连接，不引用旧的元件状态。
+  const key = topology ?? state.wires;
+  let cached = connectionCache.get(key);
+  if (!cached || (!topology && (cached.components !== state.components || cached.definitions !== definitions))) {
     const connectedPins = new Set();
     for (const wire of Object.values(state.wires)) {
       for (const end of [wire.endA, wire.endB]) {
         if (end?.kind === 'pin') connectedPins.add(end.componentId + ':' + end.pinId);
       }
     }
-    cached = { components: state.components, definitions, connectedPins, built: null };
-    connectionCache.set(state.wires, cached);
+    cached = topology
+      ? { connectedPins, built: topology.built }
+      : { components: state.components, definitions, connectedPins, built: null };
+    connectionCache.set(key, cached);
   }
   return cached;
 }
 
-export function floatingSignalValues(state, evaluation, definitions, level = 1) {
-  const cached = connections(state, definitions);
+export function floatingSignalValues(state, evaluation, definitions, level = 1, topology) {
+  const cached = connections(state, definitions, topology);
   return {
     pinHigh(componentId, pinId, dir) {
       const key = componentId + ':' + pinId;

@@ -213,6 +213,153 @@ layout: null
     #board.encap-board ~ #release-commit {
       display: none;
     }
+    #perf-metrics-panel {
+      position: fixed;
+      top: 60px;
+      right: 12px;
+      z-index: 20;
+      min-width: 158px;
+      /* 留出顶部、标签间距和右侧封装入口的空间。 */
+      max-height: max(84px, calc(100dvh - 60px - 12px - var(--side-tab-height) - var(--encap-workbench-bottom)));
+      box-sizing: border-box;
+      overflow: auto;
+      overscroll-behavior: contain;
+      padding: 8px 12px;
+      border: 1px solid var(--ui-border, #536779);
+      border-radius: 8px;
+      background: var(--ui-panel, #202c37);
+      color: var(--ui-text, #e1f3ff);
+      font: 12px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      box-shadow: 0 4px 12px var(--ui-shadow, #0004);
+      user-select: none;
+    }
+    #perf-metrics-panel[hidden] {
+      display: none;
+    }
+    .perf-metrics-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 2px;
+    }
+    .perf-metrics-title {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--ui-text, #e1f3ff);
+    }
+    .perf-metrics-mode {
+      pointer-events: auto;
+      cursor: pointer;
+      padding: 1px 6px;
+      border: 1px solid var(--ui-edge, #586674);
+      border-radius: 4px;
+      background: var(--ui-control, #1d2935);
+      color: var(--ui-text, #e1f3ff);
+      font: 500 11px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .perf-metrics-mode:hover {
+      background: var(--ui-hover, #293745);
+    }
+    .perf-metrics-note {
+      font-size: 11px;
+      color: var(--ui-muted, #8ea0ad);
+      margin-bottom: 4px;
+    }
+    .perf-metrics-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .perf-metrics-label {
+      color: var(--ui-secondary, #9fb3bf);
+    }
+    .perf-metrics-value {
+      font-family: ui-monospace, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--ui-accent-text, #ffd166);
+    }
+    .perf-chart {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 4px 0 6px;
+      padding: 4px 0 2px;
+      border-top: 1px solid color-mix(in srgb, var(--ui-border, #536779) 45%, transparent);
+    }
+    .perf-chart[hidden] {
+      display: none;
+    }
+    .perf-pie {
+      flex: 0 0 auto;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 1px solid color-mix(in srgb, var(--ui-border, #536779) 60%, transparent);
+      box-sizing: border-box;
+    }
+    .perf-pie-clickable {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .perf-legend {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .perf-legend-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .perf-legend-clickable {
+      pointer-events: auto;
+      cursor: pointer;
+      width: 100%;
+      padding: 1px 3px;
+      margin: 0 -3px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+    }
+    .perf-legend-clickable:hover {
+      background: var(--ui-hover, #293745);
+    }
+    .perf-legend-dot {
+      flex: 0 0 auto;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .perf-legend-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: 118px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--ui-text, #e1f3ff);
+    }
+    .perf-legend-pct {
+      flex: 0 0 auto;
+      font-family: ui-monospace, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--ui-secondary, #9fb3bf);
+    }
+    :root[data-theme="candy"] #perf-metrics-panel {
+      border-radius: 12px;
+      box-shadow: 0 3px var(--ui-border, #c2ccd6);
+    }
     #components {
       --component-bar-item-height: 44px;
       position: fixed;
@@ -793,7 +940,7 @@ layout: null
     :root[data-theme="candy"] :is(#tools, #shortcut-dialog) :is([data-type="IMPORT"], [data-type="EXPORT"]) {
       --bar-icon: #a44811; --candy-fill: #ffe0b3;
     }
-    :root[data-theme="candy"] :is(#tools, #shortcut-dialog) :is([data-type="INSPECT"], [data-type="SEARCH"], [data-type="SETTINGS"]) {
+    :root[data-theme="candy"] :is(#tools, #shortcut-dialog) :is([data-type="INSPECT"], [data-type="PERF_METRICS"], [data-type="SEARCH"], [data-type="SETTINGS"]) {
       --bar-icon: #643fa3; --candy-fill: #e5d5ff;
     }
     :root[data-theme="candy"] :is(#tools, #components) .bar-item:not(.bar-empty) {
@@ -1236,6 +1383,7 @@ layout: null
       color: var(--ui-secondary, #9fb3bf);
       font-size: 12px;
     }
+    #perf-metrics-panel, #side-tabs { --side-tab-height: 168px; }
     #side-tabs {
       position: fixed;
       right: 0;
@@ -1245,7 +1393,7 @@ layout: null
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      justify-content: flex-start;
+      justify-content: center;
       gap: 12px;
       pointer-events: none;
       transition: transform var(--encap-slide-duration) cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1261,7 +1409,7 @@ layout: null
       align-items: center;
       justify-content: center;
       width: 48px;
-      min-height: 168px;
+      min-height: var(--side-tab-height);
       padding: 28px 0;
       border: none;
       background: var(--ui-control, #26323a);
@@ -1290,6 +1438,14 @@ layout: null
       writing-mode: vertical-rl;
       text-orientation: upright;
       letter-spacing: 0.22em;
+    }
+    #perf-metrics-panel:not([hidden]) ~ #side-tabs .side-tab-text:lang(en) {
+      text-orientation: mixed;
+      letter-spacing: normal;
+    }
+    @media (max-height: 400px) {
+      #perf-metrics-panel, #perf-metrics-panel:not([hidden]) ~ #side-tabs { --side-tab-height: 108px; }
+      #perf-metrics-panel:not([hidden]) ~ #side-tabs .side-tab { padding: 12px 0; }
     }
     .side-tab:hover,
     .side-tab:focus-visible {
@@ -2844,6 +3000,28 @@ layout: null
       <div id="sheet-search-results" class="sheet-search-results" role="listbox" aria-label="搜索结果" data-i18n-aria-label="搜索结果" hidden></div>
     </div>
   </div>
+  <section id="perf-metrics-panel" aria-label="性能指标" data-i18n-aria-label="性能指标" hidden>
+    <div class="perf-metrics-header">
+      <div class="perf-metrics-title" data-i18n="性能指标">性能指标</div>
+      <button id="perf-metric-mode" type="button" class="perf-metrics-mode" data-i18n="5s 采样">5s 采样</button>
+    </div>
+    <div id="perf-metric-note" class="perf-metrics-note" data-i18n="单次稳态 · 5s 采样">单次稳态 · 5s 采样</div>
+    <div class="perf-metrics-row">
+      <span class="perf-metrics-label" data-i18n="求值次数">求值次数</span>
+      <span id="perf-metric-evals" class="perf-metrics-value">—</span>
+    </div>
+    <div id="perf-metric-evals-chart" class="perf-chart" hidden></div>
+    <div class="perf-metrics-row">
+      <span class="perf-metrics-label" data-i18n="翻转次数">翻转次数</span>
+      <span id="perf-metric-transitions" class="perf-metrics-value">—</span>
+    </div>
+    <div id="perf-metric-transitions-chart" class="perf-chart" hidden></div>
+    <div class="perf-metrics-row">
+      <span class="perf-metrics-label" data-i18n="求值耗时">求值耗时</span>
+      <span id="perf-metric-time" class="perf-metrics-value">—</span>
+    </div>
+    <div id="perf-metric-time-chart" class="perf-chart" hidden></div>
+  </section>
   <input id="bundle-file-input" type="file" accept=".json,.mycircuit,application/json" hidden>
   <div id="placement-hint" class="placement-hint" role="status" aria-live="polite" hidden data-i18n="按住 Ctrl/Cmd 可连续放置同类型元件">按住 Ctrl/Cmd 可连续放置同类型元件</div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

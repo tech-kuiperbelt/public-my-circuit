@@ -29,7 +29,7 @@ function legacyDiagnostic(state, evaluation, definitions) {
   return diagnostic;
 }
 
-export function getOscillationHighlight(state, evaluation, definitions) {
+export function getOscillationHighlight(state, evaluation, definitions, topology) {
   if (!evaluation || evaluation.status !== 'oscillating') return null;
   let byState = mapped.get(evaluation);
   if (!byState) {
@@ -37,18 +37,18 @@ export function getOscillationHighlight(state, evaluation, definitions) {
     mapped.set(evaluation, byState);
   }
   const cached = byState.get(state);
-  if (cached && cached.definitions === definitions) return cached.highlight;
+  if (cached && cached.definitions === definitions && cached.topology === topology) return cached.highlight;
   const diagnostic = evaluation.oscillation || legacyDiagnostic(state, evaluation, definitions);
   let highlight = null;
   if (diagnostic && Array.isArray(diagnostic.componentIds) && Array.isArray(diagnostic.netIds)) {
     const componentIds = [...new Set(diagnostic.componentIds.filter(id => state.components[id]))].sort();
     const netIds = [...new Set(diagnostic.netIds)].sort();
     const wanted = new Set(netIds);
-    const wireIds = wanted.size ? buildNets(state, { definitions }).nets
+    const wireIds = wanted.size ? (topology?.built ?? buildNets(state, { definitions })).nets
       .filter(net => wanted.has(net.id)).flatMap(net => net.wireIds).sort() : [];
     if (componentIds.length || wireIds.length) highlight = { componentIds, netIds, wireIds };
   }
-  byState.set(state, { definitions, highlight });
+  byState.set(state, { definitions, topology, highlight });
   return highlight;
 }
 

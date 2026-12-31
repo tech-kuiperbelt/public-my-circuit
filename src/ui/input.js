@@ -1157,6 +1157,7 @@ export function attachInput(options) {
       }),
       wires: preview.wires || [],
       frames: preview.frames || [],
+      conflictWireId: preview.conflictWireId,
       status: preview.ok ? 'valid' : 'invalid'
     };
     app.render();
@@ -1274,6 +1275,8 @@ export function attachInput(options) {
       anchor.cy
     , { definitions: app.getDefinitions() });
     if (!result.ok) {
+      // 点击可能早于下一帧的预览，按实际落点更新冲突线。
+      updateCopyAt(screen);
       app.commit(result);
       app.render();
       return;
@@ -2596,7 +2599,8 @@ export function attachInput(options) {
           y: panDrag.pan.y + (screen.y - panDrag.screen.y)
         }
       });
-      if (app.requestRender) app.requestRender();
+      if (app.requestViewRender) app.requestViewRender();
+      else if (app.requestRender) app.requestRender();
       else app.render();
       return;
     }
@@ -2856,7 +2860,8 @@ export function attachInput(options) {
     hoverPortKey = '';
     setComponentHover(null, screen);
     app.setView(zoomAt(app.getView(), screen, factor));
-    if (app.requestRender) app.requestRender();
+    if (app.requestViewRender) app.requestViewRender();
+    else if (app.requestRender) app.requestRender();
     else app.render();
   }
 

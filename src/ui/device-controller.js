@@ -66,7 +66,6 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     tone.sync(app.state, app.evaluation, { editable, hidden: false });
     buzzer.sync(app.state, app.evaluation, { editable, hidden: false });
     syncAudio();
-    ensureSimulationLoop();
   }
 
   function open(id, windows, matches) {
@@ -78,6 +77,7 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     windows.open(id, { x: rect.left + point.x + 10, y: rect.top + point.y });
     if (windows === display) display.sync(app.state, app.evaluation);
     else sync();
+    ensureSimulationLoop();
     return true;
   }
 
@@ -114,6 +114,7 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     tone.restoreState(byType.tone, state);
     buzzer.restoreState(byType.buzzer, state);
     sync();
+    ensureSimulationLoop();
   }
 
   return {

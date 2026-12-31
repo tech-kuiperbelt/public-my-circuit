@@ -113,6 +113,7 @@ export function componentPins(component, definitions) {
         pin.dir !== (port.direction === 'in' ? 'in' : 'out') ||
         pin.width !== (port.width === 4 ? 4 : undefined) ||
         pin.side !== (port.side || null) ||
+        pin.offset !== (port.offset || null) ||
         pin.slot !== (Number.isInteger(port.slot) ? port.slot : null);
     }));
   if (!pins || stale) {

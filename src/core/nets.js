@@ -100,7 +100,7 @@ export function buildNets(state, options) {
     : undefined;
   const includeBarePins = Boolean(options && options.includeBarePins);
   if (Object.values(state.components || {}).some(component => component && component.type === PLUG4_TYPE)) {
-    return buildLaneNets(state, definitions, includeBarePins);
+    return buildLaneNets(state, definitions, includeBarePins, options?.insertedPlugIds);
   }
   const wireIds = Object.keys(state.wires).sort(compareString);
   const dsu = createDsu(wireIds);
@@ -237,7 +237,7 @@ function plugNodeKey(componentId, lane) {
 
 // 含被动插头时，4 位线按 lane 拆成 4 条真实 1 位网络。
 // 插头四个普通管脚只是对应 lane 的被动端子，不进入 pins/driverPins。
-function buildLaneNets(state, definitions, includeBarePins) {
+function buildLaneNets(state, definitions, includeBarePins, insertedPlugIds) {
   const wireIds = Object.keys(state.wires).sort(compareString);
   const componentIds = Object.keys(state.components).sort(compareString);
   const dsu = createDsu();
@@ -330,6 +330,8 @@ function buildLaneNets(state, definitions, includeBarePins) {
       if (!other) continue;
       const pairs = plugMatingPairs(plug, other, definitions);
       if (pairs.length !== 4) continue;
+      // Supply the main canvas from the same match that establishes connectivity.
+      insertedPlugIds?.add(componentId);
       const otherPins = componentPins(other, definitions) || [];
       for (const pair of pairs) {
         const lane = Number(pair.plugPinId.slice(3));
