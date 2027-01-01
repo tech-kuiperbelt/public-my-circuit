@@ -44,13 +44,18 @@ export function createDeviceController({ app, canvas, clockRuntime, ensureSimula
     toneSync.stopAll();
   }
 
+  const readLayer = typeof app.readLayerEvaluation === 'function'
+    ? targetPath => app.readLayerEvaluation(targetPath)
+    : undefined;
+
   function syncAudio() {
     toneSync.sync({
       state: app.state,
       evaluation: app.evaluation,
       definitions: app.getDefinitions(),
       paused: !app.draft && clockRuntime.paused,
-      active: !document.hidden
+      active: !document.hidden,
+      readLayer
     });
   }
 

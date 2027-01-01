@@ -51,7 +51,20 @@ export function resolveCircuitScene(app, path) {
   const definitions = app.getDefinitions();
   let circuit = app.getState();
   let current = app.evaluation;
-  const scene = resolveControlScene(circuit, current, path, definitions);
+  let liveLayer;
+  const hasReadLayer = typeof app.readLayerEvaluation === 'function';
+  const scene = resolveControlScene(
+    circuit,
+    current,
+    path,
+    definitions,
+    hasReadLayer ? {
+      readLayer(targetPath) {
+        liveLayer = app.readLayerEvaluation(targetPath);
+        return liveLayer;
+      }
+    } : undefined
+  );
   if (!scene.ok) {
     return scene.reason === 'INVALID_INSTANCE_PATH'
       ? { ok: false, invalidPath: true, reason: t('该封装实例或定义已不存在') }
@@ -60,20 +73,31 @@ export function resolveCircuitScene(app, path) {
 
   // 操作面板允许旧诊断退回已提交的状态。查看电路时不可将它当作失败现场。
   const names = [];
-  for (const id of path) {
-    const instance = circuit.components[id];
-    const definition = getDefinition(definitions, instance.definitionId);
-    names.push(instance.label?.text || definition.name || id);
-    circuit = definition.circuit;
-    const entry = current?.internal?.[id];
-    if (current?.failure?.path?.[0] === id) {
-      current = current.failure.inner;
-    } else {
-      if (entry?.definitionId !== instance.definitionId) return missingRuntime();
-      current = entry.evaluation;
+  if (liveLayer !== undefined) {
+    for (const id of path) {
+      const instance = circuit.components[id];
+      const definition = getDefinition(definitions, instance.definitionId);
+      names.push(instance.label?.text || definition.name || id);
+      circuit = definition.circuit;
     }
-    if (!current?.ok || !current.pinValue || !current.netValue ||
-        (current.status === 'oscillating' && !current.oscillation)) return missingRuntime();
+    if (!liveLayer?.ok || !liveLayer.pinValue || !liveLayer.netValue ||
+        (liveLayer.status === 'oscillating' && !liveLayer.oscillation)) return missingRuntime();
+  } else {
+    for (const id of path) {
+      const instance = circuit.components[id];
+      const definition = getDefinition(definitions, instance.definitionId);
+      names.push(instance.label?.text || definition.name || id);
+      circuit = definition.circuit;
+      const entry = current?.internal?.[id];
+      if (current?.failure?.path?.[0] === id) {
+        current = current.failure.inner;
+      } else {
+        if (entry?.definitionId !== instance.definitionId) return missingRuntime();
+        current = entry.evaluation;
+      }
+      if (!current?.ok || !current.pinValue || !current.netValue ||
+          (current.status === 'oscillating' && !current.oscillation)) return missingRuntime();
+    }
   }
   const state = applyControlState(scene.state, scene.controlState);
   const annotations = draftPortAnnotations({ state, library: definitions, ports: scene.definition.ports });

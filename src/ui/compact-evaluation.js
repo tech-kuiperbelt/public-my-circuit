@@ -50,6 +50,7 @@ export function dehydrateInternalEvaluation(evaluation) {
 }
 
 export function dehydrateInternalEntry(entry) {
+  if (isPackedInternalEntry(entry)) return entry;
   if (!isObject(entry) || !isObject(entry.evaluation)) return entry;
   return Object.assign({}, entry, {
     evaluation: dehydrateInternalEvaluation(entry.evaluation)
@@ -106,6 +107,7 @@ export function rehydrateEvaluation(evaluation, definitions) {
 }
 
 export function packInternalEntry(entry, definitions) {
+  if (isPackedInternalEntry(entry)) return entry;
   if (!isObject(entry) || typeof entry.definitionId !== 'string' || !entry.definitionId) {
     return null;
   }

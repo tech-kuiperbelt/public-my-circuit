@@ -5,6 +5,7 @@ import { createSnapshot, prepareSnapshotRestore, validateSnapshot } from '../cor
 import { planImport } from '../core/bundle.js';
 import {
   PACKED_INTERNAL_FORMAT,
+  isPackedInternalEntry,
   packInternalEntry,
   rehydrateEvaluation
 } from './compact-evaluation.js';
@@ -872,7 +873,10 @@ export function createSessionController(options = {}) {
     for (const id of Object.keys(nextInternal)) {
       const nextEntry = nextInternal[id];
       const prevEntry = prevInternal ? prevInternal[id] : undefined;
-      if (!prevEntry ||
+      if (nextEntry === prevEntry) continue;
+      if (!prevEntry || !nextEntry ||
+          isPackedInternalEntry(nextEntry) ||
+          isPackedInternalEntry(prevEntry) ||
           nextEntry.evaluation !== prevEntry.evaluation ||
           nextEntry.definitionId !== prevEntry.definitionId ||
           nextEntry.controlState !== prevEntry.controlState) {
@@ -1255,7 +1259,7 @@ export function createSessionController(options = {}) {
   }
 
   function planCurrentImport(bundle, selection) {
-    const workspace = getWorkspace();
+    const workspace = getWorkspace({ fullEvaluation: true });
     return planImport({
       bundle,
       selection,

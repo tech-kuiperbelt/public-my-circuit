@@ -255,12 +255,19 @@ export function createInstanceCircuitWindows({ app, layer, bringToFront, menu, e
       }
       const previous = win.source;
       const state = app.getState(), evaluation = app.evaluation, definitions = app.getDefinitions();
-      const changed = !previous || state !== previous.state || evaluation !== previous.evaluation ||
-        definitions !== previous.definitions;
+      const layerVersion = typeof app.getLayerVersion === 'function' ? app.getLayerVersion(win.path) : undefined;
+      const status = evaluation?.status;
+      const changed = layerVersion !== undefined
+        ? (!previous || state !== previous.state || layerVersion !== previous.layerVersion ||
+            status !== previous.status || definitions !== previous.definitions || !win.scene?.ok)
+        : (!previous || state !== previous.state || evaluation !== previous.evaluation ||
+            definitions !== previous.definitions);
       if (changed) {
         win.scene = resolveCircuitScene(app, win.path);
         if (win.scene.invalidPath) { close(win); continue; }
-        win.source = { state, evaluation, definitions };
+        win.source = layerVersion !== undefined
+          ? { state, layerVersion, status, definitions }
+          : { state, evaluation, definitions };
         const text = t('内部电路 · {title}', { title: win.scene.title || win.path.join(' / ') });
         if (win.title.textContent !== text) {
           win.title.textContent = win.title.title = text;

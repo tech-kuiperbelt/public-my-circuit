@@ -22,6 +22,12 @@ function blocksClockAdvance(evaluation) {
   return Boolean(evaluation) && evaluation.ok === true && evaluation.status !== 'stable';
 }
 
+function defaultNow() {
+  return typeof globalThis.performance?.now === 'function'
+    ? globalThis.performance.now()
+    : Date.now();
+}
+
 export function normalizeClockPeriod(value) {
   const numeric = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   if (!Number.isInteger(numeric) || numeric < CLOCK_MIN_PERIOD || numeric > CLOCK_MAX_PERIOD) {
@@ -168,7 +174,7 @@ function advanceTime(runtime, time) {
 // 返回值中的 state 可能是原引用（无时钟边沿）或新副本。
 export function advanceClockRuntime(runtime, state, previous, targetTime, limits, options) {
   if (!runtime || !state || !state.components) {
-    return { ok: false, reason: 'INVALID_CLOCK_RUNTIME' };
+    return { ok: false, reason: 'INVALID_CLOCK_RUNTIME', budgetExceeded: false };
   }
   if (!Number.isFinite(targetTime)) {
     targetTime = runtime.time;
@@ -189,7 +195,8 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
       changed: false,
       edges: 0,
       paused: true,
-      blocked: false
+      blocked: false,
+      budgetExceeded: false
     };
   }
 
@@ -203,18 +210,34 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
       changed: false,
       edges: 0,
       paused: runtime.paused,
-      blocked: true
+      blocked: true,
+      budgetExceeded: false
     };
   }
+
+  const maxDurationMs = options?.maxDurationMs;
+  const hasBudget = typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0;
+  const nowFn = hasBudget
+    ? (typeof options?.now === 'function' ? options.now : defaultNow)
+    : null;
+  const startMs = hasBudget ? nowFn() : 0;
 
   let currentState = state;
   let evaluation = previous;
   let changed = false;
   let edges = 0;
+  let lastEdgeTime = runtime.time;
+  let budgetExceeded = false;
 
   while (true) {
     const due = nextEdge(runtime);
     if (!due || due.time > targetTime) {
+      break;
+    }
+
+    if (hasBudget && edges > 0 && (nowFn() - startMs) >= maxDurationMs) {
+      advanceTime(runtime, lastEdgeTime);
+      budgetExceeded = true;
       break;
     }
 
@@ -254,7 +277,8 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
         changed,
         edges,
         paused: runtime.paused,
-        blocked: true
+        blocked: true,
+        budgetExceeded: false
       };
     }
     if (evaluation.status !== 'stable') {
@@ -267,12 +291,16 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
         changed,
         edges,
         paused: runtime.paused,
-        blocked: true
+        blocked: true,
+        budgetExceeded: false
       };
     }
+    lastEdgeTime = due.time;
   }
 
-  advanceTime(runtime, targetTime);
+  if (!budgetExceeded) {
+    advanceTime(runtime, targetTime);
+  }
   return {
     ok: true,
     state: currentState,
@@ -281,6 +309,7 @@ export function advanceClockRuntime(runtime, state, previous, targetTime, limits
     changed,
     edges,
     paused: runtime.paused,
-    blocked: false
+    blocked: false,
+    budgetExceeded
   };
 }

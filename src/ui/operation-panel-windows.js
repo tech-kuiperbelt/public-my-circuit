@@ -67,7 +67,15 @@ export function createOperationPanelWindows({ app, canEdit = () => true, onInput
   let dragging = null;
 
   function scene(path) {
-    return resolveControlScene(app.getState(), app.evaluation, path, app.getDefinitions());
+    return resolveControlScene(
+      app.getState(),
+      app.evaluation,
+      path,
+      app.getDefinitions(),
+      typeof app.readLayerEvaluation === 'function'
+        ? { readLayer: targetPath => app.readLayerEvaluation(targetPath) }
+        : undefined
+    );
   }
   function canOpen(path) {
     if (!Array.isArray(path) || !path.length) return false;

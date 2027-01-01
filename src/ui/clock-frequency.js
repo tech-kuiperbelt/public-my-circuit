@@ -6,10 +6,30 @@ import {
 } from '../core/entities.js';
 
 // 1 个仿真 tick 对应的真实毫秒；速度只影响“推进多快”，不改变边沿顺序。
-export const SIMULATION_MS_PER_TICK = 5;
+// 0.5 ms（精确二进制小数 2^-1）= 2,000 tick/s，对应最高 1,000 Hz（period = 2）。
+export const SIMULATION_MS_PER_TICK = 0.5;
 export const CLOCK_TICKS_PER_SECOND = 1000 / SIMULATION_MS_PER_TICK;
 export const CLOCK_MIN_HZ = CLOCK_TICKS_PER_SECOND / CLOCK_MAX_PERIOD;
 export const CLOCK_MAX_HZ = CLOCK_TICKS_PER_SECOND / CLOCK_MIN_PERIOD;
+
+// 单帧仿真调度保护：
+// - 最大积压墙钟 50 ms（0.5 ms/tick 下即 100 tick，≈ 3 帧 60 FPS），吸收偶发掉帧且消除长停顿后的追赶雪崩；
+// - 单帧求值墙钟预算 10 ms，在 16.67 ms 帧窗口内为渲染、输入和浏览器合成预留 ≥ 6 ms 余量。
+export const SIMULATION_MAX_BACKLOG_MS = 50;
+export const SIMULATION_MAX_TICKS_PER_FRAME = Math.floor(SIMULATION_MAX_BACKLOG_MS / SIMULATION_MS_PER_TICK);
+export const SIMULATION_FRAME_BUDGET_MS = 10;
+
+export function planSimulationFrameTicks(accumulatorMs, elapsedMs, {
+  msPerTick = SIMULATION_MS_PER_TICK,
+  maxBacklogMs = SIMULATION_MAX_BACKLOG_MS
+} = {}) {
+  const safeElapsed = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  const safeAcc = Number.isFinite(accumulatorMs) && accumulatorMs > 0 ? accumulatorMs : 0;
+  const clampedMs = Math.min(safeAcc + safeElapsed, maxBacklogMs);
+  const ticks = Math.floor(clampedMs / msPerTick);
+  const nextAccumulatorMs = ticks > 0 ? clampedMs - ticks * msPerTick : clampedMs;
+  return { ticks, nextAccumulatorMs };
+}
 
 const HZ_INPUT_PATTERN = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:hz)?\s*$/i;
 

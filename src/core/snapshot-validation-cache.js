@@ -1,8 +1,9 @@
 // Opt-in cache for editor-owned, deeply sealed evaluation subtrees. It never
 // caches root state or failures, and mutable/non-JSON contexts take the full path.
-import { isSealedEvaluation } from './readonly-evaluation.js';
+import { isInternalReadonlyKey, isSealedEvaluation } from './readonly-evaluation.js';
 
 const records = new WeakMap();
+const sealedDefinitionFingerprints = new WeakMap();
 const INVALID = Symbol('not a plain JSON tree');
 
 function plain(value) {
@@ -11,29 +12,119 @@ function plain(value) {
   return prototype === Object.prototype || prototype === null;
 }
 
+// Fast structural guard equivalent to encode(value) !== INVALID without string allocation.
+function isPlainJsonTree(value, ancestors = new Set()) {
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === 'string' || type === 'boolean') return true;
+  if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0);
+  const array = Array.isArray(value);
+  if (!array && !plain(value)) return false;
+  if (array && Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (ancestors.has(value)) return false;
+  ancestors.add(value);
+  const keys = Reflect.ownKeys(value);
+  if (array) {
+    const len = value.length;
+    const hasInternalTag = keys.length === len + 2 && isInternalReadonlyKey(keys[len + 1]);
+    if ((keys.length !== len + 1 && !hasInternalTag) || keys[len] !== 'length') {
+      ancestors.delete(value);
+      return false;
+    }
+    for (let i = 0; i < len; i += 1) {
+      const key = keys[i];
+      if (key !== String(i)) {
+        ancestors.delete(value);
+        return false;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value') ||
+          !isPlainJsonTree(descriptor.value, ancestors)) {
+        ancestors.delete(value);
+        return false;
+      }
+    }
+  } else {
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (isInternalReadonlyKey(key)) continue;
+      if (typeof key !== 'string') {
+        ancestors.delete(value);
+        return false;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value') ||
+          !isPlainJsonTree(descriptor.value, ancestors)) {
+        ancestors.delete(value);
+        return false;
+      }
+    }
+  }
+  ancestors.delete(value);
+  return true;
+}
+
 // Do not let JSON.stringify erase holes, undefined, nonfinite numbers or special
 // properties into a key that could also describe valid input. Preserve array order.
 function encode(value, ancestors = new Set(), omitInitialEvaluation = false) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0) ? JSON.stringify(value) : INVALID;
-  if (!Array.isArray(value) && !plain(value)) return INVALID;
-  if (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype) return INVALID;
+  if (value === null) return 'null';
+  const type = typeof value;
+  if (type === 'string') return JSON.stringify(value);
+  if (type === 'boolean') return value ? 'true' : 'false';
+  if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0) ? '' + value : INVALID;
+  const array = Array.isArray(value);
+  if (!array && !plain(value)) return INVALID;
+  if (array && Object.getPrototypeOf(value) !== Array.prototype) return INVALID;
   if (ancestors.has(value)) return INVALID;
   ancestors.add(value);
-  const array = Array.isArray(value);
   const keys = Reflect.ownKeys(value);
-  if (array && (keys.length !== value.length + 1 || keys.some(key => key !== 'length' &&
-      (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length)))) return INVALID;
   const entries = [];
-  for (const key of keys) {
-    if (array && key === 'length') continue;
-    if (omitInitialEvaluation && key === 'initialEvaluation') continue;
-    if (typeof key !== 'string') return INVALID;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return INVALID;
-    const content = encode(descriptor.value, ancestors);
-    if (content === INVALID) return INVALID;
-    entries.push(array ? content : JSON.stringify(key) + ':' + content);
+  if (array) {
+    const len = value.length;
+    const hasInternalTag = keys.length === len + 2 && isInternalReadonlyKey(keys[len + 1]);
+    if ((keys.length !== len + 1 && !hasInternalTag) || keys[len] !== 'length') {
+      ancestors.delete(value);
+      return INVALID;
+    }
+    for (let i = 0; i < len; i += 1) {
+      const key = keys[i];
+      if (key !== String(i)) {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      const content = encode(descriptor.value, ancestors);
+      if (content === INVALID) {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      entries.push(content);
+    }
+  } else {
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (isInternalReadonlyKey(key)) continue;
+      if (omitInitialEvaluation && key === 'initialEvaluation') continue;
+      if (typeof key !== 'string') {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      const content = encode(descriptor.value, ancestors);
+      if (content === INVALID) {
+        ancestors.delete(value);
+        return INVALID;
+      }
+      entries.push(JSON.stringify(key) + ':' + content);
+    }
   }
   ancestors.delete(value);
   return (array ? '[' : '{') + entries.join(',') + (array ? ']' : '}');
@@ -48,22 +139,114 @@ function definitionsFingerprint(source) {
   if (!plain(definitions)) return INVALID;
   const entries = [];
   for (const key of Reflect.ownKeys(definitions)) {
+    if (isInternalReadonlyKey(key)) continue;
     if (typeof key !== 'string') return INVALID;
     const item = Object.getOwnPropertyDescriptor(definitions, key);
     if (!item.enumerable || !Object.hasOwn(item, 'value') || !plain(item.value)) return INVALID;
-    const content = encode(item.value, new Set(), true);
+    let content;
+    if (isSealedEvaluation(item.value)) {
+      if (sealedDefinitionFingerprints.has(item.value)) {
+        content = sealedDefinitionFingerprints.get(item.value);
+      } else {
+        content = encode(item.value, new Set(), true);
+        sealedDefinitionFingerprints.set(item.value, content);
+      }
+    } else {
+      content = encode(item.value, new Set(), true);
+    }
     if (content === INVALID) return INVALID;
     entries.push(JSON.stringify(key) + ':' + content);
   }
   return '{' + entries.join(',') + '}';
 }
 
+function visitRootTopology(state, includeBarePins, visit) {
+  if (!visit(Boolean(includeBarePins))) return false;
+  const compIds = Object.keys(state.components);
+  if (!visit(compIds.length)) return false;
+  for (let i = 0; i < compIds.length; i += 1) {
+    const id = compIds[i];
+    const c = state.components[id];
+    if (!visit(id) || !visit(c.id) || !visit(c.type) ||
+        !visit(c.cx) || !visit(c.cy) || !visit(c.rotation)) return false;
+    if (c.type === 'CUSTOM' && !visit(c.definitionId)) return false;
+  }
+  const wireIds = Object.keys(state.wires);
+  if (!visit(wireIds.length)) return false;
+  for (let i = 0; i < wireIds.length; i += 1) {
+    const id = wireIds[i];
+    const w = state.wires[id];
+    if (!visit(id) || !visit(w.id) || !visit(w.width) || !visit(w.laneSide)) return false;
+    const ends = [w.endA, w.endB];
+    for (let e = 0; e < 2; e += 1) {
+      const end = ends[e];
+      if (end === null || end === undefined) {
+        if (!visit(end)) return false;
+      } else {
+        if (!visit(end.kind) || !visit(end.componentId) ||
+            !visit(end.pinId) || !visit(end.wireId)) return false;
+        if (end.point && typeof end.point === 'object') {
+          if (!visit(true) || !visit(end.point.x) || !visit(end.point.y)) return false;
+        } else {
+          if (!visit(false) || !visit(end.point)) return false;
+        }
+      }
+    }
+    if (!visit(w.points.length)) return false;
+    for (let j = 0; j < w.points.length; j += 1) {
+      if (!visit(w.points[j].x) || !visit(w.points[j].y)) return false;
+    }
+    if (w.twists === undefined) {
+      if (!visit(-1)) return false;
+    } else if (!Array.isArray(w.twists)) {
+      return false;
+    } else {
+      if (!visit(w.twists.length)) return false;
+      for (let j = 0; j < w.twists.length; j += 1) {
+        const t = w.twists[j];
+        if (!t || typeof t !== 'object') return false;
+        if (!visit(t.x) || !visit(t.y)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function captureRootTopology(state, includeBarePins) {
+  const tokens = [];
+  const ok = visitRootTopology(state, includeBarePins, value => {
+    tokens.push(value);
+    return true;
+  });
+  return ok ? tokens : null;
+}
+
+function matchesRootTopology(state, includeBarePins, tokens) {
+  let index = 0;
+  const ok = visitRootTopology(state, includeBarePins, value =>
+    index < tokens.length && Object.is(tokens[index++], value));
+  return ok && index === tokens.length;
+}
+
+function resetRecord(record, fingerprint) {
+  record.fingerprint = fingerprint;
+  record.evaluations = new WeakMap();
+  record.states = new WeakMap();
+  record.rootTopologies = [];
+  record.packedMeta = new Map();
+}
+
 export function createSnapshotValidationCache() {
-  const record = { fingerprint: null, evaluations: new WeakMap() };
+  const record = {
+    fingerprint: null,
+    evaluations: new WeakMap(),
+    states: new WeakMap(),
+    rootTopologies: [],
+    packedMeta: new Map()
+  };
   const cache = {
     clear() {
-      record.fingerprint = null;
-      record.evaluations = new WeakMap();
+      resetRecord(record, null);
     }
   };
   records.set(cache, record);
@@ -78,7 +261,7 @@ export function prepareSnapshotValidationCache(cache, definitions, rootState) {
   try {
     // Mutable root state is fully checked later. Accessors/special objects must
     // not change the definition context after its fingerprint was captured.
-    fingerprint = rootState !== undefined && encode(rootState) === INVALID
+    fingerprint = rootState !== undefined && !isPlainJsonTree(rootState)
       ? INVALID : definitionsFingerprint(definitions);
   }
   catch { fingerprint = INVALID; }
@@ -87,8 +270,7 @@ export function prepareSnapshotValidationCache(cache, definitions, rootState) {
     return null;
   }
   if (record.fingerprint !== fingerprint) {
-    record.fingerprint = fingerprint;
-    record.evaluations = new WeakMap();
+    resetRecord(record, fingerprint);
   }
   return {
     key(evaluation, options) {
@@ -111,6 +293,42 @@ export function prepareSnapshotValidationCache(cache, definitions, rootState) {
       if (entries.some(entry => entry.circuit === circuit && entry.key === key)) return;
       entries.push({ circuit, key });
       if (entries.length > 4) entries.shift();
+    },
+    getState(circuit, includeBarePins) {
+      if (!circuit || typeof circuit !== 'object') return undefined;
+      return record.states.get(circuit)?.get(Boolean(includeBarePins));
+    },
+    rememberState(circuit, includeBarePins, stateResult) {
+      if (!circuit || typeof circuit !== 'object' || !stateResult || stateResult.ok !== true) return;
+      let modes = record.states.get(circuit);
+      if (!modes) record.states.set(circuit, modes = new Map());
+      modes.set(Boolean(includeBarePins), stateResult);
+    },
+    getRootTopology(state, includeBarePins) {
+      for (let i = 0; i < record.rootTopologies.length; i += 1) {
+        const entry = record.rootTopologies[i];
+        if (matchesRootTopology(state, includeBarePins, entry.tokens)) {
+          return entry.built;
+        }
+      }
+      return null;
+    },
+    rememberRootTopology(state, includeBarePins, built) {
+      if (!built) return;
+      const tokens = captureRootTopology(state, includeBarePins);
+      if (!tokens) return;
+      for (let i = 0; i < record.rootTopologies.length; i += 1) {
+        const existing = record.rootTopologies[i].tokens;
+        if (existing.length === tokens.length && existing.every((v, idx) => Object.is(v, tokens[idx]))) {
+          record.rootTopologies[i].built = built;
+          return;
+        }
+      }
+      record.rootTopologies.push({ tokens, built });
+      if (record.rootTopologies.length > 2) record.rootTopologies.shift();
+    },
+    getPackedMetaMap() {
+      return record.packedMeta;
     }
   };
 }

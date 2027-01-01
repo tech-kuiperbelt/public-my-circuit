@@ -1,6 +1,7 @@
 import { validMapping } from './devices.js';
 import { getDefinition } from './definition-source.js';
 import { emptyControls, mergeControls, sourceControlValue, validateControlState } from './control-state.js';
+import { getLiveLayerReader } from './resident-runtime.js';
 export { sourceControlValue } from './control-state.js';
 const clone = value => structuredClone(value);
 function locate(state, path, definitions) {
@@ -45,13 +46,25 @@ export function setInstanceControl(state, instancePath, componentId, action, opt
   if (!validateControlState(root.controlState, getDefinition(options.definitions, root.definitionId).circuit, options.definitions)) return { ok: false, reason: 'INVALID_INSTANCE_CONTROL' };
   return { ok: true, state: next, inputOnly: true };
 }
-export function resolveControlScene(state, evaluation, instancePath, definitions) {
+export function resolveControlScene(state, evaluation, instancePath, definitions, options) {
   const scene = locate(state, instancePath, definitions);
   if (!scene) return { ok: false, reason: 'INVALID_INSTANCE_PATH' };
-  let current = evaluation;
-  for (const id of instancePath) {
-    current = current?.failure?.path?.[0] === id && current.failure.inner?.pinValue
-      ? current.failure.inner : current?.internal?.[id]?.evaluation;
+  let current;
+  const readLayer = typeof options?.readLayer === 'function'
+    ? options.readLayer
+    : getLiveLayerReader(evaluation);
+  if (typeof readLayer === 'function') {
+    const live = readLayer(instancePath);
+    if (live !== undefined) {
+      current = live;
+    }
+  }
+  if (current === undefined) {
+    current = evaluation;
+    for (const id of instancePath) {
+      current = current?.failure?.path?.[0] === id && current.failure.inner?.pinValue
+        ? current.failure.inner : current?.internal?.[id]?.evaluation;
+    }
   }
   if (!current?.pinValue) return { ok: false, reason: 'MISSING_INSTANCE_RUNTIME' };
   return { ok: true, ...scene, evaluation: current };

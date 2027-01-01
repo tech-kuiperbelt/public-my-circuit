@@ -1,6 +1,7 @@
 // App-owned runtime graphs may be shared only after this module seals every node.
 // Bare L2 evaluation results and ordinary frozen objects retain their old contract.
-const sealed = new WeakSet();
+const SEALED_TAG = Symbol('my-circuit.sealed');
+const sealedFallback = new WeakSet();
 const object = value => value !== null && typeof value === 'object';
 const objectConstructorSource = Function.prototype.toString.call(Object);
 function plainPrototype(prototype) {
@@ -12,26 +13,39 @@ function plainPrototype(prototype) {
     Function.prototype.toString.call(constructor) === objectConstructorSource;
 }
 
+export function isInternalReadonlyKey(key) {
+  return key === SEALED_TAG;
+}
+
 export function isSealedEvaluation(value) {
-  return object(value) && sealed.has(value);
+  return object(value) && (Object.hasOwn(value, SEALED_TAG) || sealedFallback.has(value));
+}
+
+function markSealed(node) {
+  if (Object.isExtensible(node)) {
+    Object.defineProperty(node, SEALED_TAG, { value: true });
+    Object.freeze(node);
+  } else {
+    Object.freeze(node);
+    sealedFallback.add(node);
+  }
 }
 
 // Fast-path primitive for engine-owned plain data nodes whose structure is
 // guaranteed free of accessors, prototypes, functions, and cycles.
 export function freezeTrustedNode(node) {
-  if (!object(node) || sealed.has(node)) return node;
-  Object.freeze(node);
-  sealed.add(node);
+  if (!object(node) || isSealedEvaluation(node)) return node;
+  markSealed(node);
   return node;
 }
 
 export function sealEvaluation(value) {
-  if (!object(value) || sealed.has(value)) return value;
+  if (!object(value) || isSealedEvaluation(value)) return value;
   const seen = new Set();
   const nodes = [];
   function visit(node) {
     if (typeof node === 'function') throw new TypeError('Evaluation cannot contain functions');
-    if (!object(node) || sealed.has(node) || seen.has(node)) return;
+    if (!object(node) || isSealedEvaluation(node) || seen.has(node)) return;
     const prototype = Object.getPrototypeOf(node);
     if (!Array.isArray(node) && !plainPrototype(prototype)) {
       throw new TypeError('Evaluation must contain only plain objects and arrays');
@@ -46,8 +60,7 @@ export function sealEvaluation(value) {
   }
   visit(value);
   // Do not trust an externally frozen root: its children may still be mutable.
-  for (const node of nodes) Object.freeze(node);
-  for (const node of nodes) sealed.add(node);
+  for (const node of nodes) markSealed(node);
   return value;
 }
 

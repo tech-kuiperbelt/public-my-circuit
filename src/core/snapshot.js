@@ -1,5 +1,6 @@
 import { validMapping } from './devices.js';
 import { applyControlState, controlsEqual, validateControlState } from './control-state.js';
+import { getDefinitionCompactSchema } from './definition-topology.js';
 import { isValidLabel } from './labels.js';
 import { isValidNetColor } from './net-colors.js';
 import { netConnectionSignature } from './topology-signature.js';
@@ -37,6 +38,7 @@ const GATES = new Set(['NOT', 'AND', 'OR', 'DELAY', 'ROM', 'KEYBOARD8', 'CUSTOM'
 const OUTPUT_TYPES = new Set(['CONST1', 'TOGGLE', 'BUTTON', 'CLOCK', 'NOT', 'AND', 'OR', 'DELAY']);
 const STATUSES = new Set(['stable', 'oscillating', 'budget']);
 const GENERATED_ID = /^[cwf](\d+)$/;
+const PACKED_INTERNAL_FORMAT = 'bit-dfs-v1';
 
 export const SNAPSHOT_REASONS = Object.freeze({
   INVALID_SNAPSHOT: 'INVALID_SNAPSHOT',
@@ -139,21 +141,35 @@ function validateEnd(state, end, path, definitions, width = 1) {
   return fail(SNAPSHOT_REASONS.INVALID_STATE, path);
 }
 
-function validateState(state, options, validation) {
-  if (!isObject(state)) return validateStateShape(state, options);
+function validateState(state, options, validation, cacheable = false) {
+  if (!isObject(state)) return validateStateShape(state, options, validation, false);
   const mode = Boolean(options && options.includeBarePins);
   let modes = validation.states.get(state);
   if (modes && modes.has(mode)) return modes.get(mode);
-  const result = validateStateShape(state, options);
+  if (cacheable && validation.evaluations) {
+    const cached = validation.evaluations.getState(state, mode);
+    if (cached) {
+      if (!modes) {
+        modes = new Map();
+        validation.states.set(state, modes);
+      }
+      modes.set(mode, cached);
+      return cached;
+    }
+  }
+  const result = validateStateShape(state, options, validation, cacheable);
   if (!modes) {
     modes = new Map();
     validation.states.set(state, modes);
   }
   modes.set(mode, result);
+  if (cacheable && result.ok && validation.evaluations) {
+    validation.evaluations.rememberState(state, mode, result);
+  }
   return result;
 }
 
-function validateStateShape(state, options) {
+function validateStateShape(state, options, validation, cacheable = false) {
   const definitions = options && options.definitions;
   const includeBarePins = Boolean(options && options.includeBarePins);
   if (!isObject(state)) {
@@ -311,6 +327,13 @@ function validateStateShape(state, options) {
     return fail(SNAPSHOT_REASONS.INVALID_STATE, 'state.nextId.collision');
   }
 
+  if (!cacheable && validation && validation.evaluations) {
+    const cachedBuilt = validation.evaluations.getRootTopology(state, includeBarePins);
+    if (cachedBuilt) {
+      return { ok: true, built: cachedBuilt };
+    }
+  }
+
   const built = buildNets(state, { definitions, includeBarePins });
   for (const net of built.nets) {
     if (net.driverPins.length > 1) {
@@ -320,6 +343,9 @@ function validateStateShape(state, options) {
   const band = validateBandGeometry(state, { definitions });
   if (!band.ok) {
     return fail(SNAPSHOT_REASONS.INVALID_STATE, 'band.' + band.reason);
+  }
+  if (!cacheable && validation && validation.evaluations) {
+    validation.evaluations.rememberRootTopology(state, includeBarePins, built);
   }
   return { ok: true, built };
 }
@@ -424,7 +450,7 @@ function validateRuntimeFailure(evaluation, state, options, validation) {
   }
   const definitions = options && options.definitions;
   const definition = getDefinition(definitions, component.definitionId);
-  const innerState = validateState(definition.circuit, { definitions, includeBarePins: true }, validation);
+  const innerState = validateState(definition.circuit, { definitions, includeBarePins: true }, validation, true);
   if (!innerState.ok) {
     return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'failure.inner.state');
   }
@@ -433,14 +459,228 @@ function validateRuntimeFailure(evaluation, state, options, validation) {
     includeBarePins: true,
     controlState: component.controlState,
     externalInputs: externalInputsForInstance(evaluation, id, definition)
-  }, validation, true);
+  }, validation, true, false);
   if (!checked.ok) {
     return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'failure.inner.' + checked.detail);
   }
   return { ok: true };
 }
 
-function validateEvaluation(evaluation, state, built, options, validation, cacheable = false) {
+function readPackedBit(bits, bitPos) {
+  return (bits[bitPos >> 3] >> (bitPos & 7)) & 1;
+}
+
+function resolvePackedMeta(definitionId, definitions, cacheMap, visiting) {
+  if (cacheMap.has(definitionId)) return cacheMap.get(definitionId);
+  if (visiting.has(definitionId)) return null;
+  const definition = getDefinition(definitions, definitionId);
+  if (!definition) return null;
+  const schema = getDefinitionCompactSchema(definition, definitions);
+  if (!schema || schema.displayIds.length > 0 || schema.deviceIds.length > 0) {
+    return null;
+  }
+  visiting.add(definitionId);
+  let nodeCount = 1;
+  let bitCount = schema.outIds.length + schema.pinKeys.length + schema.netIds.length;
+  const children = [];
+  for (let i = 0; i < schema.customChildren.length; i += 1) {
+    const child = schema.customChildren[i];
+    const childMeta = resolvePackedMeta(child.definitionId, definitions, cacheMap, visiting);
+    if (!childMeta) {
+      visiting.delete(definitionId);
+      return null;
+    }
+    const startNodeOffset = nodeCount;
+    nodeCount += childMeta.nodeCount;
+    bitCount += childMeta.bitCount;
+    children.push({
+      id: child.id,
+      definitionId: child.definitionId,
+      meta: childMeta,
+      startNodeOffset,
+      endNodeOffset: nodeCount
+    });
+  }
+  visiting.delete(definitionId);
+  const outIdToIdx = new Map();
+  for (let i = 0; i < schema.outIds.length; i += 1) {
+    outIdToIdx.set(schema.outIds[i], i);
+  }
+  const pinKeyToIdx = new Map();
+  for (let i = 0; i < schema.pinKeys.length; i += 1) {
+    pinKeyToIdx.set(schema.pinKeys[i], i);
+  }
+  const netIdToIdx = new Map();
+  for (let i = 0; i < schema.netIds.length; i += 1) {
+    netIdToIdx.set(schema.netIds[i], i);
+  }
+  const meta = {
+    definitionId,
+    definition,
+    schema,
+    outIdToIdx,
+    pinKeyToIdx,
+    netIdToIdx,
+    nodeCount,
+    bitCount,
+    children
+  };
+  cacheMap.set(definitionId, meta);
+  return meta;
+}
+
+function findPackedNodeMeta(meta, nodeIdx) {
+  let current = meta;
+  let idx = nodeIdx;
+  while (idx > 0) {
+    const children = current.children;
+    let lo = 0;
+    let hi = children.length - 1;
+    let found = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const child = children[mid];
+      if (idx < child.startNodeOffset) {
+        hi = mid - 1;
+      } else if (idx >= child.endNodeOffset) {
+        lo = mid + 1;
+      } else {
+        found = child;
+        break;
+      }
+    }
+    if (!found) return null;
+    idx -= found.startNodeOffset;
+    current = found.meta;
+  }
+  return current;
+}
+
+function packedPortValue(bits, meta, port, innerBuilt) {
+  const binding = port && port.binding;
+  if (!binding) return 0;
+  const outLen = meta.schema.outIds.length;
+  if (binding.kind === 'pin') {
+    const key = binding.componentId + ':' + binding.pinId;
+    const pinIdx = meta.pinKeyToIdx.get(key);
+    if (pinIdx !== undefined) {
+      return readPackedBit(bits, outLen + pinIdx);
+    }
+  }
+  const netId = bindingNetId(innerBuilt, binding);
+  if (netId !== undefined) {
+    const netIdx = meta.netIdToIdx.get(netId);
+    if (netIdx !== undefined) {
+      return readPackedBit(bits, outLen + meta.schema.pinKeys.length + netIdx);
+    }
+  }
+  return 0;
+}
+
+function validatePackedInternalEntry(evaluation, id, component, entry, pendingSeen, definitions, validation) {
+  if (evaluation.status !== 'stable' || pendingSeen.has(id)) {
+    return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.status');
+  }
+  if (entry.definitionId !== component.definitionId) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id);
+  }
+  const definition = getDefinition(definitions, entry.definitionId);
+  if (!definition) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.definitionId');
+  }
+  const innerState = validateState(definition.circuit, {
+    definitions,
+    includeBarePins: true
+  }, validation, true);
+  if (!innerState.ok) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.state');
+  }
+  const packedMetaCache = validation.evaluations
+    ? validation.evaluations.getPackedMetaMap()
+    : (validation.packedMeta || (validation.packedMeta = new Map()));
+  const expected = resolvePackedMeta(entry.definitionId, definitions, packedMetaCache, new Set());
+  if (!expected) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.packed-schema');
+  }
+  if (!Number.isInteger(entry.nodeCount) || entry.nodeCount !== expected.nodeCount ||
+      !Number.isInteger(entry.bitCount) || entry.bitCount !== expected.bitCount) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.packed-layout');
+  }
+  if (!(entry.bits instanceof Uint8Array) ||
+      entry.bits.byteLength !== Math.ceil(expected.bitCount / 8)) {
+    return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.packed-bits');
+  }
+
+  let rootCtrl = undefined;
+  if (entry.controls !== undefined) {
+    if (!Array.isArray(entry.controls)) {
+      return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.controls');
+    }
+    const seenNodeIdx = new Set();
+    for (let i = 0; i < entry.controls.length; i += 1) {
+      const pair = entry.controls[i];
+      if (!Array.isArray(pair) || pair.length !== 2 ||
+          !Number.isInteger(pair[0]) || pair[0] < 0 || pair[0] >= expected.nodeCount ||
+          seenNodeIdx.has(pair[0])) {
+        return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.controls');
+      }
+      seenNodeIdx.add(pair[0]);
+      const nodeMeta = findPackedNodeMeta(expected, pair[0]);
+      if (!nodeMeta || !validateControlState(pair[1], nodeMeta.definition.circuit, definitions)) {
+        return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.controlState');
+      }
+      if (pair[0] === 0) {
+        rootCtrl = pair[1];
+      }
+    }
+  }
+  if (!validateControlState(rootCtrl, definition.circuit, definitions) ||
+      !controlsEqual(rootCtrl, component.controlState)) {
+    return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.controlState');
+  }
+
+  // Verify root node's fixed/controlled sources in packed bits match definition + root controlState.
+  const effectiveCircuit = applyControlState(definition.circuit, rootCtrl);
+  const outLen = expected.schema.outIds.length;
+  for (const [compId, comp] of Object.entries(effectiveCircuit.components)) {
+    if (comp.type === 'CONST1' || comp.type === 'TOGGLE' ||
+        comp.type === 'BUTTON' || comp.type === 'CLOCK') {
+      const want = comp.type === 'CONST1' ? 1 : (comp.on ? 1 : 0);
+      const outIdx = expected.outIdToIdx.get(compId);
+      const pinIdx = expected.pinKeyToIdx.get(compId + ':out');
+      if (outIdx === undefined || readPackedBit(entry.bits, outIdx) !== want ||
+          pinIdx === undefined || readPackedBit(entry.bits, outLen + pinIdx) !== want) {
+        return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.source.' + compId);
+      }
+    } else if (comp.type === 'TOGGLE4') {
+      for (let bitIdx = 0; bitIdx < 4; bitIdx += 1) {
+        const want = comp.bits[bitIdx] ? 1 : 0;
+        const pinIdx = expected.pinKeyToIdx.get(compId + ':out' + bitIdx);
+        if (pinIdx === undefined || readPackedBit(entry.bits, outLen + pinIdx) !== want) {
+          return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.source.' + compId);
+        }
+      }
+    }
+  }
+
+  // Verify top-level boundary pins match the packed root node's bits in O(ports).
+  const innerBuilt = innerState.built;
+  for (const port of outputPorts(definition)) {
+    const expectedBit = packedPortValue(entry.bits, expected, port, innerBuilt);
+    if (evaluation.pinValue[id + ':' + port.id] !== expectedBit) {
+      return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.output.' + port.id);
+    }
+  }
+  for (const port of inputPorts(definition)) {
+    const expectedBit = packedPortValue(entry.bits, expected, port, innerBuilt);
+    if (evaluation.pinValue[id + ':' + port.id] !== expectedBit) {
+      return fail(SNAPSHOT_REASONS.INCONSISTENT, 'internal.' + id + '.input.' + port.id);
+    }
+  }
+  return { ok: true };
+}
+
+function validateEvaluation(evaluation, state, built, options, validation, cacheable = false, allowPacked = false) {
   if (!validateControlState(options?.controlState, state, options?.definitions)) return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, "controlState");
   const circuit = state;
   const cache = cacheable ? validation.evaluations : null;
@@ -699,6 +939,15 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
     for (const id of customIds) {
       const entry = evaluation.internal[id];
       const component = state.components[id];
+      if (allowPacked && isObject(entry) && entry.packed === PACKED_INTERNAL_FORMAT) {
+        const packedResult = validatePackedInternalEntry(
+          evaluation, id, component, entry, pendingSeen, definitions, validation
+        );
+        if (!packedResult.ok) {
+          return packedResult;
+        }
+        continue;
+      }
       if (!isObject(entry) || entry.definitionId !== component.definitionId ||
           !isObject(entry.evaluation)) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id);
@@ -712,7 +961,7 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
       const innerState = validateState(definition.circuit, {
         definitions,
         includeBarePins: true
-      }, validation);
+      }, validation, true);
       if (!innerState.ok) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.state');
       }
@@ -731,7 +980,7 @@ function validateEvaluation(evaluation, state, built, options, validation, cache
         includeBarePins: true,
         controlState: entry.controlState,
         externalInputs: innerExternal
-      }, validation, true);
+      }, validation, true, false);
       if (!innerResult.ok) {
         return fail(SNAPSHOT_REASONS.INVALID_EVALUATION, 'internal.' + id + '.' + innerResult.detail);
       }
@@ -815,7 +1064,34 @@ export function validateSnapshot(snapshot, options) {
   if (!stateResult.ok) {
     return stateResult;
   }
-  const evaluationResult = validateEvaluation(snapshot.evaluation, snapshot.state, stateResult.built, options, validation);
+  const evaluationResult = validateEvaluation(
+    snapshot.evaluation, snapshot.state, stateResult.built, options, validation, false, false
+  );
+  if (!evaluationResult.ok) {
+    return evaluationResult;
+  }
+  return { ok: true, state: snapshot.state, evaluation: snapshot.evaluation };
+}
+
+// 纯 L2 压缩保存快照验证：接受顶层 evaluation.internal[id] 为标准结构或 bit-dfs-v1 压缩包，
+// 在不解包全部子实例对象的前提下校验根状态、顶层求值字段、打包布局、控制态与边界引脚一致性。
+export function validatePackedSaveSnapshot(snapshot, options) {
+  if (!isObject(snapshot) ||
+      !hasOwn(snapshot, 'state') ||
+      !hasOwn(snapshot, 'evaluation')) {
+    return fail(SNAPSHOT_REASONS.INVALID_SNAPSHOT, 'snapshot');
+  }
+  const validation = {
+    states: new WeakMap(),
+    evaluations: prepareSnapshotValidationCache(options?.validationCache, options?.definitions, snapshot.state)
+  };
+  const stateResult = validateState(snapshot.state, options, validation);
+  if (!stateResult.ok) {
+    return stateResult;
+  }
+  const evaluationResult = validateEvaluation(
+    snapshot.evaluation, snapshot.state, stateResult.built, options, validation, false, true
+  );
   if (!evaluationResult.ok) {
     return evaluationResult;
   }

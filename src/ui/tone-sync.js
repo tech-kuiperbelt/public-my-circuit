@@ -235,7 +235,34 @@ function collectInto(state, evaluation, definitions, prefix, targets, depth) {
   }
 }
 
-export function collectToneTargets(state, evaluation, definitions, prefix = '') {
+function collectIntoViaReadLayer(state, path, definitions, prefix, targets, depth, readLayer) {
+  if (!state || !state.components || depth > MAX_NESTING_DEPTH) {
+    return;
+  }
+  const layerEval = readLayer(path);
+  if (!layerEval) return;
+  const components = state.components;
+  const pinValue = layerEval.pinValue;
+
+  for (const id of Object.keys(components)) {
+    const component = components[id];
+    if (!component) continue;
+
+    if (component.type === 'TONE_GENERATOR' || component.type === 'BUZZER') {
+      if (pinValue) {
+        const voiceKey = prefix ? (prefix + '/' + id) : id;
+        writeDecodedTarget(component, pinValue, id, voiceKey, targets);
+      }
+    } else if (component.type === 'CUSTOM') {
+      const def = getDefinition(definitions, component.definitionId);
+      if (!def || !def.circuit) continue;
+      const childPrefix = prefix ? (prefix + '/' + id) : id;
+      collectIntoViaReadLayer(def.circuit, [...path, id], definitions, childPrefix, targets, depth + 1, readLayer);
+    }
+  }
+}
+
+export function collectToneTargets(state, evaluation, definitions, prefix = '', options = null) {
   const targets = new Map();
   if (!state || !state.components || !evaluation) {
     return targets;
@@ -244,6 +271,7 @@ export function collectToneTargets(state, evaluation, definitions, prefix = '') 
   const components = state.components;
   const pinValue = evaluation.pinValue;
   const internal = evaluation.internal;
+  const readLayer = typeof options?.readLayer === 'function' ? options.readLayer : null;
   const defMapKey = definitionMap(definitions) || null;
   let validatedThisCall = null;
 
@@ -327,6 +355,37 @@ export function collectToneTargets(state, evaluation, definitions, prefix = '') 
       if (needsFallback) {
         collectInto(def.circuit, childEval, definitions, childPrefix, targets, 1);
       }
+    } else if (component.type === 'CUSTOM' && readLayer) {
+      const def = getDefinition(definitions, component.definitionId);
+      if (!def || !def.circuit || !def.circuit.components) continue;
+      const childPrefix = prefix ? (prefix + '/' + id) : id;
+
+      let defIndex = validatedThisCall ? validatedThisCall.get(def.circuit.components) : null;
+      if (!defIndex) {
+        defIndex = getDefinitionAudioIndex(def, definitions, defMapKey);
+        if (!validatedThisCall) validatedThisCall = new Map();
+        validatedThisCall.set(def.circuit.components, defIndex);
+      }
+
+      if (defIndex.dynamicFallback) {
+        collectIntoViaReadLayer(def.circuit, [id], definitions, childPrefix, targets, 1, readLayer);
+        continue;
+      }
+
+      const audioEntries = defIndex.entries;
+      if (audioEntries.length === 0) {
+        continue;
+      }
+
+      for (let i = 0; i < audioEntries.length; i++) {
+        const audioEntry = audioEntries[i];
+        const targetPath = audioEntry.relPath.length === 0 ? [id] : [id, ...audioEntry.relPath];
+        const targetEval = readLayer(targetPath);
+        if (targetEval?.pinValue) {
+          const voiceKey = childPrefix + '/' + audioEntry.relKey;
+          writeDecodedTarget(audioEntry.component, targetEval.pinValue, audioEntry.compId, voiceKey, targets);
+        }
+      }
     }
   }
 
@@ -340,6 +399,7 @@ export function createToneSynchronizer(audioEngine) {
   let lastDefinitions = null;
   let lastPaused = false;
   let lastActive = false;
+  let lastReadLayer = null;
 
   function resetCache() {
     hasLastSync = false;
@@ -348,26 +408,29 @@ export function createToneSynchronizer(audioEngine) {
     lastDefinitions = null;
     lastPaused = false;
     lastActive = false;
+    lastReadLayer = null;
   }
 
   function sync(context = {}) {
-    const { state, evaluation, definitions, paused = false, active = true } = context || {};
+    const { state, evaluation, definitions, paused = false, active = true, readLayer } = context || {};
     if (!active || paused || !state || !evaluation) {
       resetCache();
       audioEngine.stopAll({ keepPreview: true });
       return;
     }
+    const readLayerFn = typeof readLayer === 'function' ? readLayer : null;
     if (
       hasLastSync &&
       state === lastState &&
       evaluation === lastEvaluation &&
       definitions === lastDefinitions &&
       paused === lastPaused &&
-      active === lastActive
+      active === lastActive &&
+      readLayerFn === lastReadLayer
     ) {
       return;
     }
-    const targets = collectToneTargets(state, evaluation, definitions);
+    const targets = collectToneTargets(state, evaluation, definitions, '', readLayerFn ? { readLayer: readLayerFn } : null);
     audioEngine.syncVoices(targets);
     hasLastSync = true;
     lastState = state;
@@ -375,6 +438,7 @@ export function createToneSynchronizer(audioEngine) {
     lastDefinitions = definitions;
     lastPaused = paused;
     lastActive = active;
+    lastReadLayer = readLayerFn;
   }
 
   function stopAll(options) {

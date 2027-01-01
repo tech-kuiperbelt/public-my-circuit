@@ -37,14 +37,17 @@ import { cloneValue, rootDraftOf, mainWorkspace, draftRuntimeOptions, draftTestV
 // 入口：持有 state/view/selection，装配元件栏、工具栏、菜单、toast 与输入。
 import { CLOCK_DEFAULT_PERIOD, CLOCK_MAX_PERIOD, CLOCK_MIN_PERIOD } from './core/entities.js';
 import {
-  SIMULATION_MS_PER_TICK,
+  SIMULATION_FRAME_BUDGET_MS,
   createClockRateMeter,
   formatClockHz,
-  parseClockHz
+  parseClockHz,
+  planSimulationFrameTicks
 } from './ui/clock-frequency.js';
 import { createTopologyCache } from './core/topology-cache.js';
 import { createState } from './core/state.js';
 import { evaluateDynamic, getEvalProfile } from './core/dynamic.js';
+import { createResidentRuntime } from './core/resident-runtime.js';
+import { isPackedInternalEntry, rehydrateEvaluation } from './ui/compact-evaluation.js';
 import {
   accumulateEvalProfile,
   averageEvalProfile,
@@ -56,7 +59,7 @@ import {
   syncPerfScrolling
 } from './ui/perf-metrics-view.js';
 import { commitResult } from './core/runtime.js';
-import { createSnapshot, prepareSnapshotRestore, validateSnapshot, createSnapshotValidationCache } from './core/snapshot.js';
+import { createSnapshot, prepareSnapshotRestore, validateSnapshot, validatePackedSaveSnapshot, createSnapshotValidationCache } from './core/snapshot.js';
 import { createEditHistory, captureDraftHistory, restoreDraftHistory } from './ui/edit-history.js';
 import {
   advanceClockRuntime,
@@ -270,10 +273,116 @@ let session = null;
 let bundleController = null;
 const mainTopology = createTopologyCache();
 const runtimeValidationCache = createSnapshotValidationCache();
-const mainHistory = createEditHistory(10, { clone: cloneReadonlySnapshot });
+
+function isPackedCompactEvaluation(evaluation) {
+  const internal = evaluation && typeof evaluation === 'object' ? evaluation.internal : null;
+  if (!internal || typeof internal !== 'object') return false;
+  for (const id of Object.keys(internal)) {
+    if (isPackedInternalEntry(internal[id])) return true;
+  }
+  return false;
+}
+
+function cloneMainHistoryEntry(snapshot) {
+  if (snapshot && isPackedCompactEvaluation(snapshot.evaluation)) {
+    const { evaluation, ...rest } = snapshot;
+    return { ...structuredClone(rest), evaluation };
+  }
+  return cloneReadonlySnapshot(snapshot);
+}
+
+const mainHistory = createEditHistory(10, { clone: cloneMainHistoryEntry });
 let historyOwner = null;
 
-const SIMULATION_MAX_TICKS_PER_FRAME = 200;
+// 主图纸常驻平坦 Arena 运行时（仅管理主图纸；封装草稿仍由 evaluateDraft 独立管理）。
+let mainResidentRuntime = null;
+let mainResidentLibrary = null;
+let mainResidentPackedCache = new Map();
+
+function invalidateMainResidentRuntime() {
+  mainResidentRuntime = null;
+  mainResidentLibrary = null;
+  mainResidentPackedCache.clear();
+}
+
+function ensureMainResidentRuntime() {
+  if (app.draft) return null;
+  if (mainResidentRuntime && mainResidentLibrary === app.library) {
+    return mainResidentRuntime;
+  }
+  if (!app.state || !app.evaluation || app.evaluation.ok !== true || !app.evaluation.pinValue) {
+    return null;
+  }
+  const built = mainTopology.get(app.state, app.library, false).built;
+  const rt = createResidentRuntime(app.state, {
+    definitions: app.library,
+    initialEvaluation: app.evaluation,
+    built,
+    shareStaticTables: true,
+    sealResult: true
+  });
+  if (!rt) return null;
+  mainResidentRuntime = rt;
+  mainResidentLibrary = app.library;
+  mainResidentPackedCache.clear();
+  return rt;
+}
+
+function syncAppFromResident(nextState) {
+  const prevComponents = app.state.components;
+  app.state = nextState;
+  scheduledComponents = nextState.components;
+  if (cachedBuzzerComponents === prevComponents) {
+    cachedBuzzerComponents = nextState.components;
+  }
+  const view = mainResidentRuntime.readLayerView([]);
+  if (view) app.evaluation = view;
+}
+
+function materializeFullMainEvaluation() {
+  if (!app.draft && mainResidentRuntime) {
+    return mainResidentRuntime.materializeEvaluation();
+  }
+  return app.evaluation;
+}
+
+function captureMainCompactSnapshot(state) {
+  if (!app.draft && mainResidentRuntime && mainResidentRuntime.status === 'stable') {
+    const rootView = mainResidentRuntime.readLayerView([]);
+    if (rootView) {
+      const customIds = mainResidentRuntime.rootFlat.customIds;
+      if (customIds.length === 0) {
+        return { state: structuredClone(state), evaluation: rootView };
+      }
+      const internal = {};
+      let allPacked = true;
+      for (let i = 0; i < customIds.length; i += 1) {
+        const id = customIds[i];
+        const version = mainResidentRuntime.getTopCustomVersion(id);
+        const cached = mainResidentPackedCache.get(id);
+        if (cached && cached.version === version) {
+          internal[id] = cached.packed;
+          continue;
+        }
+        const packed = mainResidentRuntime.packTopCustomEntry(id);
+        if (!packed) {
+          allPacked = false;
+          break;
+        }
+        Object.freeze(packed);
+        mainResidentPackedCache.set(id, { version, packed });
+        internal[id] = packed;
+      }
+      if (allPacked) {
+        Object.freeze(internal);
+        const compactEval = Object.freeze({ ...rootView, internal });
+        return { state: structuredClone(state), evaluation: compactEval };
+      }
+    }
+  }
+  return cloneReadonlySnapshot({ state, evaluation: materializeFullMainEvaluation() });
+}
+
 const clockRuntime = createClockRuntime();
 const clockRateMeter = createClockRateMeter();
 const clockPulseCount = id => clockRuntime.schedule.get(id)?.pulseCount ?? 0;
@@ -387,6 +496,14 @@ const app = {
   getDefinitions() {
     return this.draft ? this.draft.library : this.library;
   },
+  readLayerEvaluation(path) {
+    if (this.draft || !mainResidentRuntime) return undefined;
+    return mainResidentRuntime.readLayerView(path);
+  },
+  getLayerVersion(path) {
+    if (this.draft || !mainResidentRuntime) return undefined;
+    return mainResidentRuntime.getLayerVersion(path);
+  },
   getClockStatus(id) {
     const entry = clockRuntime.schedule.get(id);
     return {
@@ -418,7 +535,7 @@ const app = {
   setRomContent(id, patch) {
     const rom = this.state.components[id];
     if (rom?.type !== 'ROM') return false;
-    return this.commit(setRomContentCommand(this.state, id, patch));
+    return this.commit(setRomContentCommand(this.state, id, patch), { inputOnly: true });
   },
   openToneWindow(id) {
     return devices.openTone(id);
@@ -476,6 +593,7 @@ const app = {
     const next = library && library.definitions ? library : { definitions: {} };
     if (change.mutationKind !== 'update-metadata' &&
         !deepEqual(this.library, next)) mainHistory.clear();
+    invalidateMainResidentRuntime();
     runtimeValidationCache.clear();
     mainTopology.clear();
     this.library = next;
@@ -511,10 +629,15 @@ const app = {
     if (!history) return false;
     const draft = this.draft;
     operationPanelWindows?.releaseAll();
-    const current = draft ? captureDraftHistory(draft) : { state: this.state, evaluation: this.evaluation };
+    const current = draft ? captureDraftHistory(draft) : captureMainCompactSnapshot(this.state);
     const moved = history.move(direction, current, snapshot => {
       // 主图纸使用与首次 Session 加载相同的只读校验，先验证再替换。
-      const prepared = draft ? null : prepareSnapshotRestore(snapshot, { definitions: this.library, validationCache: runtimeValidationCache });
+      const candidate = draft
+        ? null
+        : (isPackedCompactEvaluation(snapshot.evaluation)
+          ? { state: snapshot.state, evaluation: rehydrateEvaluation(snapshot.evaluation, this.library) }
+          : snapshot);
+      const prepared = draft ? null : prepareSnapshotRestore(candidate, { definitions: this.library, validationCache: runtimeValidationCache });
       if (prepared && !prepared.ok) {
         toast.show(t('历史快照无法恢复：{reason}', { reason: prepared.reason }));
         return false;
@@ -836,6 +959,7 @@ const app = {
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
     if (!options?.preserveHistory && !options?.preserveClockRuntime) visibleIdsByWorkspace.delete(this);
+    invalidateMainResidentRuntime();
     runtimeValidationCache.clear();
     mainTopology.clear();
     operationPanelWindows?.releaseAll();
@@ -937,6 +1061,59 @@ const app = {
     if (result?.ok && result.state) {
       result = { ...result, state: normalizeNetColors(result.state, this.getDefinitions()) };
     }
+    const previousConflict = this.overlay.placementConflict;
+    this.overlay.placementConflict = null;
+
+    // 主图纸常驻 Arena 快路径：纯几何改动保活 Arena，纯输入改动原地 step（零整树物化）。
+    if (!this.draft && result?.ok && result.state) {
+      const isGeomOnly = result.geometryOnly === true && Boolean(this.evaluation?.status);
+      const isInputOnly = !isGeomOnly && (result.inputOnly === true || options?.inputOnly === true);
+      if (isGeomOnly) {
+        if (!(options && options.history === false) && !deepEqual(this.state, result.state)) {
+          const history = this.getHistory();
+          if (history) history.record(captureMainCompactSnapshot(this.state));
+        }
+        this.state = result.state;
+        this.overlay.saveErrorHighlight = null;
+        if (this.overlay.hoverPin) this.setHoverPin(this.overlay.hoverPin, null);
+        toast.hide();
+        updateRuntimeStatus();
+        this.render(true);
+        if (session) session.notifyCommit();
+        return true;
+      }
+      if (isInputOnly) {
+        const rt = ensureMainResidentRuntime();
+        if (rt) {
+          const historyBefore = !(options && options.history === false) && !deepEqual(this.state, result.state)
+            ? captureMainCompactSnapshot(this.state)
+            : null;
+          const stepRes = rt.step(result.state, {
+            profile: Boolean(app.perfMetricsEnabled),
+            displayObserver,
+            lightweightDisplayFinish: true
+          });
+          if (!stepRes || !stepRes.ok) {
+            if (stepRes?.reason) toast.show(result?.conflictReason || stepRes.reason);
+            if (previousConflict) this.render();
+            return false;
+          }
+          if (historyBefore) {
+            const history = this.getHistory();
+            if (history) history.record(historyBefore);
+          }
+          syncAppFromResident(result.state);
+          this.overlay.saveErrorHighlight = null;
+          if (this.overlay.hoverPin) this.setHoverPin(this.overlay.hoverPin, null);
+          toast.hide();
+          updateRuntimeStatus();
+          this.render(true);
+          if (session) session.notifyCommit();
+          return true;
+        }
+      }
+    }
+
     let evaluationOptions = editorEvalOptions({ definitions: this.getDefinitions() });
     const preparedDraft = this.draft && result?.ok && result.state
       ? prepareDraftCommit(this.draft, result, this.getDefinitions()) : null;
@@ -949,9 +1126,8 @@ const app = {
         ports: preparedDraft.ports
       }));
     }
-    const committed = commitResult(result, this.evaluation, undefined, evaluationOptions);
-    const previousConflict = this.overlay.placementConflict;
-    this.overlay.placementConflict = null;
+    const baseEvaluation = this.draft ? this.evaluation : materializeFullMainEvaluation();
+    const committed = commitResult(result, baseEvaluation, undefined, evaluationOptions);
     if (!committed.ok) {
       if (committed.reason) {
         toast.show(result?.conflictReason || committed.reason);
@@ -976,8 +1152,9 @@ const app = {
       const history = this.getHistory();
       if (history) history.record(this.draft
         ? captureDraftHistory(this.draft)
-        : { state: this.state, evaluation: this.evaluation });
+        : captureMainCompactSnapshot(this.state));
     }
+    if (!this.draft) invalidateMainResidentRuntime();
     this.state = committed.state;
     this.evaluation = committed.evaluation;
     this.overlay.saveErrorHighlight = null;
@@ -1205,7 +1382,9 @@ app.panelDevices = () => operationPanelWindows.devicePaths();
 app.resolveDevice = path => {
   const id = path.at(-1);
   const scene = path.length === 1 ? app :
-    resolveControlScene(app.state, app.evaluation, path.slice(0, -1), app.getDefinitions());
+    resolveControlScene(app.state, app.evaluation, path.slice(0, -1), app.getDefinitions(), {
+      readLayer: targetPath => app.readLayerEvaluation(targetPath)
+    });
   const component = scene.state?.components[id];
   if (!component || !['GAMEPAD8', 'KEYBOARD8'].includes(component.type)) return null;
   const mapping = scene.controlState?.sources?.[id];
@@ -1224,6 +1403,23 @@ app.mapDevice = (path, mapping) => {
 app.sendDevices = deviceEvents => {
   if (!deviceEvents.length || !session?.canEdit() ||
       (app.draft && (!canEditDraftStructure(app.draft) || app.draft.inspection))) return false;
+  if (!app.draft) {
+    const rt = ensureMainResidentRuntime();
+    if (rt) {
+      const stepRes = rt.step(app.state, {
+        deviceEvents,
+        profile: Boolean(app.perfMetricsEnabled),
+        displayObserver,
+        lightweightDisplayFinish: true
+      });
+      if (!stepRes || !stepRes.ok) return false;
+      syncAppFromResident(app.state);
+      session.notifyCommit();
+      updateRuntimeStatus();
+      app.requestRender();
+      return true;
+    }
+  }
   const options = app.draft ? draftRuntimeOptions(app.draft) : {definitions: app.getDefinitions()};
   const result = commitResult({ok: true, state: app.state}, app.evaluation, undefined,
     editorEvalOptions({...options, deviceEvents}));
@@ -2189,6 +2385,10 @@ encapExpand.addEventListener('click', workbenchPresentation.toggleExpanded);
 
 function openEncapsulationEditor(...args) {
   setBoxOnTop(false);
+  if (!app.draft && mainResidentRuntime) {
+    // 进入工作台/封装详情前物化完整主图纸快照，供 root.previous 与振荡钻取使用。
+    app.evaluation = materializeFullMainEvaluation();
+  }
   return controller.openEncapsulationEditor(...args);
 }
 
@@ -2462,7 +2662,7 @@ function resetClockSimulation() {
   clockAccumulatorMs = 0;
   lastFrameTime = null;
   const result = resetClocksCommand(app.state);
-  app.commit(result, { history: false });
+  app.commit(result, { history: false, inputOnly: true });
   app.render();
   ensureSimulationLoop();
   return true;
@@ -2551,26 +2751,51 @@ function simulationFrame(timestamp) {
       const elapsed = Math.max(0, timestamp - lastFrameTime);
       lastFrameTime = timestamp;
 
-      clockAccumulatorMs += elapsed;
-      const dueTicks = Math.floor(clockAccumulatorMs / SIMULATION_MS_PER_TICK);
-      if (dueTicks > 0) {
-        const processTicks = Math.min(dueTicks, SIMULATION_MAX_TICKS_PER_FRAME);
-        clockAccumulatorMs -= processTicks * SIMULATION_MS_PER_TICK;
-        if (clockAccumulatorMs > SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME) {
-          clockAccumulatorMs = SIMULATION_MS_PER_TICK * SIMULATION_MAX_TICKS_PER_FRAME;
-        }
-
-        const result = advanceClockRuntime(
-          clockRuntime,
-          app.state,
-          app.evaluation,
-          clockRuntime.time + processTicks,
-          undefined,
-          editorEvalOptions({ definitions: app.getDefinitions(), profile: shouldProfileClockAdvance(timestamp) })
-        );
-        if (result.ok === true) {
-          rendered = applyClockAdvance(result, timestamp);
-          if (rendered) lastOscillationPaint = timestamp;
+      const planned = planSimulationFrameTicks(clockAccumulatorMs, elapsed);
+      clockAccumulatorMs = planned.nextAccumulatorMs;
+      if (planned.ticks > 0) {
+        const rt = ensureMainResidentRuntime();
+        if (rt) {
+          const result = rt.advanceClock(
+            clockRuntime,
+            app.state,
+            clockRuntime.time + planned.ticks,
+            {
+              profile: shouldProfileClockAdvance(timestamp),
+              displayObserver,
+              maxDurationMs: SIMULATION_FRAME_BUDGET_MS
+            }
+          );
+          if (result.budgetExceeded || result.blocked) {
+            clockAccumulatorMs = 0;
+          }
+          if (result.ok === true && result.changed) {
+            syncAppFromResident(result.state);
+            updateRuntimeStatus();
+            app.render(false, timestamp);
+            rendered = true;
+            lastOscillationPaint = timestamp;
+          }
+        } else {
+          const result = advanceClockRuntime(
+            clockRuntime,
+            app.state,
+            app.evaluation,
+            clockRuntime.time + planned.ticks,
+            undefined,
+            editorEvalOptions({
+              definitions: app.getDefinitions(),
+              profile: shouldProfileClockAdvance(timestamp),
+              maxDurationMs: SIMULATION_FRAME_BUDGET_MS
+            })
+          );
+          if (result.budgetExceeded || result.blocked) {
+            clockAccumulatorMs = 0;
+          }
+          if (result.ok === true) {
+            rendered = applyClockAdvance(result, timestamp);
+            if (rendered) lastOscillationPaint = timestamp;
+          }
         }
       }
       if (!rendered && syncClockRateMeter(timestamp)) {
@@ -2911,7 +3136,7 @@ const sessionUi = createSessionUi(document);
 const sessionStore = createSessionStore({ indexedDB: window.indexedDB });
 session = createSessionController({
   store: sessionStore,
-  onDispose: () => { runtimeValidationCache.clear(); mainTopology.clear(); },
+  onDispose: () => { invalidateMainResidentRuntime(); runtimeValidationCache.clear(); mainTopology.clear(); },
   onStatusChange: () => {
     syncHistoryTools();
     syncOperationPanelWindows(true);
@@ -2919,8 +3144,12 @@ session = createSessionController({
     devices.sync();
     ensureSimulationLoop();
   },
-  captureSaveSnapshot: (state, evaluation) => cloneReadonlySnapshot({ state, evaluation }),
-  validateSaveSnapshot: (snapshot, options) => validateSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache }),
+  captureSaveSnapshot: (state, evaluation) => (!app.draft && mainResidentRuntime && evaluation === app.evaluation)
+    ? captureMainCompactSnapshot(state)
+    : cloneReadonlySnapshot({ state, evaluation }),
+  validateSaveSnapshot: (snapshot, options) => isPackedCompactEvaluation(snapshot?.evaluation)
+    ? validatePackedSaveSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache })
+    : validateSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache }),
   ui: sessionUi,
   tabId: getOrCreateTabId(),
   confirm: function (message, options) {
@@ -2942,7 +3171,12 @@ session = createSessionController({
     });
     return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
-  getWorkspace: () => mainWorkspace(app),
+  getWorkspace: (options) => {
+    if (options?.fullEvaluation && !app.draft && mainResidentRuntime) {
+      return { state: app.state, evaluation: materializeFullMainEvaluation(), view: app.view };
+    }
+    return mainWorkspace(app);
+  },
   applyWorkspace: function (workspace, meta) {
     app.applyWorkspace(workspace, meta);
   },

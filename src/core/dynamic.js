@@ -274,6 +274,22 @@ function oscillatingFeedback(built, lastChangedRound, startRound) {
   return { componentIds: componentIds.sort(), netIds: netIds.sort() };
 }
 
+// Short feedback runs often have large nested signatures but different local
+// outputs or frontiers. Avoid hashing the whole subtree for these few rounds.
+// Bound linear lookup, then index the entire history for longer cycles.
+const SHORT_HISTORY_LIMIT = 8;
+
+function findShortCycle(history, current) {
+  for (let i = 0; i < history.length; i += 1) {
+    const previous = history[i];
+    // Only equally long prefixes can rule out equality. Always confirm a
+    // match with the full signature, including children, devices and events.
+    if (previous.prefix.length === current.prefix.length && previous.prefix !== current.prefix) continue;
+    if (previous.signature === current.signature) return i;
+  }
+  return undefined;
+}
+
 function buildRoundSignature(
   ids, state, componentOutput, pinValue, pending, hasToggle4, hasRom,
   hasCustom, customIds, internal, compiled, definitions, emptySeen
@@ -305,7 +321,8 @@ function buildRoundSignature(
   for (let i = 0; i < ids.length; i += 1) {
     sigPending += pending.has(ids[i]) ? '1' : '0';
   }
-  let signature = sigHead + sigPending;
+  const prefix = sigHead + sigPending;
+  let signature = prefix;
   if (hasCustom) {
     let sigCustom = '|';
     for (let i = 0; i < customIds.length; i += 1) {
@@ -327,7 +344,7 @@ function buildRoundSignature(
     }
     signature += sigCustom;
   }
-  return signature;
+  return { prefix, signature };
 }
 
 function mergeEvalProfileNode(target, source) {
@@ -391,16 +408,115 @@ export function getTransitionCount(evaluation, path) {
   return getEvalProfile(evaluation, path)?.transitions ?? 0;
 }
 
-function sealStableEvaluationResult(result, hasCustom) {
-  freezeTrustedNode(result.componentOutput);
+// Caller-supplied sealed entries may have extra fields. Only reuse wrappers
+// created and sealed here; a later frontier commit replaces the whole entry.
+const reusableCustomEntries = new WeakSet();
+
+function initialCustomEntry(definitionId, evaluation, previous, canReuse) {
+  if (canReuse && reusableCustomEntries.has(previous)) return previous;
+  const entry = { definitionId, evaluation };
+  if (previous?.controlState !== undefined) entry.controlState = previous.controlState;
+  return entry;
+}
+
+// Only stable engine-created tables from the same compiled topology enter
+// these bounded caches. Never use a caller-provided previous object as a source.
+const sealedTables = new WeakMap();
+
+function sealStats(stats, slots) {
+  // The index only selects a candidate. Compare every field before sharing.
+  const slot = (stats.rounds * 17 + stats.gateEvals * 7 + stats.outputChanges * 3 +
+    stats.peakPending + stats.historyBytes) & 63;
+  const old = slots[slot];
+  if (old && old.rounds === stats.rounds && old.gateEvals === stats.gateEvals &&
+      old.outputChanges === stats.outputChanges && old.events === stats.events &&
+      old.historyBytes === stats.historyBytes && old.peakPending === stats.peakPending &&
+      old.hasFeedback === stats.hasFeedback) return old;
+  slots[slot] = freezeTrustedNode(stats);
+  return slots[slot];
+}
+
+const SMALL_TABLE_MAX_KEYS = 8;
+const MEDIUM_TABLE_MAX_KEYS = 16;
+const MEDIUM_TABLE_MAX_ENTRIES = 256;
+
+function createTableStore(ids) {
+  if (ids.length <= SMALL_TABLE_MAX_KEYS) return [];
+  if (ids.length <= MEDIUM_TABLE_MAX_KEYS) return new Map();
+  return null;
+}
+
+// Private order from the first engine-created dictionary, never a public
+// schema. Check the exact key sequence even on later calls with this topology.
+// A mismatch or a non-bit input falls back without touching the cache.
+function sealSmallTable(table, ids, store) {
+  if (!store) return freezeTrustedNode(table);
+  let index = 0, count = 0;
+  for (const key in table) {
+    if (key !== ids[count++] || !own(table, key)) return freezeTrustedNode(table);
+    const value = table[key];
+    if (value !== 0 && value !== 1) return freezeTrustedNode(table);
+    index = (index << 1) | value;
+  }
+  if (count !== ids.length) return freezeTrustedNode(table);
+  if (ids.length <= SMALL_TABLE_MAX_KEYS) {
+    return store[index] ??= freezeTrustedNode(table);
+  }
+  const cached = store.get(index);
+  if (cached) return cached;
+  const frozen = freezeTrustedNode(table);
+  if (store.size >= MEDIUM_TABLE_MAX_ENTRIES) {
+    store.delete(store.keys().next().value);
+  }
+  store.set(index, frozen);
+  return frozen;
+}
+
+function sealStableEvaluationResult(result, hasCustom, compiled, fixedBindings) {
+  if (compiled) {
+    let cache = sealedTables.get(compiled);
+    if (!cache) {
+      const outputIds = Object.keys(result.componentOutput);
+      cache = {
+        stats: [],
+        outputIds,
+        outputs: createTableStore(outputIds),
+        pinIds: null,
+        pins: null,
+        netIds: null,
+        nets: null
+      };
+      sealedTables.set(compiled, cache);
+    }
+    result.componentOutput = sealSmallTable(result.componentOutput, cache.outputIds, cache.outputs);
+    result.stats = sealStats(result.stats, cache.stats);
+    if (fixedBindings && !result.devices) {
+      if (!cache.pinIds) {
+        cache.pinIds = Object.keys(result.pinValue);
+        cache.pins = createTableStore(cache.pinIds);
+      }
+      result.pinValue = sealSmallTable(result.pinValue, cache.pinIds, cache.pins);
+
+      if (!cache.netIds) {
+        cache.netIds = Object.keys(result.netValue);
+        cache.nets = createTableStore(cache.netIds);
+      }
+      result.netValue = sealSmallTable(result.netValue, cache.netIds, cache.nets);
+    } else {
+      freezeTrustedNode(result.pinValue);
+      freezeTrustedNode(result.netValue);
+    }
+  } else {
+    freezeTrustedNode(result.componentOutput);
+    freezeTrustedNode(result.stats);
+    freezeTrustedNode(result.pinValue);
+    freezeTrustedNode(result.netValue);
+  }
   freezeTrustedNode(result.componentTypes);
-  freezeTrustedNode(result.pinValue);
-  freezeTrustedNode(result.netValue);
   freezeTrustedNode(result.lampOn);
   freezeTrustedNode(result.inputDrivers);
   freezeTrustedNode(result.inputConnections);
   freezeTrustedNode(result.pending);
-  freezeTrustedNode(result.stats);
   if (result.evalProfile) freezeEvalProfile(result.evalProfile);
   if (result.devices) sealEvaluation(result.devices);
   if (result.displays) sealEvaluation(result.displays);
@@ -414,6 +530,7 @@ function sealStableEvaluationResult(result, hasCustom) {
       } else {
         sealEvaluation(entry);
       }
+      reusableCustomEntries.add(entry);
     }
     freezeTrustedNode(internal);
   }
@@ -568,17 +685,14 @@ export function evaluateDynamic(state, previous, limits, options) {
         if (!innerEvaluation) {
           return { ok: false, reason: 'INVALID_DEFINITION', detail: spec.definitionId + ':initialEvaluation' };
         }
-        internal[id] = { definitionId: spec.definitionId, evaluation: innerEvaluation };
-        if (inheritedEntry && inheritedEntry.controlState !== undefined) {
-          internal[id].controlState = inheritedEntry.controlState;
-        }
         if (component.controlState !== undefined &&
             !validateControlState(component.controlState, definition.circuit, definitions)) {
           return { ok: false, reason: 'INVALID_INSTANCE_CONTROL' };
         }
-        if (!controlsEqual(component.controlState, inheritedEntry && inheritedEntry.controlState)) {
-          pending.add(id);
-        }
+        const sameControls = controlsEqual(component.controlState, inheritedEntry && inheritedEntry.controlState);
+        internal[id] = initialCustomEntry(spec.definitionId, innerEvaluation, inheritedEntry,
+          sealResult && inherited && sameControls);
+        if (!sameControls) pending.add(id);
         const outSpecs = spec.outPortSpecs;
         for (let j = 0; j < outSpecs.length; j += 1) {
           const op = outSpecs[j];
@@ -693,10 +807,11 @@ export function evaluateDynamic(state, previous, limits, options) {
         if (!innerEvaluation) {
           return { ok: false, reason: 'INVALID_DEFINITION', detail: component.definitionId + ':initialEvaluation' };
         }
-        internal[id] = { definitionId: component.definitionId, evaluation: innerEvaluation };
-        if (inheritedEntry?.controlState !== undefined) internal[id].controlState = inheritedEntry.controlState;
         if (!validateControlState(component.controlState, definition.circuit, definitions)) return {ok:false,reason:"INVALID_INSTANCE_CONTROL"};
-        if (!controlsEqual(component.controlState, inheritedEntry?.controlState)) pending.add(id);
+        const sameControls = controlsEqual(component.controlState, inheritedEntry?.controlState);
+        internal[id] = initialCustomEntry(component.definitionId, innerEvaluation, inheritedEntry,
+          sealResult && inherited && sameControls);
+        if (!sameControls) pending.add(id);
         const definitionNets = definitionBuilt(definition, definitions);
         for (const port of outputPorts(definition)) {
           pinValue[id + ':' + port.id] = portValue(innerEvaluation, definition, port, definitionNets);
@@ -798,6 +913,7 @@ export function evaluateDynamic(state, previous, limits, options) {
 
   // External boundary inputs for an inner definition are applied after normal
   // nets. They may only drive nets with no internal driver.
+  let fixedBindings = true;
   const extInputs = opts.externalInputs;
   if (extInputs && extInputs.length > 0) {
     for (let i = 0; i < extInputs.length; i += 1) {
@@ -816,6 +932,7 @@ export function evaluateDynamic(state, previous, limits, options) {
           }
           continue;
         }
+        fixedBindings = false;
       }
       const netId = bindingNetId(built, entry.binding);
       const net = netId === undefined ? null : netsById.get(netId);
@@ -981,7 +1098,8 @@ export function evaluateDynamic(state, previous, limits, options) {
   // One entry per changing output, rather than a per-round trace/history.
   const lastChangedRound = hasFeedback ? new Map() : null;
   stats.hasFeedback = hasFeedback;
-  const seen = hasFeedback ? new Map() : null;
+  let shortHistory = null;
+  let seen = null;
   const emptySeen = hasFeedback && hasCustom ? new Set() : null;
   const customIds = hasFeedback && hasCustom
     ? (compiled ? compiled.customIds : ids.filter(id => isCustom(state.components[id])))
@@ -1012,25 +1130,39 @@ export function evaluateDynamic(state, previous, limits, options) {
       : Array.from(pending).sort();
     // Fixed-width bit frontier avoids ID spelling/length affecting budget decisions.
     // historyBytes counts UTF-16 signature payload, excluding JS Map overhead.
-    const signature = hasFeedback
-      ? buildRoundSignature(
+    let current, startRound;
+    if (hasFeedback) {
+      current = buildRoundSignature(
         ids, state, componentOutput, pinValue, pending, hasToggle4, hasRom,
         hasCustom, customIds, internal, compiled, definitions, emptySeen
-      ) + (devices ? JSON.stringify(Object.values(devices)) : '') + (events?.size ? '!' : '')
-      : null;
-    if (hasFeedback && seen.has(signature)) {
+      );
+      if (devices) current.signature += JSON.stringify(Object.values(devices));
+      if (events?.size) current.signature += '!';
+      startRound = shortHistory ? findShortCycle(shortHistory, current) : seen?.get(current.signature);
+    }
+    if (startRound !== undefined) {
       status = 'oscillating';
-      cycle = { startRound: seen.get(signature), period: stats.rounds - seen.get(signature) };
+      cycle = { startRound, period: stats.rounds - startRound };
       break;
     }
     if (stats.rounds >= bounds.roundBudget || stats.gateEvals + pending.size > bounds.gateEvalBudget ||
-        (hasFeedback && stats.historyBytes + signature.length * 2 > bounds.historyBudget)) {
+        (hasFeedback && stats.historyBytes + current.signature.length * 2 > bounds.historyBudget)) {
       status = 'budget';
       break;
     }
     if (hasFeedback) {
-      seen.set(signature, stats.rounds);
-      stats.historyBytes += signature.length * 2;
+      if (seen) {
+        seen.set(current.signature, stats.rounds);
+      } else {
+        shortHistory ??= [];
+        shortHistory.push(current);
+        if (shortHistory.length === SHORT_HISTORY_LIMIT) {
+          seen = new Map();
+          for (let i = 0; i < shortHistory.length; i += 1) seen.set(shortHistory[i].signature, i);
+          shortHistory = null;
+        }
+      }
+      stats.historyBytes += current.signature.length * 2;
     }
 
     const changed = [];
@@ -1360,7 +1492,8 @@ export function evaluateDynamic(state, previous, limits, options) {
     if (status !== 'stable' || failure || cycle || tracing || pending.size !== 0) {
       return sealEvaluation(result);
     }
-    return sealStableEvaluationResult(result, hasCustom);
+    // Do not intern tables exposed to a display observer before sealing.
+    return sealStableEvaluationResult(result, hasCustom, sampler ? null : compiled, fixedBindings);
   }
   return result;
 }
