@@ -17,6 +17,30 @@ import {
   reconcileClockRuntime
 } from './clock.js';
 
+import {
+  clone,
+  ownSnapshot,
+  exportDisplays
+} from './resident-snapshot.js';
+import {
+  oscillatingFeedbackFromMap,
+  compactFailure,
+  mergeEvalProfileNode,
+  freezeEvalProfile
+} from './resident-diagnostics.js';
+import {
+  hashInt32,
+  hashWordSlice,
+  createWorkFrame,
+  ensureFrameCapacities,
+  ensureMultiChangeCap,
+  ensureCustomOutCap,
+  ensureHist32Cap,
+  rebuildHt32,
+  ensureMultiHistCap,
+  rebuildHtMulti
+} from './resident-work-frame.js';
+
 const EMPTY_OBJECT = sealEvaluation({});
 const EMPTY_ARRAY = sealEvaluation([]);
 const ZERO_EVAL_PROFILE = freezeTrustedNode({ gateEvals: 0, timeMs: 0, transitions: 0 });
@@ -49,11 +73,6 @@ export function getLiveLayerReader(evaluation) {
   return (evaluation && typeof evaluation === 'object') ? evaluation[LIVE_LAYER_READER_SYM] : undefined;
 }
 
-function clone(value) {
-  if (typeof structuredClone === 'function') return structuredClone(value);
-  return JSON.parse(JSON.stringify(value));
-}
-
 function decodeRomHex(hex) {
   const bytes = new Uint8Array(256);
   for (let addr = 0; addr < 256; addr += 1) {
@@ -71,306 +90,6 @@ function normalizeLimits(limits) {
     }
   }
   return bounds;
-}
-
-// Diagnostic-only Kosaraju SCC on active feedback nets (exact match with dynamic.js).
-function oscillatingFeedbackFromMap(built, lastChangedRound, startRound) {
-  const adjacency = new Map();
-  const reverse = new Map();
-  const activeNets = [];
-  function node(id) {
-    if (!adjacency.has(id)) {
-      adjacency.set(id, new Set());
-      reverse.set(id, new Set());
-    }
-  }
-  for (const net of built.nets) {
-    const driver = net.driverPins[0];
-    if (!driver || !(lastChangedRound.get(driver.componentId + ':' + driver.pinId) > startRound)) continue;
-    const from = driver.componentId;
-    node(from);
-    const targets = net.pins.filter(pin => pin.dir === 'in').map(pin => pin.componentId);
-    for (const to of targets) {
-      node(to);
-      adjacency.get(from).add(to);
-      reverse.get(to).add(from);
-    }
-    activeNets.push({ id: net.id, from, targets });
-  }
-  const seen = new Set();
-  const order = [];
-  for (const root of adjacency.keys()) {
-    if (seen.has(root)) continue;
-    seen.add(root);
-    const stack = [{ id: root, next: adjacency.get(root).values() }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      const next = top.next.next();
-      if (next.done) {
-        order.push(top.id);
-        stack.pop();
-      } else if (!seen.has(next.value)) {
-        seen.add(next.value);
-        stack.push({ id: next.value, next: adjacency.get(next.value).values() });
-      }
-    }
-  }
-  const groups = new Map();
-  const cyclic = new Set();
-  const componentIds = [];
-  for (let i = order.length - 1; i >= 0; i -= 1) {
-    const root = order[i];
-    if (groups.has(root)) continue;
-    const members = [];
-    const stack = [root];
-    groups.set(root, root);
-    while (stack.length) {
-      const id = stack.pop();
-      members.push(id);
-      for (const predecessor of reverse.get(id)) {
-        if (!groups.has(predecessor)) {
-          groups.set(predecessor, root);
-          stack.push(predecessor);
-        }
-      }
-    }
-    if (members.length > 1 || adjacency.get(root).has(root)) {
-      cyclic.add(root);
-      for (const id of members) componentIds.push(id);
-    }
-  }
-  const netIds = activeNets.filter(net => cyclic.has(groups.get(net.from)) &&
-    net.targets.some(to => groups.get(to) === groups.get(net.from))).map(net => net.id);
-  return { componentIds: componentIds.sort(), netIds: netIds.sort() };
-}
-
-function compactFailure(result) {
-  if (!result) return null;
-  if (result.ok === true && (result.status === 'oscillating' || result.status === 'budget')) {
-    return { ...result };
-  }
-  const compact = {
-    status: result.status,
-    reason: result.reason,
-    pending: result.pending,
-    stats: result.stats
-  };
-  if (result.failure) compact.failure = result.failure;
-  return compact;
-}
-
-function mergeEvalProfileNode(target, source) {
-  if (!target) return source;
-  const gateEvals = target.gateEvals + source.gateEvals;
-  const timeMs = target.timeMs + source.timeMs;
-  const transitions = target.transitions + source.transitions;
-  const tChildren = target.children;
-  const sChildren = source.children;
-  if (!tChildren && !sChildren) return { gateEvals, timeMs, transitions };
-  const children = {};
-  if (tChildren) {
-    for (const id of Object.keys(tChildren)) children[id] = tChildren[id];
-  }
-  if (sChildren) {
-    for (const id of Object.keys(sChildren)) {
-      children[id] = mergeEvalProfileNode(children[id], sChildren[id]);
-    }
-  }
-  return { gateEvals, timeMs, transitions, children };
-}
-
-function freezeEvalProfile(node) {
-  if (!node || isSealedEvaluation(node)) return node;
-  if (node.children) {
-    for (const id of Object.keys(node.children)) {
-      freezeEvalProfile(node.children[id]);
-    }
-    freezeTrustedNode(node.children);
-  }
-  return freezeTrustedNode(node);
-}
-
-function hashInt32(x) {
-  let h = (x | 0) ^ ((x >>> 16) | 0);
-  h = Math.imul(h, 0x45d9f3b);
-  h = h ^ (h >>> 16);
-  return h >>> 0;
-}
-
-function hashWordSlice(words, start, len, pWords, pendingWords) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < pWords; i += 1) {
-    h ^= pendingWords[i];
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  for (let i = 0; i < len; i += 1) {
-    h ^= words[start + i];
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
-
-function createWorkFrame(maxGates, maxPins) {
-  const gCap = Math.max(32, maxGates);
-  const pCap = Math.max(32, maxPins);
-  const pWordsCap = (gCap + 31) >>> 5;
-  return {
-    pendingWords: new Uint32Array(pWordsCap),
-    frontier: new Int32Array(gCap),
-    // Basic gate staged changes
-    chgGateIdx: new Int32Array(gCap),
-    chgGateVal: new Uint8Array(gCap),
-    // Multi-output (ROM / KEYBOARD8) staged changes
-    chgMultiPin: new Int32Array(Math.max(32, pCap)),
-    chgMultiVal: new Uint8Array(Math.max(32, pCap)),
-    chgMultiBit: new Int32Array(Math.max(32, pCap)),
-    // Custom output port staged changes
-    chgCustomOutPin: new Int32Array(Math.max(64, pCap)),
-    chgCustomOutVal: new Uint8Array(Math.max(64, pCap)),
-    chgCustomOutBit: new Int32Array(Math.max(64, pCap)),
-    // Feedback lastChangedRound
-    lcRound: new Int32Array(pCap),
-    lcPins: new Int32Array(pCap),
-    // Mode 1 (<= 32-bit) feedback history
-    hist32: new Int32Array(64),
-    ht32Cap: 128,
-    ht32Mask: 127,
-    ht32Keys: new Int32Array(128),
-    ht32Vals: new Int32Array(128),
-    ht32Stamp: new Uint32Array(128),
-    ht32Epoch: 1,
-    // Mode 2 (> 32-bit) feedback history
-    histSlab: new Uint32Array(4096),
-    histPrefix0: new Uint32Array(64),
-    histPrefix1: new Uint32Array(64),
-    histHash: new Uint32Array(64),
-    htMultiCap: 128,
-    htMultiMask: 127,
-    htMultiHash: new Uint32Array(128),
-    htMultiRound: new Int32Array(128),
-    htMultiStamp: new Uint32Array(128),
-    htMultiEpoch: 1
-  };
-}
-
-function ensureFrameCapacities(frame, gateCount, pinCount) {
-  const pWords = (gateCount + 31) >>> 5;
-  if (frame.pendingWords.length < pWords) {
-    frame.pendingWords = new Uint32Array(pWords);
-  }
-  if (frame.frontier.length < gateCount) {
-    const cap = Math.max(gateCount, frame.frontier.length * 2);
-    frame.frontier = new Int32Array(cap);
-    frame.chgGateIdx = new Int32Array(cap);
-    frame.chgGateVal = new Uint8Array(cap);
-  }
-  if (frame.lcRound.length < pinCount) {
-    const cap = Math.max(pinCount, frame.lcRound.length * 2);
-    frame.lcRound = new Int32Array(cap);
-    frame.lcPins = new Int32Array(cap);
-  }
-}
-
-function ensureMultiChangeCap(frame, needed) {
-  if (needed <= frame.chgMultiPin.length) return;
-  const cap = Math.max(needed, frame.chgMultiPin.length * 2);
-  const p = new Int32Array(cap);
-  p.set(frame.chgMultiPin);
-  frame.chgMultiPin = p;
-  const v = new Uint8Array(cap);
-  v.set(frame.chgMultiVal);
-  frame.chgMultiVal = v;
-  const b = new Int32Array(cap);
-  b.set(frame.chgMultiBit);
-  frame.chgMultiBit = b;
-}
-
-function ensureCustomOutCap(frame, needed) {
-  if (needed <= frame.chgCustomOutPin.length) return;
-  const cap = Math.max(needed, frame.chgCustomOutPin.length * 2);
-  const p = new Int32Array(cap);
-  p.set(frame.chgCustomOutPin);
-  frame.chgCustomOutPin = p;
-  const v = new Uint8Array(cap);
-  v.set(frame.chgCustomOutVal);
-  frame.chgCustomOutVal = v;
-  const b = new Int32Array(cap);
-  b.set(frame.chgCustomOutBit);
-  frame.chgCustomOutBit = b;
-}
-
-function ensureHist32Cap(frame, round) {
-  if (round < frame.hist32.length) return;
-  const next = new Int32Array(Math.max(round + 1, frame.hist32.length * 2));
-  next.set(frame.hist32);
-  frame.hist32 = next;
-}
-
-function rebuildHt32(frame, count, newCap) {
-  frame.ht32Cap = newCap;
-  frame.ht32Mask = newCap - 1;
-  frame.ht32Keys = new Int32Array(newCap);
-  frame.ht32Vals = new Int32Array(newCap);
-  frame.ht32Stamp = new Uint32Array(newCap);
-  frame.ht32Epoch = 1;
-  const mask = frame.ht32Mask;
-  const keys = frame.ht32Keys;
-  const vals = frame.ht32Vals;
-  const stamp = frame.ht32Stamp;
-  const hist = frame.hist32;
-  for (let r = 0; r < count; r += 1) {
-    const k = hist[r];
-    let slot = hashInt32(k) & mask;
-    while (stamp[slot] === 1) slot = (slot + 1) & mask;
-    stamp[slot] = 1;
-    keys[slot] = k;
-    vals[slot] = r;
-  }
-}
-
-function ensureMultiHistCap(frame, round, wCount) {
-  if (round >= frame.histPrefix0.length) {
-    const nextCap = Math.max(round + 1, frame.histPrefix0.length * 2);
-    const p0 = new Uint32Array(nextCap);
-    p0.set(frame.histPrefix0);
-    frame.histPrefix0 = p0;
-    const p1 = new Uint32Array(nextCap);
-    p1.set(frame.histPrefix1);
-    frame.histPrefix1 = p1;
-    const hh = new Uint32Array(nextCap);
-    hh.set(frame.histHash);
-    frame.histHash = hh;
-  }
-  const neededWords = (round + 1) * wCount;
-  if (neededWords > frame.histSlab.length) {
-    let nextLen = frame.histSlab.length;
-    while (nextLen < neededWords) nextLen *= 2;
-    const next = new Uint32Array(nextLen);
-    next.set(frame.histSlab);
-    frame.histSlab = next;
-  }
-}
-
-function rebuildHtMulti(frame, count, newCap) {
-  frame.htMultiCap = newCap;
-  frame.htMultiMask = newCap - 1;
-  frame.htMultiHash = new Uint32Array(newCap);
-  frame.htMultiRound = new Int32Array(newCap);
-  frame.htMultiStamp = new Uint32Array(newCap);
-  frame.htMultiEpoch = 1;
-  const mask = frame.htMultiMask;
-  const hashes = frame.htMultiHash;
-  const rounds = frame.htMultiRound;
-  const stamp = frame.htMultiStamp;
-  const histHash = frame.histHash;
-  for (let r = 0; r < count; r += 1) {
-    const h = histHash[r];
-    let slot = h & mask;
-    while (stamp[slot] === 1) slot = (slot + 1) & mask;
-    stamp[slot] = 1;
-    hashes[slot] = h;
-    rounds[slot] = r;
-  }
 }
 
 function activeMatrixRow(pinValues, pinBase, flat, dispId) {
@@ -848,7 +567,7 @@ export function createResidentRuntime(state, options) {
   let lastEvalProfile = undefined;
 
   // --- Load an existing L2 evaluation tree into the Arena ---
-  function loadInstanceFromEvaluation(instIdx, ev, circuitState, forceColdIfUnusable) {
+  function loadInstanceFromEvaluation(instIdx, ev, circuitState, forceColdIfUnusable, defaults = new Map()) {
     const flat = instFlatList[instIdx];
     if (!flat) return;
     const pinBase = instPinBase[instIdx];
@@ -1035,9 +754,13 @@ export function createResidentRuntime(state, options) {
         }
       }
 
-      const childEval = inherited ? inheritedEntry.evaluation : (childDef ? childDef.initialEvaluation : null);
+      let childEval = inherited ? inheritedEntry.evaluation : (childDef ? childDef.initialEvaluation : null);
       if (instFlatList[childInst]) {
-        loadInstanceFromEvaluation(childInst, childEval, childDef.circuit, true);
+        if (!inherited && childEval && !isSealedEvaluation(childEval)) {
+          if (!defaults.has(childEval)) defaults.set(childEval, ownSnapshot(childEval));
+          childEval = defaults.get(childEval);
+        }
+        loadInstanceFromEvaluation(childInst, childEval, childDef.circuit, true, defaults);
         // Sync child output port values to parent's pinValues if parent wasn't usable (cold init)
         // or verify outPort bits in stateWords.
         const childFlat = instFlatList[childInst];
@@ -1275,38 +998,11 @@ export function createResidentRuntime(state, options) {
     return sig;
   }
 
-  // --- Materialize a single instance (recursively) into standard L2 evaluation ---
-  function materializeInstance(instIdx, seal, shareStatic, overrideInfo) {
-    const flat = instFlatList[instIdx];
-    const compiled = flat.compiled;
-    const isStableOverride = !overrideInfo;
-
-    if (isStableOverride && instInheritedVersion[instIdx] === instVersion[instIdx] && instInheritedEval[instIdx]) {
-      const inherited = instInheritedEval[instIdx];
-      if (seal && shareStatic && isSealedEvaluation(inherited)) {
-        return inherited;
-      }
-      if (!seal) {
-        return clone(inherited);
-      }
-      if (shareStatic) {
-        return sealEvaluation(clone(inherited));
-      }
-    }
-
-    if (isStableOverride && seal && shareStatic) {
-      if (!matCache) {
-        matCache = new Array(instCount).fill(null);
-        matVersion = new Uint32Array(instCount);
-      }
-      if (matVersion[instIdx] === instVersion[instIdx] && matCache[instIdx]) {
-        return matCache[instIdx];
-      }
-    }
-
+  // Allocate the final result directly. Each caller owns its cache and optional fields.
+  function readLayerFields(instIdx, flat, seal, shareStatic, statusStr, pendingArr) {
     const pinBase = instPinBase[instIdx];
     const netBase = instNetBase[instIdx];
-    const childBase = instChildBase[instIdx];
+    const compiled = flat.compiled;
 
     let componentOutput;
     if (seal && flat.outCount === 0) {
@@ -1359,12 +1055,7 @@ export function createResidentRuntime(state, options) {
       hasFeedback: flat.hasFeedback
     };
 
-    const statusStr = overrideInfo ? overrideInfo.status : 'stable';
-    const pendingArr = overrideInfo
-      ? overrideInfo.pending
-      : (seal ? EMPTY_ARRAY : []);
-
-    const result = {
+    return {
       ok: true,
       status: statusStr,
       componentOutput,
@@ -1377,14 +1068,9 @@ export function createResidentRuntime(state, options) {
       pending: pendingArr,
       stats
     };
+  }
 
-    if (overrideInfo && overrideInfo.evalProfile) {
-      result.evalProfile = overrideInfo.evalProfile;
-    } else if (instEvalProfile.size > 0) {
-      const ep = instEvalProfile.get(instIdx);
-      if (ep) result.evalProfile = ep;
-    }
-
+  function copyLayerDevices(result, flat, instIdx) {
     if (flat.deviceCount > 0) {
       const devs = instDevices.get(instIdx);
       const copy = {};
@@ -1397,6 +1083,64 @@ export function createResidentRuntime(state, options) {
       }
       result.devices = copy;
     }
+  }
+
+  function sealLayerFields(result) {
+    freezeTrustedNode(result.componentOutput);
+    freezeTrustedNode(result.pinValue);
+    freezeTrustedNode(result.netValue);
+    freezeTrustedNode(result.lampOn);
+    freezeTrustedNode(result.stats);
+    freezeTrustedNode(result.componentTypes);
+    freezeTrustedNode(result.inputDrivers);
+    freezeTrustedNode(result.inputConnections);
+    freezeTrustedNode(result.pending);
+    if (result.evalProfile) freezeEvalProfile(result.evalProfile);
+    if (result.devices) sealEvaluation(result.devices);
+    if (result.displays) sealEvaluation(result.displays);
+  }
+
+  // --- Materialize a single instance (recursively) into standard L2 evaluation ---
+  function materializeInstance(instIdx, seal, shareStatic, overrideInfo) {
+    const flat = instFlatList[instIdx];
+    const isStableOverride = !overrideInfo;
+
+    if (isStableOverride && instInheritedVersion[instIdx] === instVersion[instIdx] && instInheritedEval[instIdx]) {
+      const inherited = instInheritedEval[instIdx];
+      if (seal && shareStatic && isSealedEvaluation(inherited)) {
+        return inherited;
+      }
+      if (!seal) {
+        return clone(inherited);
+      }
+      if (shareStatic) {
+        return sealEvaluation(clone(inherited));
+      }
+    }
+
+    if (isStableOverride && seal && shareStatic) {
+      if (!matCache) {
+        matCache = new Array(instCount).fill(null);
+        matVersion = new Uint32Array(instCount);
+      }
+      if (matVersion[instIdx] === instVersion[instIdx] && matCache[instIdx]) {
+        return matCache[instIdx];
+      }
+    }
+
+    const childBase = instChildBase[instIdx];
+    const statusStr = overrideInfo ? overrideInfo.status : 'stable';
+    const pendingArr = overrideInfo ? overrideInfo.pending : (seal ? EMPTY_ARRAY : []);
+    const result = readLayerFields(instIdx, flat, seal, shareStatic, statusStr, pendingArr);
+
+    if (overrideInfo && overrideInfo.evalProfile) {
+      result.evalProfile = overrideInfo.evalProfile;
+    } else if (instEvalProfile.size > 0) {
+      const ep = instEvalProfile.get(instIdx);
+      if (ep) result.evalProfile = ep;
+    }
+
+    copyLayerDevices(result, flat, instIdx);
 
     if (flat.customCount > 0) {
       const internal = {};
@@ -1417,15 +1161,7 @@ export function createResidentRuntime(state, options) {
     }
 
     if (flat.displayCount > 0) {
-      const disps = instDisplays.get(instIdx);
-      const copy = Object.create(null);
-      if (disps) {
-        for (let i = 0; i < flat.displayCount; i += 1) {
-          const id = flat.displayIds[i];
-          if (disps[id]) copy[id] = disps[id];
-        }
-      }
-      result.displays = copy;
+      result.displays = exportDisplays(flat, instDisplays.get(instIdx), seal);
     }
 
     if (overrideInfo) {
@@ -1439,18 +1175,7 @@ export function createResidentRuntime(state, options) {
       if (statusStr !== 'stable' || (overrideInfo && (overrideInfo.failure || overrideInfo.cycle || overrideInfo.trace || pendingArr.length > 0))) {
         return sealEvaluation(result);
       }
-      freezeTrustedNode(result.componentOutput);
-      freezeTrustedNode(result.pinValue);
-      freezeTrustedNode(result.netValue);
-      freezeTrustedNode(result.lampOn);
-      freezeTrustedNode(result.stats);
-      freezeTrustedNode(result.componentTypes);
-      freezeTrustedNode(result.inputDrivers);
-      freezeTrustedNode(result.inputConnections);
-      freezeTrustedNode(result.pending);
-      if (result.evalProfile) freezeEvalProfile(result.evalProfile);
-      if (result.devices) sealEvaluation(result.devices);
-      if (result.displays) sealEvaluation(result.displays);
+      sealLayerFields(result);
       if (result.internal) freezeTrustedNode(result.internal);
       freezeTrustedNode(result);
       if (isStableOverride && shareStatic) {
@@ -1672,7 +1397,7 @@ export function createResidentRuntime(state, options) {
       if (!sameCtrl) {
         if (recordingTrail) auxTrail.push({ kind: 'ctrl', instIdx, prev: prevCtrl });
         if (controlState === undefined) instControlState.delete(instIdx);
-        else instControlState.set(instIdx, controlState);
+        else instControlState.set(instIdx, ownSnapshot(controlState));
         // Diff local sources under effectiveCircuit against Arena pinValues and schedule downstream gates.
         for (let s = 0; s < flat.sourceCount; s += 1) {
           const kind = flat.sourceKind[s];
@@ -3001,7 +2726,7 @@ export function createResidentRuntime(state, options) {
     lastCycle = status === STATUS_STABLE ? null : scratchCycle;
     lastOscillation = status === STATUS_OSCILLATING ? scratchOscillation : null;
     lastFailure = status === STATUS_STABLE ? null : scratchFailure;
-    lastDiagnosticEval = status === STATUS_STABLE ? null : scratchDiagEval;
+    lastDiagnosticEval = status === STATUS_STABLE ? null : ownSnapshot(scratchDiagEval);
     lastTrace = tracing ? scratchTrace : undefined;
     lastEvalProfile = profiling ? scratchProfile : undefined;
 
@@ -3065,97 +2790,15 @@ export function createResidentRuntime(state, options) {
       }
     }
 
-    const compiled = flat.compiled;
-    const pinBase = instPinBase[instIdx];
-    const netBase = instNetBase[instIdx];
-
-    let componentOutput;
-    if (seal && flat.outCount === 0) {
-      componentOutput = EMPTY_OBJECT;
-    } else {
-      componentOutput = {};
-      const outIds = flat.outIds;
-      const outPinIdx = flat.outPinIdx;
-      for (let i = 0; i < flat.outCount; i += 1) {
-        componentOutput[outIds[i]] = pinValues[pinBase + outPinIdx[i]];
-      }
-    }
-
-    const pinValue = {};
-    const pinKeys = flat.pinKeys;
-    for (let i = 0; i < flat.pinCount; i += 1) {
-      pinValue[pinKeys[i]] = pinValues[pinBase + i];
-    }
-
-    const netValue = {};
-    const netIds = flat.netIds;
-    for (let i = 0; i < flat.netCount; i += 1) {
-      netValue[netIds[i]] = netValues[netBase + i];
-    }
-
-    let lampOn;
-    if (seal && flat.lampCount === 0) {
-      lampOn = EMPTY_OBJECT;
-    } else {
-      lampOn = {};
-      const lampIds = flat.lampIds;
-      const lampInPin = flat.lampInPin;
-      for (let i = 0; i < flat.lampCount; i += 1) {
-        lampOn[lampIds[i]] = pinValues[pinBase + lampInPin[i]] === 1;
-      }
-    }
-
-    const stBase = instIdx * 6;
-    const stats = {
-      rounds: instStats[stBase],
-      gateEvals: instStats[stBase + 1],
-      events: instStats[stBase + 2],
-      outputChanges: instStats[stBase + 3],
-      peakPending: instStats[stBase + 4],
-      historyBytes: instStats[stBase + 5],
-      hasFeedback: flat.hasFeedback
-    };
-
-    const result = {
-      ok: true,
-      status: 'stable',
-      componentOutput,
-      componentTypes: shareStatic ? compiled.staticComponentTypes : { ...compiled.staticComponentTypes },
-      pinValue,
-      netValue,
-      lampOn,
-      inputDrivers: shareStatic ? compiled.staticInputDrivers : { ...compiled.staticInputDrivers },
-      inputConnections: shareStatic ? compiled.staticInputConnections : { ...compiled.staticInputConnections },
-      pending: seal ? EMPTY_ARRAY : [],
-      stats
-    };
+    const result = readLayerFields(instIdx, flat, seal, shareStatic, 'stable', seal ? EMPTY_ARRAY : []);
 
     if (ep) result.evalProfile = ep;
     if (instIdx === 0 && lastTrace) result.trace = lastTrace;
 
-    if (flat.deviceCount > 0) {
-      const devs = instDevices.get(instIdx);
-      const copy = {};
-      for (let i = 0; i < flat.deviceCount; i += 1) {
-        const id = flat.deviceIds[i];
-        const d = devs[id];
-        copy[id] = flat.deviceIsKeyboard[i]
-          ? { queue: d.queue.slice(), prevAck: d.prevAck }
-          : { mask: d.mask };
-      }
-      result.devices = copy;
-    }
+    copyLayerDevices(result, flat, instIdx);
 
     if (flat.displayCount > 0) {
-      const disps = instDisplays.get(instIdx);
-      const copy = Object.create(null);
-      if (disps) {
-        for (let i = 0; i < flat.displayCount; i += 1) {
-          const id = flat.displayIds[i];
-          if (disps[id]) copy[id] = disps[id];
-        }
-      }
-      result.displays = copy;
+      result.displays = exportDisplays(flat, instDisplays.get(instIdx), seal);
     }
 
     if (instIdx === 0 && !lastDiagnosticEval) {
@@ -3172,18 +2815,7 @@ export function createResidentRuntime(state, options) {
     }
 
     if (seal) {
-      freezeTrustedNode(result.componentOutput);
-      freezeTrustedNode(result.pinValue);
-      freezeTrustedNode(result.netValue);
-      freezeTrustedNode(result.lampOn);
-      freezeTrustedNode(result.stats);
-      freezeTrustedNode(result.componentTypes);
-      freezeTrustedNode(result.inputDrivers);
-      freezeTrustedNode(result.inputConnections);
-      freezeTrustedNode(result.pending);
-      if (result.evalProfile) freezeEvalProfile(result.evalProfile);
-      if (result.devices) sealEvaluation(result.devices);
-      if (result.displays) sealEvaluation(result.displays);
+      sealLayerFields(result);
       freezeTrustedNode(result);
       if (shareStatic && !ep && !lastTrace) {
         layerViewCache[instIdx] = result;
@@ -3195,8 +2827,9 @@ export function createResidentRuntime(state, options) {
 
   function readLayerView(path, viewOpts) {
     const p = Array.isArray(path) ? path : EMPTY_ARRAY;
+    const vOpts = viewOpts || {};
+    const seal = vOpts.sealResult !== undefined ? vOpts.sealResult === true : sealResultDefault;
     if (lastDiagnosticEval) {
-      if (p.length === 0) return lastDiagnosticEval;
       let cur = lastDiagnosticEval;
       for (let i = 0; i < p.length; i += 1) {
         const id = p[i];
@@ -3207,12 +2840,10 @@ export function createResidentRuntime(state, options) {
         }
         if (!cur) return null;
       }
-      return cur;
+      return seal ? cur : clone(cur);
     }
     const instIdx = resolveInstancePath(p);
     if (instIdx < 0) return null;
-    const vOpts = viewOpts || {};
-    const seal = vOpts.sealResult !== undefined ? vOpts.sealResult === true : sealResultDefault;
     const shareStatic = vOpts.shareStaticTables !== undefined ? vOpts.shareStaticTables === true : shareStaticTables;
     return readLayerViewAt(instIdx, seal, shareStatic);
   }
@@ -3340,7 +2971,7 @@ export function createResidentRuntime(state, options) {
     lastCycle = status === STATUS_STABLE ? null : scratchCycle;
     lastOscillation = status === STATUS_OSCILLATING ? scratchOscillation : null;
     lastFailure = status === STATUS_STABLE ? null : scratchFailure;
-    lastDiagnosticEval = status === STATUS_STABLE ? null : scratchDiagEval;
+    lastDiagnosticEval = status === STATUS_STABLE ? null : ownSnapshot(scratchDiagEval);
     lastTrace = undefined;
     lastEvalProfile = profiling ? scratchProfile : undefined;
     if (status === STATUS_STABLE && scratchDisplaySampler) {
@@ -3588,12 +3219,13 @@ export function createResidentRuntime(state, options) {
 
   // Initial population of the Arena.
   if (opts.initialEvaluation) {
-    loadInstanceFromEvaluation(0, opts.initialEvaluation, state, false);
+    const initial = ownSnapshot(opts.initialEvaluation);
+    loadInstanceFromEvaluation(0, initial, state, false);
     rootInitialized = true;
-    lastStatus = opts.initialEvaluation.status === 'oscillating'
+    lastStatus = initial.status === 'oscillating'
       ? STATUS_OSCILLATING
-      : (opts.initialEvaluation.status === 'budget' ? STATUS_BUDGET : STATUS_STABLE);
-    lastDiagnosticEval = lastStatus === STATUS_STABLE ? null : opts.initialEvaluation;
+      : (initial.status === 'budget' ? STATUS_BUDGET : STATUS_STABLE);
+    lastDiagnosticEval = lastStatus === STATUS_STABLE ? null : initial;
   } else {
     initializeColdArena(state);
   }
@@ -3638,9 +3270,9 @@ export function createResidentRuntime(state, options) {
       return packTopCustomEntry(customId);
     },
     materializeEvaluation(matOpts) {
-      if (lastDiagnosticEval) return lastDiagnosticEval;
       const mOpts = matOpts || {};
       const seal = mOpts.sealResult !== undefined ? mOpts.sealResult === true : sealResultDefault;
+      if (lastDiagnosticEval) return seal ? lastDiagnosticEval : clone(lastDiagnosticEval);
       const shareStatic = mOpts.shareStaticTables !== undefined ? mOpts.shareStaticTables === true : shareStaticTables;
       if (lastEvalProfile || lastTrace) {
         return materializeInstance(0, seal, shareStatic, {
@@ -3670,6 +3302,7 @@ export function createResidentRuntime(state, options) {
         currentState = target;
         return;
       }
+      evaluation = ownSnapshot(evaluation);
       loadInstanceFromEvaluation(0, evaluation, target, false);
       currentState = target;
       rootInitialized = true;

@@ -6,9 +6,9 @@ import {
   boundsOverlap,
   plugMatingPointKeys,
   componentBounds,
+  componentPinPoints,
   componentPins,
-  wireObstructsBounds,
-  pinWorld
+  wireObstructsBounds
 } from './geometry.js';
 import {
   bandCellRect,
@@ -107,10 +107,12 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
     rotation: rotation || 0,
     ...(type === 'CUSTOM' ? { definitionId } : {})
   };
-  const probePins = componentPins(probe, definitionOptions.definitions);
-  if (!probePins) {
+  const probePoints = componentPinPoints(probe, definitionOptions.definitions);
+  if (!probePoints) {
     return reject(REASONS.ILLEGAL_GEOMETRY);
   }
+  const probePins = probePoints.pins;
+  const probeWorlds = probePoints.points;
   const probeBounds = componentBounds(probe, definitionOptions.definitions);
   const probeSocket = probe.type === PLUG4_TYPE
     ? plugSocketInfo(probe, definitionOptions.definitions)
@@ -136,8 +138,9 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
             return reject(REASONS.WIRE_OCCUPANCY_CONFLICT);
           }
         }
-        for (const probePin of probePins) {
-          const world = pinWorld(probe, probePin.id, definitionOptions.definitions);
+        for (let pi = 0; pi < probePins.length; pi += 1) {
+          const probePin = probePins[pi];
+          const world = probeWorlds[pi];
           for (const cell of cells) {
             if (!pointInClosedRect(world, bandCellRect(cell))) continue;
             if (allowedCells.has(cell.key) &&
@@ -170,18 +173,24 @@ function placementCheck(state, type, cx, cy, rotation, ignoreId, definitionId, d
       continue;
     }
     const component = state.components[id];
-    const defs = componentPins(component, definitionOptions.definitions) || [];
-    const matedPoints = plugMatingPointKeys(probe, component, definitionOptions.definitions);
-    for (const def of defs) {
-      const world = pinWorld(component, def.id, definitionOptions.definitions);
-      for (const probePin of probePins) {
-        const probeWorld = pinWorld(probe, probePin.id, definitionOptions.definitions);
-        if (world.x === probeWorld.x && world.y === probeWorld.y) {
-          if (matedPoints && matedPoints.has(probeWorld.x + ',' + probeWorld.y)) {
-            continue;
-          }
-          return reject(REASONS.PIN_COINCIDENT);
+    const otherPoints = componentPinPoints(component, definitionOptions.definitions);
+    if (!otherPoints) continue;
+    const otherWorlds = otherPoints.points;
+    let matedPoints = null;
+    let matedChecked = false;
+    for (let i = 0; i < otherWorlds.length; i += 1) {
+      const world = otherWorlds[i];
+      for (let j = 0; j < probeWorlds.length; j += 1) {
+        const probeWorld = probeWorlds[j];
+        if (world.x !== probeWorld.x || world.y !== probeWorld.y) continue;
+        if (!matedChecked) {
+          matedChecked = true;
+          matedPoints = plugMatingPointKeys(probe, component, definitionOptions.definitions);
         }
+        if (matedPoints && matedPoints.has(probeWorld.x + ',' + probeWorld.y)) {
+          continue;
+        }
+        return reject(REASONS.PIN_COINCIDENT);
       }
     }
   }

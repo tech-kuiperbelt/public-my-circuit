@@ -3,8 +3,8 @@ import {
   PLUG4_BUS_PIN_ID,
   PLUG4_TYPE,
   componentPins,
-  isPassivePin,
-  plugMatingPairs
+  directPlugMateings,
+  isPassivePin
 } from './geometry.js';
 import { plugLaneReversed, wireWidth } from './band.js';
 
@@ -321,36 +321,29 @@ function buildLaneNets(state, definitions, includeBarePins, insertedPlugIds) {
     }
   }
   const directPinRecords = [];
-  for (const componentId of componentIds) {
-    const plug = state.components[componentId];
-    if (!plug || plug.type !== PLUG4_TYPE) continue;
-    for (const otherId of componentIds) {
-      if (otherId === componentId) continue;
-      const other = state.components[otherId];
-      if (!other) continue;
-      const pairs = plugMatingPairs(plug, other, definitions);
-      if (pairs.length !== 4) continue;
-      // Supply the main canvas from the same match that establishes connectivity.
-      insertedPlugIds?.add(componentId);
-      const otherPins = componentPins(other, definitions) || [];
-      for (const pair of pairs) {
-        const lane = Number(pair.plugPinId.slice(3));
-        if (!Number.isInteger(lane) || lane < 0 || lane >= 4) continue;
-        const node = plugNodeKey(componentId, lane);
-        const key = otherId + ':' + pair.otherPinId;
-        for (const wireNode of pinWireNodeKeys.get(key) || []) {
-          dsu.unionNodes(node, wireNode);
-        }
-        const pin = otherPins.find(candidate => candidate.id === pair.otherPinId);
-        if (pin) {
-          directPinRecords.push({
-            plugId: componentId,
-            lane,
-            otherId,
-            pinId: pair.otherPinId,
-            dir: pin.dir
-          });
-        }
+  for (const mating of directPlugMateings(state, definitions)) {
+    const { plugId: componentId, otherId, pairs } = mating;
+    // Supply the main canvas from the same match that establishes connectivity.
+    insertedPlugIds?.add(componentId);
+    const other = state.components[otherId];
+    const otherPins = other ? (componentPins(other, definitions) || []) : [];
+    for (const pair of pairs) {
+      const lane = Number(pair.plugPinId.slice(3));
+      if (!Number.isInteger(lane) || lane < 0 || lane >= 4) continue;
+      const node = plugNodeKey(componentId, lane);
+      const key = otherId + ':' + pair.otherPinId;
+      for (const wireNode of pinWireNodeKeys.get(key) || []) {
+        dsu.unionNodes(node, wireNode);
+      }
+      const pin = otherPins.find(candidate => candidate.id === pair.otherPinId);
+      if (pin) {
+        directPinRecords.push({
+          plugId: componentId,
+          lane,
+          otherId,
+          pinId: pair.otherPinId,
+          dir: pin.dir
+        });
       }
     }
   }

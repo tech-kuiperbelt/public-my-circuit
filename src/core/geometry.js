@@ -17,6 +17,72 @@ export function isWireGridPoint(point) {
 }
 
 const definitionPinCache = new WeakMap();
+const staticPinEntries = new WeakMap();
+
+function pinEntry(pins) {
+  const byId = new Map();
+  for (let i = 0; i < pins.length; i += 1) {
+    const pin = pins[i];
+    if (!byId.has(pin.id)) byId.set(pin.id, pin);
+  }
+  return { pins, byId };
+}
+
+// 与历史上逐字段比较保持一致：顶层引用缓存，原地改端口字段或重排仍会失效。
+function pinsStale(pins, ports) {
+  if (pins.length !== ports.length) return true;
+  for (let i = 0; i < pins.length; i += 1) {
+    const pin = pins[i];
+    const port = ports[i];
+    if (pin.id !== port.id ||
+        pin.dir !== (port.direction === 'in' ? 'in' : 'out') ||
+        pin.width !== (port.width === 4 ? 4 : undefined) ||
+        pin.side !== (port.side || null) ||
+        pin.offset !== (port.offset || null) ||
+        pin.slot !== (Number.isInteger(port.slot) ? port.slot : null)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function componentPinsEntry(component, definitions) {
+  if (!component) return null;
+  if (component.type !== 'CUSTOM') {
+    const pins = COMPONENT_PINS[component.type];
+    if (!pins) return null;
+    let entry = staticPinEntries.get(pins);
+    if (!entry) {
+      entry = pinEntry(pins);
+      staticPinEntries.set(pins, entry);
+    }
+    return entry;
+  }
+  const definition = getDefinition(definitions, component.definitionId);
+  if (!definition || !Array.isArray(definition.ports)) {
+    return null;
+  }
+  const ports = definition.ports;
+  let entry = definitionPinCache.get(definition);
+  if (entry && !pinsStale(entry.pins, ports)) {
+    return entry;
+  }
+  const pins = Object.freeze(ports.map(function (port) {
+    const pin = {
+      id: port.id,
+      label: port.name || port.id,
+      dir: port.direction === 'in' ? 'in' : 'out',
+      side: port.side || null,
+      slot: Number.isInteger(port.slot) ? port.slot : null,
+      offset: port.offset || null
+    };
+    if (port.width === 4) pin.width = 4;
+    return Object.freeze(pin);
+  }));
+  entry = pinEntry(pins);
+  definitionPinCache.set(definition, entry);
+  return entry;
+}
 
 export function componentDefinition(component, definitions) {
   if (!component || component.type !== 'CUSTOM') {
@@ -98,40 +164,8 @@ export function rotatePointInRect(point, width, height, steps) {
 // 定义驱动管脚：Meta 使用静态表；CUSTOM 从 definition.ports 派生。
 // 本接口只描述逻辑方向与稳定 ID，外部槽位布局由后续 UI 步骤补充。
 export function componentPins(component, definitions) {
-  if (!component || component.type !== 'CUSTOM') {
-    return COMPONENT_PINS[component && component.type] || null;
-  }
-  const definition = getDefinition(definitions, component.definitionId);
-  if (!definition || !Array.isArray(definition.ports)) {
-    return null;
-  }
-  let pins = definitionPinCache.get(definition);
-  const stale = pins && (pins.length !== definition.ports.length ||
-    pins.some(function (pin, index) {
-      const port = definition.ports[index];
-      return pin.id !== port.id ||
-        pin.dir !== (port.direction === 'in' ? 'in' : 'out') ||
-        pin.width !== (port.width === 4 ? 4 : undefined) ||
-        pin.side !== (port.side || null) ||
-        pin.offset !== (port.offset || null) ||
-        pin.slot !== (Number.isInteger(port.slot) ? port.slot : null);
-    }));
-  if (!pins || stale) {
-    pins = Object.freeze(definition.ports.map(function (port) {
-      const pin = {
-        id: port.id,
-        label: port.name || port.id,
-        dir: port.direction === 'in' ? 'in' : 'out',
-        side: port.side || null,
-        slot: Number.isInteger(port.slot) ? port.slot : null,
-        offset: port.offset || null
-      };
-      if (port.width === 4) pin.width = 4;
-      return Object.freeze(pin);
-    }));
-    definitionPinCache.set(definition, pins);
-  }
-  return pins;
+  const entry = componentPinsEntry(component, definitions);
+  return entry ? entry.pins : null;
 }
 
 export const PLUG4_TYPE = 'PLUG4';
@@ -340,17 +374,7 @@ export function boundsOverlap(a, b) {
     a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-// 实例 { type, cx, cy, rotation } 的指定引脚世界坐标。
-// CUSTOM 需要传入 definitions 才能解析动态管脚；Meta 调用保持原签名兼容。
-export function pinWorld(instance, pinId, definitions) {
-  const pins = componentPins(instance, definitions);
-  if (!pins) {
-    throw new Error('unknown component type: ' + instance.type);
-  }
-  const pin = pins.find((p) => p.id === pinId);
-  if (!pin) {
-    throw new Error('unknown pin: ' + instance.type + '.' + pinId);
-  }
+function pinWorldFromPin(instance, pin, definitions) {
   const origin = cellToWorld(instance.cx, instance.cy);
   const size = componentSize(instance, definitions);
   if (instance.type !== 'CUSTOM') {
@@ -370,6 +394,65 @@ export function pinWorld(instance, pinId, definitions) {
   }
   const rotated = rotatePointInRect(base, width, height, instance.rotation || 0);
   return { x: origin.x + rotated.x, y: origin.y + rotated.y };
+}
+
+// 同一元件多个引脚共用一次 size/rotation 解析。
+function pinWorldsForPins(instance, pins, definitions) {
+  const count = pins.length;
+  const worlds = new Array(count);
+  if (count === 0) return worlds;
+  const origin = cellToWorld(instance.cx, instance.cy);
+  const size = componentSize(instance, definitions);
+  const rotation = instance.rotation || 0;
+  if (instance.type !== 'CUSTOM') {
+    const single = size.rows === 1 && size.cols === 1;
+    const width = size.cols * CELL;
+    const height = size.rows * CELL;
+    for (let i = 0; i < count; i += 1) {
+      const pin = pins[i];
+      const offset = single
+        ? rotateOffset(pin.offset, rotation)
+        : rotatePointInRect(pin.offset, width, height, rotation);
+      worlds[i] = { x: origin.x + offset.x, y: origin.y + offset.y };
+    }
+    return worlds;
+  }
+  const width = size.cols * CELL;
+  const height = size.rows * CELL;
+  for (let i = 0; i < count; i += 1) {
+    const pin = pins[i];
+    let base = pin.offset;
+    if (pin.side && Number.isInteger(pin.slot)) {
+      base = slotOffset(size.rows, size.cols, pin.side, pin.slot);
+    }
+    if (!base) {
+      base = { x: 0, y: 0 };
+    }
+    const rotated = rotatePointInRect(base, width, height, rotation);
+    worlds[i] = { x: origin.x + rotated.x, y: origin.y + rotated.y };
+  }
+  return worlds;
+}
+
+// 实例 { type, cx, cy, rotation } 的指定引脚世界坐标。
+// CUSTOM 需要传入 definitions 才能解析动态管脚；Meta 调用保持原签名兼容。
+export function pinWorld(instance, pinId, definitions) {
+  const entry = componentPinsEntry(instance, definitions);
+  if (!entry) {
+    throw new Error('unknown component type: ' + instance.type);
+  }
+  const pin = entry.byId.get(pinId);
+  if (!pin) {
+    throw new Error('unknown pin: ' + instance.type + '.' + pinId);
+  }
+  return pinWorldFromPin(instance, pin, definitions);
+}
+
+// 元件全部引脚定义与一次计算的世界坐标（避免逐脚重查定义）。
+export function componentPinPoints(component, definitions) {
+  const entry = componentPinsEntry(component, definitions);
+  if (!entry) return null;
+  return { pins: entry.pins, points: pinWorldsForPins(component, entry.pins, definitions) };
 }
 
 const PIN_SIDE_ORDER = Object.freeze(['top', 'right', 'bottom', 'left']);
@@ -459,38 +542,55 @@ export function plugMatingPairs(componentA, componentB, definitions) {
     other = componentA;
   }
   if (!plug || !other) return [];
-  const plugPins = componentPins(plug, definitions) || [];
-  const otherPins = (componentPins(other, definitions) || [])
-    .filter(pin => !isPassivePin(pin) && pin.width !== 4);
-  if (otherPins.length < 4) return [];
-  const used = new Set();
+  const plugEntry = componentPinsEntry(plug, definitions);
+  const otherEntry = componentPinsEntry(other, definitions);
+  if (!plugEntry || !otherEntry) return [];
+  const lanePins = new Array(4);
+  for (let lane = 0; lane < 4; lane += 1) {
+    const pin = plugEntry.byId.get('bit' + lane);
+    if (!pin) return [];
+    lanePins[lane] = pin;
+  }
+  const candidates = [];
+  const otherPins = otherEntry.pins;
+  for (let i = 0; i < otherPins.length; i += 1) {
+    const pin = otherPins[i];
+    if (isPassivePin(pin) || pin.width === 4) continue;
+    candidates.push(pin);
+  }
+  if (candidates.length < 4) return [];
+  let laneWorlds;
+  let otherWorlds;
+  try {
+    laneWorlds = pinWorldsForPins(plug, lanePins, definitions);
+    otherWorlds = pinWorldsForPins(other, candidates, definitions);
+  } catch (err) {
+    return [];
+  }
+  const byKey = new Map();
+  for (let i = 0; i < candidates.length; i += 1) {
+    const world = otherWorlds[i];
+    const key = world.x + ',' + world.y;
+    let list = byKey.get(key);
+    if (!list) byKey.set(key, list = []);
+    list.push(i);
+  }
+  const used = new Uint8Array(candidates.length);
   const pairs = [];
   for (let lane = 0; lane < 4; lane += 1) {
-    const plugPin = plugPins.find(pin => pin.id === 'bit' + lane);
-    if (!plugPin) return [];
-    let plugWorld;
-    try {
-      plugWorld = pinWorld(plug, plugPin.id, definitions);
-    } catch (err) {
-      return [];
-    }
-    let matchIndex = -1;
-    for (let i = 0; i < otherPins.length; i += 1) {
-      if (used.has(i)) continue;
-      let world;
-      try {
-        world = pinWorld(other, otherPins[i].id, definitions);
-      } catch (err) {
-        continue;
-      }
-      if (world.x === plugWorld.x && world.y === plugWorld.y) {
-        matchIndex = i;
+    const world = laneWorlds[lane];
+    const list = byKey.get(world.x + ',' + world.y);
+    if (!list) return [];
+    let pick = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      if (!used[list[i]]) {
+        pick = list[i];
         break;
       }
     }
-    if (matchIndex < 0) return [];
-    used.add(matchIndex);
-    pairs.push({ plugPinId: plugPin.id, otherPinId: otherPins[matchIndex].id });
+    if (pick < 0) return [];
+    used[pick] = 1;
+    pairs.push({ plugPinId: lanePins[lane].id, otherPinId: candidates[pick].id });
   }
   return pairs;
 }
@@ -499,10 +599,81 @@ export function plugMatingPointKeys(componentA, componentB, definitions) {
   const pairs = plugMatingPairs(componentA, componentB, definitions);
   if (pairs.length !== 4) return null;
   const plug = componentA && componentA.type === PLUG4_TYPE ? componentA : componentB;
+  const entry = componentPinsEntry(plug, definitions);
   const keys = new Set();
-  for (const pair of pairs) {
-    const world = pinWorld(plug, pair.plugPinId, definitions);
-    keys.add(world.x + ',' + world.y);
+  if (!entry) return keys;
+  const pins = [];
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pin = entry.byId.get(pairs[i].plugPinId);
+    if (pin) pins.push(pin);
+  }
+  const worlds = pinWorldsForPins(plug, pins, definitions);
+  for (let i = 0; i < worlds.length; i += 1) {
+    keys.add(worlds[i].x + ',' + worlds[i].y);
   }
   return keys;
+}
+
+// 状态内所有 PLUG4 与其它元件的直接插接匹配，按元件 id 排序稳定输出。
+// 坐标索引一次构建，避免 PLUG4 × 全部元件 × 引脚 的重复扫描。
+export function directPlugMateings(state, definitions) {
+  if (!state || !state.components) return [];
+  const componentIds = Object.keys(state.components).sort();
+  const plugIds = [];
+  for (let i = 0; i < componentIds.length; i += 1) {
+    const component = state.components[componentIds[i]];
+    if (component && component.type === PLUG4_TYPE) plugIds.push(componentIds[i]);
+  }
+  if (plugIds.length === 0) return [];
+  const coordinateIndex = new Map();
+  for (let i = 0; i < componentIds.length; i += 1) {
+    const id = componentIds[i];
+    const component = state.components[id];
+    if (!component || component.type === PLUG4_TYPE) continue;
+    const entry = componentPinsEntry(component, definitions);
+    if (!entry || entry.pins.length < 4) continue;
+    const eligible = [];
+    for (let p = 0; p < entry.pins.length; p += 1) {
+      const pin = entry.pins[p];
+      if (isPassivePin(pin) || pin.width === 4) continue;
+      eligible.push(pin);
+    }
+    if (eligible.length < 4) continue;
+    const worlds = pinWorldsForPins(component, eligible, definitions);
+    for (let p = 0; p < eligible.length; p += 1) {
+      const key = worlds[p].x + ',' + worlds[p].y;
+      let ids = coordinateIndex.get(key);
+      if (!ids) coordinateIndex.set(key, ids = new Set());
+      ids.add(id);
+    }
+  }
+  const results = [];
+  for (let pi = 0; pi < plugIds.length; pi += 1) {
+    const plugId = plugIds[pi];
+    const plug = state.components[plugId];
+    const entry = componentPinsEntry(plug, definitions);
+    if (!entry) continue;
+    const lanePins = [];
+    for (let lane = 0; lane < 4; lane += 1) {
+      const pin = entry.byId.get('bit' + lane);
+      if (!pin) break;
+      lanePins.push(pin);
+    }
+    if (lanePins.length !== 4) continue;
+    const laneWorlds = pinWorldsForPins(plug, lanePins, definitions);
+    const candidates = new Set();
+    for (let lane = 0; lane < 4; lane += 1) {
+      const ids = coordinateIndex.get(laneWorlds[lane].x + ',' + laneWorlds[lane].y);
+      if (!ids) continue;
+      for (const id of ids) candidates.add(id);
+    }
+    if (candidates.size === 0) continue;
+    for (let i = 0; i < componentIds.length; i += 1) {
+      const otherId = componentIds[i];
+      if (!candidates.has(otherId)) continue;
+      const pairs = plugMatingPairs(plug, state.components[otherId], definitions);
+      if (pairs.length === 4) results.push({ plugId, otherId, pairs });
+    }
+  }
+  return results;
 }

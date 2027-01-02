@@ -46,7 +46,7 @@ import {
 import { createTopologyCache } from './core/topology-cache.js';
 import { createState } from './core/state.js';
 import { evaluateDynamic, getEvalProfile } from './core/dynamic.js';
-import { createResidentRuntime } from './core/resident-runtime.js';
+import { createMainResident } from './ui/main-resident.js';
 import { isPackedInternalEntry, rehydrateEvaluation } from './ui/compact-evaluation.js';
 import {
   accumulateEvalProfile,
@@ -294,39 +294,7 @@ function cloneMainHistoryEntry(snapshot) {
 const mainHistory = createEditHistory(10, { clone: cloneMainHistoryEntry });
 let historyOwner = null;
 
-// 主图纸常驻平坦 Arena 运行时（仅管理主图纸；封装草稿仍由 evaluateDraft 独立管理）。
-let mainResidentRuntime = null;
-let mainResidentLibrary = null;
-let mainResidentPackedCache = new Map();
-
-function invalidateMainResidentRuntime() {
-  mainResidentRuntime = null;
-  mainResidentLibrary = null;
-  mainResidentPackedCache.clear();
-}
-
-function ensureMainResidentRuntime() {
-  if (app.draft) return null;
-  if (mainResidentRuntime && mainResidentLibrary === app.library) {
-    return mainResidentRuntime;
-  }
-  if (!app.state || !app.evaluation || app.evaluation.ok !== true || !app.evaluation.pinValue) {
-    return null;
-  }
-  const built = mainTopology.get(app.state, app.library, false).built;
-  const rt = createResidentRuntime(app.state, {
-    definitions: app.library,
-    initialEvaluation: app.evaluation,
-    built,
-    shareStaticTables: true,
-    sealResult: true
-  });
-  if (!rt) return null;
-  mainResidentRuntime = rt;
-  mainResidentLibrary = app.library;
-  mainResidentPackedCache.clear();
-  return rt;
-}
+const mainResident = createMainResident(mainTopology);
 
 function syncAppFromResident(nextState) {
   const prevComponents = app.state.components;
@@ -335,52 +303,8 @@ function syncAppFromResident(nextState) {
   if (cachedBuzzerComponents === prevComponents) {
     cachedBuzzerComponents = nextState.components;
   }
-  const view = mainResidentRuntime.readLayerView([]);
+  const view = mainResident.readLayerView(app, []);
   if (view) app.evaluation = view;
-}
-
-function materializeFullMainEvaluation() {
-  if (!app.draft && mainResidentRuntime) {
-    return mainResidentRuntime.materializeEvaluation();
-  }
-  return app.evaluation;
-}
-
-function captureMainCompactSnapshot(state) {
-  if (!app.draft && mainResidentRuntime && mainResidentRuntime.status === 'stable') {
-    const rootView = mainResidentRuntime.readLayerView([]);
-    if (rootView) {
-      const customIds = mainResidentRuntime.rootFlat.customIds;
-      if (customIds.length === 0) {
-        return { state: structuredClone(state), evaluation: rootView };
-      }
-      const internal = {};
-      let allPacked = true;
-      for (let i = 0; i < customIds.length; i += 1) {
-        const id = customIds[i];
-        const version = mainResidentRuntime.getTopCustomVersion(id);
-        const cached = mainResidentPackedCache.get(id);
-        if (cached && cached.version === version) {
-          internal[id] = cached.packed;
-          continue;
-        }
-        const packed = mainResidentRuntime.packTopCustomEntry(id);
-        if (!packed) {
-          allPacked = false;
-          break;
-        }
-        Object.freeze(packed);
-        mainResidentPackedCache.set(id, { version, packed });
-        internal[id] = packed;
-      }
-      if (allPacked) {
-        Object.freeze(internal);
-        const compactEval = Object.freeze({ ...rootView, internal });
-        return { state: structuredClone(state), evaluation: compactEval };
-      }
-    }
-  }
-  return cloneReadonlySnapshot({ state, evaluation: materializeFullMainEvaluation() });
 }
 
 const clockRuntime = createClockRuntime();
@@ -446,6 +370,34 @@ const scheduleWindowStateSave = () => windowState?.scheduleSave();
 
 // 仅在当前视图会话显示，主图纸和各级工作台可有同名实例。
 const visibleIdsByWorkspace = new WeakMap();
+
+function commitPath(editor, result, options) {
+  if (editor.draft || !result?.ok || !result.state) return 'standard';
+  if (result.geometryOnly === true && editor.evaluation?.status) return 'geometry';
+  if (result.inputOnly === true || options?.inputOnly === true) return 'input';
+  return 'standard';
+}
+
+function shouldRecordEdit(editor, nextState, options, portsRemoved = false) {
+  return options?.history !== false && (portsRemoved || !deepEqual(editor.state, nextState));
+}
+
+function recordPreviousState(editor, nextState, options, portsRemoved) {
+  if (!shouldRecordEdit(editor, nextState, options, portsRemoved)) return;
+  editor.getHistory()?.record(editor.draft
+    ? captureDraftHistory(editor.draft)
+    : mainResident.captureSnapshot(editor, editor.state));
+}
+
+function finishCommit(editor) {
+  if (editor.overlay.hoverPin) editor.setHoverPin(editor.overlay.hoverPin, null);
+  toast.hide();
+  updateRuntimeStatus();
+  editor.render(true);
+  if (session && !editor.draft) session.notifyCommit();
+  return true;
+}
+
 const app = {
   get visibleInstanceIds() {
     const workspace = this.draft || this;
@@ -497,12 +449,10 @@ const app = {
     return this.draft ? this.draft.library : this.library;
   },
   readLayerEvaluation(path) {
-    if (this.draft || !mainResidentRuntime) return undefined;
-    return mainResidentRuntime.readLayerView(path);
+    return mainResident.readLayerView(this, path);
   },
   getLayerVersion(path) {
-    if (this.draft || !mainResidentRuntime) return undefined;
-    return mainResidentRuntime.getLayerVersion(path);
+    return mainResident.getLayerVersion(this, path);
   },
   getClockStatus(id) {
     const entry = clockRuntime.schedule.get(id);
@@ -593,7 +543,7 @@ const app = {
     const next = library && library.definitions ? library : { definitions: {} };
     if (change.mutationKind !== 'update-metadata' &&
         !deepEqual(this.library, next)) mainHistory.clear();
-    invalidateMainResidentRuntime();
+    mainResident.invalidate();
     runtimeValidationCache.clear();
     mainTopology.clear();
     this.library = next;
@@ -629,7 +579,7 @@ const app = {
     if (!history) return false;
     const draft = this.draft;
     operationPanelWindows?.releaseAll();
-    const current = draft ? captureDraftHistory(draft) : captureMainCompactSnapshot(this.state);
+    const current = draft ? captureDraftHistory(draft) : mainResident.captureSnapshot(app, this.state);
     const moved = history.move(direction, current, snapshot => {
       // 主图纸使用与首次 Session 加载相同的只读校验，先验证再替换。
       const candidate = draft
@@ -959,7 +909,7 @@ const app = {
   // Session 恢复/New/导入/编辑历史：直接替换完整工作现场，不调用 app.commit。
   applyWorkspace(workspace, options) {
     if (!options?.preserveHistory && !options?.preserveClockRuntime) visibleIdsByWorkspace.delete(this);
-    invalidateMainResidentRuntime();
+    mainResident.invalidate();
     runtimeValidationCache.clear();
     mainTopology.clear();
     operationPanelWindows?.releaseAll();
@@ -1064,54 +1014,32 @@ const app = {
     const previousConflict = this.overlay.placementConflict;
     this.overlay.placementConflict = null;
 
-    // 主图纸常驻 Arena 快路径：纯几何改动保活 Arena，纯输入改动原地 step（零整树物化）。
-    if (!this.draft && result?.ok && result.state) {
-      const isGeomOnly = result.geometryOnly === true && Boolean(this.evaluation?.status);
-      const isInputOnly = !isGeomOnly && (result.inputOnly === true || options?.inputOnly === true);
-      if (isGeomOnly) {
-        if (!(options && options.history === false) && !deepEqual(this.state, result.state)) {
-          const history = this.getHistory();
-          if (history) history.record(captureMainCompactSnapshot(this.state));
-        }
-        this.state = result.state;
-        this.overlay.saveErrorHighlight = null;
-        if (this.overlay.hoverPin) this.setHoverPin(this.overlay.hoverPin, null);
-        toast.hide();
-        updateRuntimeStatus();
-        this.render(true);
-        if (session) session.notifyCommit();
-        return true;
+    const path = commitPath(this, result, options);
+    if (path === 'geometry') {
+      recordPreviousState(this, result.state, options);
+      this.state = result.state;
+      this.overlay.saveErrorHighlight = null;
+      return finishCommit(this);
+    }
+    if (path === 'input' && mainResident.ensure(this)) {
+      // step 原地修改 Arena，必须先捕获旧现场，成功后才能写入历史。
+      const before = shouldRecordEdit(this, result.state, options)
+        ? mainResident.captureSnapshot(this, this.state)
+        : null;
+      const stepRes = mainResident.step(result.state, {
+        profile: Boolean(this.perfMetricsEnabled),
+        displayObserver,
+        lightweightDisplayFinish: true
+      });
+      if (!stepRes?.ok) {
+        if (stepRes?.reason) toast.show(result.conflictReason || stepRes.reason);
+        if (previousConflict) this.render();
+        return false;
       }
-      if (isInputOnly) {
-        const rt = ensureMainResidentRuntime();
-        if (rt) {
-          const historyBefore = !(options && options.history === false) && !deepEqual(this.state, result.state)
-            ? captureMainCompactSnapshot(this.state)
-            : null;
-          const stepRes = rt.step(result.state, {
-            profile: Boolean(app.perfMetricsEnabled),
-            displayObserver,
-            lightweightDisplayFinish: true
-          });
-          if (!stepRes || !stepRes.ok) {
-            if (stepRes?.reason) toast.show(result?.conflictReason || stepRes.reason);
-            if (previousConflict) this.render();
-            return false;
-          }
-          if (historyBefore) {
-            const history = this.getHistory();
-            if (history) history.record(historyBefore);
-          }
-          syncAppFromResident(result.state);
-          this.overlay.saveErrorHighlight = null;
-          if (this.overlay.hoverPin) this.setHoverPin(this.overlay.hoverPin, null);
-          toast.hide();
-          updateRuntimeStatus();
-          this.render(true);
-          if (session) session.notifyCommit();
-          return true;
-        }
-      }
+      if (before) this.getHistory()?.record(before);
+      syncAppFromResident(result.state);
+      this.overlay.saveErrorHighlight = null;
+      return finishCommit(this);
     }
 
     let evaluationOptions = editorEvalOptions({ definitions: this.getDefinitions() });
@@ -1126,7 +1054,7 @@ const app = {
         ports: preparedDraft.ports
       }));
     }
-    const baseEvaluation = this.draft ? this.evaluation : materializeFullMainEvaluation();
+    const baseEvaluation = this.draft ? this.evaluation : mainResident.materialize(app);
     const committed = commitResult(result, baseEvaluation, undefined, evaluationOptions);
     if (!committed.ok) {
       if (committed.reason) {
@@ -1146,15 +1074,8 @@ const app = {
       if (previousConflict || this.overlay.placementConflict) this.render();
       return false;
     }
-    if (!(options && options.history === false) &&
-        (removedPortIds.length > 0 ||
-          !deepEqual(this.state, committed.state))) {
-      const history = this.getHistory();
-      if (history) history.record(this.draft
-        ? captureDraftHistory(this.draft)
-        : captureMainCompactSnapshot(this.state));
-    }
-    if (!this.draft) invalidateMainResidentRuntime();
+    recordPreviousState(this, committed.state, options, removedPortIds.length > 0);
+    if (!this.draft) mainResident.invalidate();
     this.state = committed.state;
     this.evaluation = committed.evaluation;
     this.overlay.saveErrorHighlight = null;
@@ -1178,16 +1099,7 @@ const app = {
       }
     }
     if (!this.draft || removedPortIds.length === 0) syncOperationPanelEditor();
-    if (this.overlay.hoverPin) {
-      this.setHoverPin(this.overlay.hoverPin, null);
-    }
-    toast.hide();
-    updateRuntimeStatus();
-    this.render(true);
-    if (session && !this.draft) {
-      session.notifyCommit();
-    }
-    return true;
+    return finishCommit(this);
   },
   render(recordCommit = false, timestamp = performance.now()) {
     if (renderRafId !== null) {
@@ -1404,9 +1316,8 @@ app.sendDevices = deviceEvents => {
   if (!deviceEvents.length || !session?.canEdit() ||
       (app.draft && (!canEditDraftStructure(app.draft) || app.draft.inspection))) return false;
   if (!app.draft) {
-    const rt = ensureMainResidentRuntime();
-    if (rt) {
-      const stepRes = rt.step(app.state, {
+    if (mainResident.ensure(app)) {
+      const stepRes = mainResident.step(app.state, {
         deviceEvents,
         profile: Boolean(app.perfMetricsEnabled),
         displayObserver,
@@ -2385,9 +2296,9 @@ encapExpand.addEventListener('click', workbenchPresentation.toggleExpanded);
 
 function openEncapsulationEditor(...args) {
   setBoxOnTop(false);
-  if (!app.draft && mainResidentRuntime) {
+  if (mainResident.isActive(app)) {
     // 进入工作台/封装详情前物化完整主图纸快照，供 root.previous 与振荡钻取使用。
-    app.evaluation = materializeFullMainEvaluation();
+    app.evaluation = mainResident.materialize(app);
   }
   return controller.openEncapsulationEditor(...args);
 }
@@ -2754,9 +2665,8 @@ function simulationFrame(timestamp) {
       const planned = planSimulationFrameTicks(clockAccumulatorMs, elapsed);
       clockAccumulatorMs = planned.nextAccumulatorMs;
       if (planned.ticks > 0) {
-        const rt = ensureMainResidentRuntime();
-        if (rt) {
-          const result = rt.advanceClock(
+        if (mainResident.ensure(app)) {
+          const result = mainResident.advanceClock(
             clockRuntime,
             app.state,
             clockRuntime.time + planned.ticks,
@@ -3136,7 +3046,7 @@ const sessionUi = createSessionUi(document);
 const sessionStore = createSessionStore({ indexedDB: window.indexedDB });
 session = createSessionController({
   store: sessionStore,
-  onDispose: () => { invalidateMainResidentRuntime(); runtimeValidationCache.clear(); mainTopology.clear(); },
+  onDispose: () => { mainResident.invalidate(); runtimeValidationCache.clear(); mainTopology.clear(); },
   onStatusChange: () => {
     syncHistoryTools();
     syncOperationPanelWindows(true);
@@ -3144,8 +3054,8 @@ session = createSessionController({
     devices.sync();
     ensureSimulationLoop();
   },
-  captureSaveSnapshot: (state, evaluation) => (!app.draft && mainResidentRuntime && evaluation === app.evaluation)
-    ? captureMainCompactSnapshot(state)
+  captureSaveSnapshot: (state, evaluation) => (mainResident.isActive(app) && evaluation === app.evaluation)
+    ? mainResident.captureSnapshot(app, state)
     : cloneReadonlySnapshot({ state, evaluation }),
   validateSaveSnapshot: (snapshot, options) => isPackedCompactEvaluation(snapshot?.evaluation)
     ? validatePackedSaveSnapshot(snapshot, { ...options, validationCache: runtimeValidationCache })
@@ -3172,8 +3082,8 @@ session = createSessionController({
     return result ? { clearDefinitions: result.selected.includes('clear-definitions') } : null;
   },
   getWorkspace: (options) => {
-    if (options?.fullEvaluation && !app.draft && mainResidentRuntime) {
-      return { state: app.state, evaluation: materializeFullMainEvaluation(), view: app.view };
+    if (options?.fullEvaluation && mainResident.isActive(app)) {
+      return { state: app.state, evaluation: mainResident.materialize(app), view: app.view };
     }
     return mainWorkspace(app);
   },

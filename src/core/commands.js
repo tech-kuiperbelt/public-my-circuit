@@ -23,10 +23,11 @@ import {
   WIRE_GRID,
   boundsOverlap,
   componentBounds,
+  componentPinPoints,
   componentPins,
+  directPlugMateings,
   isWireGridPoint,
   pinWorld,
-  plugMatingPairs,
   plugMatingPointKeys,
   pointInBounds,
   polylineOverlapsComponentEdge,
@@ -1147,9 +1148,10 @@ function pinHitsForeignWire(state, componentId, pinId, point) {
 function componentPinContactsValid(state, ids, definitionOptions) {
   for (const id of ids) {
     const component = state.components[id];
-    for (const def of componentPins(component, definitionOptions.definitions) || []) {
-      const point = pinWorld(component, def.id, definitionOptions.definitions);
-      if (pinHitsForeignWire(state, id, def.id, point)) return false;
+    const points = componentPinPoints(component, definitionOptions.definitions);
+    if (!points) continue;
+    for (let i = 0; i < points.pins.length; i += 1) {
+      if (pinHitsForeignWire(state, id, points.pins[i].id, points.points[i])) return false;
     }
   }
   return true;
@@ -1326,8 +1328,10 @@ function componentBoundsList(state, definitionOptions) {
 function componentPinKeys(state, definitionOptions) {
   const pins = new Set();
   for (const component of Object.values(state.components)) {
-    for (const def of componentPins(component, definitionOptions.definitions) || []) {
-      pins.add(pointKeyOf(pinWorld(component, def.id, definitionOptions.definitions)));
+    const points = componentPinPoints(component, definitionOptions.definitions);
+    if (!points) continue;
+    for (let i = 0; i < points.points.length; i += 1) {
+      pins.add(pointKeyOf(points.points[i]));
     }
   }
   return pins;
@@ -1359,19 +1363,28 @@ function wireEntersBounds(expanded, envelope, boundsList) {
 }
 
 function wireCellsValid(state, definitionOptions = {}, boundsList = componentBoundsList(state, definitionOptions)) {
+  const components = [];
+  let componentsReady = false;
   for (const wire of Object.values(state.wires)) {
     const points = wire?.points || [];
     if (isBandWire(wire)) {
+      if (!componentsReady) {
+        const ids = Object.keys(state.components || {});
+        for (let i = 0; i < ids.length; i += 1) {
+          components.push({ componentId: ids[i], bounds: boundsList[i] });
+        }
+        componentsReady = true;
+      }
       const cells = bandCellsForPoints(points);
       if (!cells) return false;
       const sockets = bandSocketAllowances(state, wire, cells, definitionOptions.definitions);
       for (const cell of cells) {
         const rect = bandCellRect(cell);
-        for (const componentId of Object.keys(state.components || {})) {
-          const bounds = componentBounds(state.components[componentId], definitionOptions.definitions);
-          if (!bounds || !closedRectsConflict(rect, bounds)) continue;
+        for (let ci = 0; ci < components.length; ci += 1) {
+          const item = components[ci];
+          if (!item.bounds || !closedRectsConflict(rect, item.bounds)) continue;
           const allowed = sockets.some(socket =>
-            socket.componentId === componentId && socket.cellKey === cell.key);
+            socket.componentId === item.componentId && socket.cellKey === cell.key);
           if (!allowed) return false;
         }
       }
@@ -1698,20 +1711,13 @@ function translateWirePoints(points, dx, dy) {
 // 插头与四脚元件直接插接形成的拓扑签名；直接插接变化时移动/旋转不能按纯几何提交。
 function plugDirectMatingSignature(state, definitionOptions = {}) {
   if (!state || !state.components) return '';
-  const componentIds = Object.keys(state.components).sort();
   const parts = [];
-  for (const componentId of componentIds) {
-    const plug = state.components[componentId];
-    if (!plug || plug.type !== PLUG4_TYPE) continue;
-    for (const otherId of componentIds) {
-      if (otherId === componentId) continue;
-      const other = state.components[otherId];
-      if (!other) continue;
-      const pairs = plugMatingPairs(plug, other, definitionOptions.definitions);
-      if (pairs.length !== 4) continue;
-      for (const pair of pairs) {
-        parts.push(componentId + ':' + pair.plugPinId + '>' + otherId + ':' + pair.otherPinId);
-      }
+  const mateings = directPlugMateings(state, definitionOptions.definitions);
+  for (let i = 0; i < mateings.length; i += 1) {
+    const { plugId, otherId, pairs } = mateings[i];
+    for (let j = 0; j < pairs.length; j += 1) {
+      const pair = pairs[j];
+      parts.push(plugId + ':' + pair.plugPinId + '>' + otherId + ':' + pair.otherPinId);
     }
   }
   return parts.sort().join('|');
@@ -1729,7 +1735,7 @@ function groupPlacementCheck(state, movedIds, dxCells, dyCells, definitionOption
   const unmovedIds = Object.keys(state.components).filter(function (id) {
     return !movedIds.has(id);
   });
-  const movedPins = [];
+  const movedPinsByKey = new Map();
   for (const id of movedIds) {
     const component = state.components[id];
     const cx = component.cx + dxCells;
@@ -1748,19 +1754,29 @@ function groupPlacementCheck(state, movedIds, dxCells, dyCells, definitionOption
         return reject(REASONS.ILLEGAL_GEOMETRY);
       }
     }
-    for (const def of componentPins(probe, definitionOptions.definitions) || []) {
-      movedPins.push({ probe, point: pinWorld(probe, def.id, definitionOptions.definitions) });
+    const movedPoints = componentPinPoints(probe, definitionOptions.definitions);
+    if (!movedPoints) continue;
+    for (let i = 0; i < movedPoints.points.length; i += 1) {
+      const point = movedPoints.points[i];
+      const key = point.x + ',' + point.y;
+      let list = movedPinsByKey.get(key);
+      if (!list) movedPinsByKey.set(key, list = []);
+      list.push({ probe, point });
     }
   }
   for (const otherId of unmovedIds) {
     const other = state.components[otherId];
-    for (const def of componentPins(other, definitionOptions.definitions) || []) {
-      const world = pinWorld(other, def.id, definitionOptions.definitions);
-      for (const item of movedPins) {
-        const point = item.point;
-        if (world.x !== point.x || world.y !== point.y) continue;
+    const otherPoints = componentPinPoints(other, definitionOptions.definitions);
+    if (!otherPoints) continue;
+    for (let i = 0; i < otherPoints.points.length; i += 1) {
+      const world = otherPoints.points[i];
+      const key = world.x + ',' + world.y;
+      const matches = movedPinsByKey.get(key);
+      if (!matches) continue;
+      for (let mi = 0; mi < matches.length; mi += 1) {
+        const item = matches[mi];
         const matedPoints = plugMatingPointKeys(item.probe, other, definitionOptions.definitions);
-        if (matedPoints && matedPoints.has(world.x + ',' + world.y)) continue;
+        if (matedPoints && matedPoints.has(key)) continue;
         return reject(REASONS.PIN_COINCIDENT);
       }
     }

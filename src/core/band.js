@@ -6,6 +6,7 @@ import {
   PLUG4_TYPE,
   WIRE_GRID,
   componentBounds,
+  componentPinPoints as readPinPoints,
   componentPins,
   isWireGridPoint,
   pinWorld
@@ -428,6 +429,15 @@ function componentPinDefinitions(state, definitions, componentId, pinId) {
 }
 
 function bandBandPairAllowed(state, entryA, entryB, netIds, junctionCells) {
+  const boundsA = entryA.bounds;
+  const boundsB = entryB.bounds;
+  if (boundsA && boundsB &&
+      (boundsA.x > boundsB.x + boundsB.w + WIRE_GRID ||
+       boundsB.x > boundsA.x + boundsA.w + WIRE_GRID ||
+       boundsA.y > boundsB.y + boundsB.h + WIRE_GRID ||
+       boundsB.y > boundsA.y + boundsA.h + WIRE_GRID)) {
+    return true;
+  }
   const crossings = wireSegmentIntersections(entryA.wire, entryB.wire)
     .filter(hit => isBandLatticePoint(hit.point))
     .map(hit => bandCellOfPoint(hit.point))
@@ -468,7 +478,25 @@ function junctionCellsBetween(entryA, entryB) {
 function bandOrdinaryPairValid(entry, ordinaryWire, definitions) {
   const ordinaryPoints = ordinaryWire.points || [];
   if (ordinaryPoints.length < 2) return true;
-  const cellRects = entry.cells.map(bandCellRect);
+  const bounds = entry.bounds;
+  if (bounds) {
+    let minX = ordinaryPoints[0].x;
+    let maxX = minX;
+    let minY = ordinaryPoints[0].y;
+    let maxY = minY;
+    for (let i = 1; i < ordinaryPoints.length; i += 1) {
+      const point = ordinaryPoints[i];
+      if (point.x < minX) minX = point.x;
+      if (point.x > maxX) maxX = point.x;
+      if (point.y < minY) minY = point.y;
+      if (point.y > maxY) maxY = point.y;
+    }
+    if (maxX < bounds.x || minX > bounds.x + bounds.w ||
+        maxY < bounds.y || minY > bounds.y + bounds.h) {
+      return true;
+    }
+  }
+  const cellRects = entry.cellRects || entry.cells.map(bandCellRect);
   for (const point of ordinaryPoints) {
     for (const rect of cellRects) {
       if (pointInClosedRect(point, rect)) return false;
@@ -622,8 +650,21 @@ export function validateBandGeometry(state, options = {}) {
     if (!cells) {
       return { ok: false, reason: REASONS.ILLEGAL_GEOMETRY };
     }
+    const rects = new Array(cells.length);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < cells.length; i += 1) {
+      const rect = bandCellRect(cells[i]);
+      rects[i] = rect;
+      if (rect.x < minX) minX = rect.x;
+      if (rect.y < minY) minY = rect.y;
+      if (rect.x + rect.w > maxX) maxX = rect.x + rect.w;
+      if (rect.y + rect.h > maxY) maxY = rect.y + rect.h;
+    }
     bandEntries.push({
-      id, wire, cells,
+      id, wire, cells, cellRects: rects, bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
       sockets: bandSocketAllowances(state, wire, cells, definitions)
     });
   }
@@ -640,8 +681,10 @@ export function validateBandGeometry(state, options = {}) {
   for (const componentId of Object.keys(state.components || {})) {
     const component = state.components[componentId];
     boundsList.push({ componentId, bounds: componentBounds(component, definitions) });
-    for (const pin of componentPins(component, definitions) || []) {
-      pins.push({ componentId, pinId: pin.id, point: pinWorld(component, pin.id, definitions) });
+    const points = readPinPoints(component, definitions);
+    if (!points) continue;
+    for (let i = 0; i < points.pins.length; i += 1) {
+      pins.push({ componentId, pinId: points.pins[i].id, point: points.points[i] });
     }
   }
   for (const entry of bandEntries) {
